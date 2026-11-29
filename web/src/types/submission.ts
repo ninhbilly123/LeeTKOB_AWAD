@@ -72,3 +72,14 @@ export interface StudentSubmissionView extends StudentSubmissionSummary {
   testVerdicts: StudentTestVerdict[];
   publishedGrade: PublishedGradeView | null;
 }
+
+/**
+ * Lazy-loaded raw C++17 source code for a submission (`GET /submissions/:submissionId/source`).
+ */
+export interface SubmissionSourceView {
+  submissionId: string;
+  labId: string;
+  studentId: string;
+  code: string;
+  submittedAt: string;
+}

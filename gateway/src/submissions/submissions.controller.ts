@@ -259,6 +259,21 @@ export class SubmissionsController {
     );
   }
 
+  @Get(':labId/submissions/:submissionId/source')
+  @UseGuards(JwtAuthGuard)
+  async getSubmissionSource(
+    @Param('labId') labId: string,
+    @Param('submissionId') submissionId: string,
+    @Req() req: JwtAuthenticatedRequest,
+  ) {
+    return this.submissionsService.getSubmissionSourceForUser(
+      labId,
+      submissionId,
+      req.user.id,
+      req.user.role,
+    );
+  }
+
   @Get(':labId/submissions/:submissionId')
   @UseGuards(JwtAuthGuard)
   async getSubmissionResult(
@@ -338,6 +353,23 @@ export class SubmissionsController {
 @UseGuards(JwtAuthGuard)
 export class SubmissionLookupController {
   constructor(private readonly submissionsService: SubmissionsService) {}
+
+  @Get(':submissionId/source')
+  async getSourceById(
+    @Param('submissionId') submissionId: string,
+    @Req() req: JwtAuthenticatedRequest,
+  ) {
+    const sub = await this.submissionsService.getSubmission(submissionId);
+    if (!sub) {
+      throw problemException(HttpStatus.NOT_FOUND, `Submission '${submissionId}' was not found.`);
+    }
+    return this.submissionsService.getSubmissionSourceForUser(
+      sub.labId,
+      sub.id,
+      req.user.id,
+      req.user.role,
+    );
+  }
 
   @Get(':submissionId')
   async getById(@Param('submissionId') submissionId: string, @Req() req: JwtAuthenticatedRequest) {
