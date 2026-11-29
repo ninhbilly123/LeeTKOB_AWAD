@@ -13,6 +13,7 @@ export interface CheckerRequest {
   constraints: Array<{ id: string; text: string }>;
   studentIdentifiers: string[];
   costCapExceeded: boolean;
+  timeoutSeconds?: number;
 }
 
 export interface CheckerClient {
@@ -54,6 +55,19 @@ function makeFallbackResult(
   };
 }
 
+function isValidEvidenceLine(entry: unknown): boolean {
+  if (!entry || typeof entry !== 'object') {
+    return false;
+  }
+  const ev = entry as Record<string, unknown>;
+  return (
+    typeof ev.line === 'number' &&
+    Number.isInteger(ev.line) &&
+    ev.line >= 1 &&
+    typeof ev.text === 'string'
+  );
+}
+
 function isValidFinding(item: unknown): item is CheckerFinding {
   if (!item || typeof item !== 'object') {
     return false;
@@ -68,7 +82,7 @@ function isValidFinding(item: unknown): item is CheckerFinding {
   if (typeof f.verdict !== 'string' || !VALID_VERDICTS.has(f.verdict)) {
     return false;
   }
-  if (!Array.isArray(f.evidence)) {
+  if (!Array.isArray(f.evidence) || !f.evidence.every(isValidEvidenceLine)) {
     return false;
   }
   if (f.verdict === 'violation' && f.evidence.length === 0) {
@@ -99,10 +113,15 @@ function validateCheckerResponse(
     return null;
   }
   const findings: CheckerFinding[] = [];
+  const seenCodes = new Set<string>();
   for (const item of obj.results) {
     if (!isValidFinding(item)) {
       return null;
     }
+    if (seenCodes.has(item.constraint)) {
+      return null;
+    }
+    seenCodes.add(item.constraint);
     findings.push({
       constraint: item.constraint,
       source: item.source,
@@ -112,7 +131,9 @@ function validateCheckerResponse(
       reason: typeof item.reason === 'string' ? item.reason : null,
     });
   }
-  const seenCodes = new Set(findings.map((f) => f.constraint));
+  if (findings.length !== expectedConstraints.length) {
+    return null;
+  }
   for (const expected of expectedConstraints) {
     if (!seenCodes.has(expected.id)) {
       return null;
@@ -168,10 +189,18 @@ export class HttpCheckerClient implements CheckerClient {
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
     try {
+      const derivedTimeoutSec =
+        this.timeoutMs > 4000
+          ? Math.max(1, Math.floor((this.timeoutMs - 3000) / 1000))
+          : Math.max(1, Math.floor(this.timeoutMs / 1000));
+      const payload: CheckerRequest = {
+        ...request,
+        timeoutSeconds: request.timeoutSeconds ?? derivedTimeoutSec,
+      };
       const response = await this.fetchFn(`${this.baseUrl}/check`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(request),
+        body: JSON.stringify(payload),
         signal: controller.signal,
       });
 

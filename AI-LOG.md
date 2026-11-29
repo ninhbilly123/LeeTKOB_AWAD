@@ -801,3 +801,28 @@ Team Members:
 - **Validation**:
   - Re-scored `docs/evidence/pa3-real-run/predictions.jsonl` directly via `node leetkob-eval/eval.mjs`: **`PASS` (`exit 0`)**, matching `eval-report.txt` and `eval-summary.json` 100%.
   - Verified all four canonical root quality gates (`npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run test` — **200/200 passed**) and empty `git diff --name-only leetkob-eval leetkob-eval-team`.
+
+---
+
+## 2026-11-29 — Judge & C++17 Sandbox Hardening (`fix/judge-hardening`)
+
+- **Tool**: Antigravity.
+- **Asked for**: Audit `judge/` against `docs/proposal/FAQ.md`, `docs/proposal/proposal-detail.md`, `docs/rubric/PA3_rubric.md`, `docs/contract/queue-and-judge.md`, `docs/engineering-rules.md`, and `.agents/skills/sandbox-security-audit/SKILL.md`, draft the remediation plan, and implement all P0–P2 fixes on branch `fix/judge-hardening`.
+- **Kept**: Zero edits to existing test files, zero new npm dependencies, zero database migrations, and zero changes to `checker/`, `leetkob-eval/`, `leetkob-eval-team/`, or `docs/evidence/`.
+- **Changed**:
+  - **Contract (`docs/contract/queue-and-judge.md`):** Documented `FAQ-05` `wallTimeSec = 3 * cpuTimeSec`, kernel `wait4` `rusage` stats, Docker infra failure (`exit 125`) retry separation from student `CE`/`RE`, lease renewal + `locked_by` fencing, terminal `CHECK` safe degradation to `unsure(PROVIDER_ERROR)`, `WORKER_CONCURRENCY`, and `timeoutSeconds` propagation on `POST /check`.
+  - **Sandbox & Limits (`judge/sandbox/sandbox-exec.c`, `judge/src/sandbox/docker-runner.ts`, `gateway/src/persistence/postgres.store.ts`):**
+    - Added `RLIMIT_CPU=10s`, `RLIMIT_CORE=0`, `RLIMIT_FSIZE=32 MiB`, and clean `PATH`/`TMPDIR`/`HOME` env to `mode_compile()`.
+    - Redirected untrusted runtime `stderr` to `/dev/null` in `mode_run()` and emitted kernel-measured `wait4`/`CLOCK_MONOTONIC` `__LEETKOB_SANDBOX_STATS__` (`cpu_ms`, `wall_ms`, `max_rss_kb`), populating accurate `timeMs` & `memoryKb`/`maxMemoryKb` and disambiguating `exitCode === 137` (`TLE` vs `RE` vs `MLE`).
+    - Separated Docker daemon/CLI infra failures (`exitCode === 125` or daemon errors) into retryable exceptions instead of student `CE`/`RE`, and added early container kill on compile `stderr` floods (> 256 KiB).
+    - Fixed Gateway `buildSubmissionJob` to compute `wallTimeSec = Math.max(cpuTimeSec * 3, 3)` per `FAQ-05`.
+  - **Worker, Queue & Checker Bridge (`judge/src/config.ts`, `main.ts`, `types.ts`, `queue/job-store.ts`, `queue/worker.ts`, `checker/checker-http.client.ts`):**
+    - Blocked `SANDBOX_MODE=process` under `NODE_ENV=production`, added configurable `WORKER_CONCURRENCY` (`1..8`), allowlisted local `.env` loading in `main.ts` (avoiding accidental `GEMINI_API_KEY` load from shared dev `.env`), and added DB-checked heartbeat file for Docker `HEALTHCHECK`.
+    - Added periodic lease heartbeat (`renewJobLease`), `locked_by` fencing on job transitions, concurrent worker slots (`JUDGE`/`CHECK` fairness + clean `stop()` drain), and safe terminal `CHECK` failure materialization (`unsure` / `PROVIDER_ERROR`, `checker_status = 'COMPLETED'`, preserving existing `ta_decision`).
+    - Validated every `evidence[i]` element + exact 1-to-1 non-duplicate constraint coverage and propagated `timeoutSeconds` in `HttpCheckerClient`.
+  - **Packaging, Suite & New Tests (`judge/Dockerfile`, `docker-compose.yml`, `judge/sandbox/.dockerignore`, `.dockerignore`, `.env.example`, `README.md`, `judge/scripts/run-sandbox-suite.mjs`, `judge/test/judge-hardening.spec.ts`, `gateway/test/faq05-wall-time.spec.ts`):**
+    - Added honest `HEALTHCHECK` and `WORKER_CONCURRENCY` to `judge-worker`, added strict `judge/sandbox/.dockerignore`, excluded `leetkob-eval-team` from root `.dockerignore`, updated `.env.example` & `README.md`, tightened `run-sandbox-suite.mjs` (`leetkob-cmp-` + `leetkob-run-` leak check, `memoryKb > 0`, strict `RE` on Row 5), and added 6 new offline hardening tests.
+- **Rejected**: Editing any existing test assertions, permitting `SANDBOX_MODE=process` in production, or reading untrusted student `stderr` for stats (prevented spoofing via `/dev/null` redirection).
+- **Validation**:
+  - Built `leetkob-cpp-sandbox:pa3` (`gcc -O2 -Wall -Wextra -Werror`, 0 warnings) and passed live **9/9 PA#3 Criterion 2 Docker sandbox attack suite** (`npm run test:sandbox --workspace=judge`, sanity AC `kernel time=6ms, rss=3352KB`, `0` lingering `leetkob-run-`/`leetkob-cmp-` containers).
+  - Ran all four canonical root quality gates + Gateway e2e + 3 workspace builds + Docker Compose validation: `npm run lint` (PASSED), `npm run format:check` (PASSED), `npm run typecheck` (PASSED), `npm run test` (**206/206 passed**: Gateway Jest 15 suites / 115 tests, Web Vitest 4 files / 20 tests, Judge Jest 6 suites / 26 tests, Checker Pytest 45 tests), `npm run test:e2e --workspace=gateway` (1/1 passed), `npm run build` for `gateway`, `web`, and `judge` (all PASSED), and `docker compose config --quiet` (OK).

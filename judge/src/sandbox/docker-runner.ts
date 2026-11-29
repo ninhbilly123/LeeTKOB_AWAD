@@ -21,6 +21,7 @@ export interface DockerExecOptions {
   maxStderrBytes: number;
   onTimeout?: () => Promise<void>;
   onOutputExceeded?: () => Promise<void>;
+  onStderrExceeded?: () => Promise<void>;
 }
 
 export interface DockerExecResult {
@@ -30,7 +31,53 @@ export interface DockerExecResult {
   stderr: string;
   timedOut: boolean;
   outputExceeded: boolean;
+  stderrExceeded?: boolean;
   durationMs: number;
+}
+
+export interface SandboxRunStats {
+  cpuMs: number;
+  wallMs: number;
+  maxRssKb: number;
+}
+
+const SANDBOX_STATS_RE =
+  /__LEETKOB_SANDBOX_STATS__\s+cpu_ms=(\d+)\s+wall_ms=(\d+)\s+max_rss_kb=(\d+)/g;
+
+const DOCKER_INFRA_STDERR_RE =
+  /^(?:docker:|Cannot connect to the Docker daemon|Error response from daemon|Unable to find image|error during connect|permission denied while trying to connect to the Docker daemon)/im;
+
+/**
+ * Extracts kernel wait4/rusage measurements emitted by sandbox-exec on stderr.
+ */
+export function parseSandboxStats(stderr: string): SandboxRunStats | null {
+  let lastMatch: RegExpExecArray | null = null;
+  let match: RegExpExecArray | null;
+  SANDBOX_STATS_RE.lastIndex = 0;
+  while ((match = SANDBOX_STATS_RE.exec(stderr)) !== null) {
+    lastMatch = match;
+  }
+  if (!lastMatch) {
+    return null;
+  }
+  const cpuMs = Number.parseInt(lastMatch[1], 10);
+  const wallMs = Number.parseInt(lastMatch[2], 10);
+  const maxRssKb = Number.parseInt(lastMatch[3], 10);
+  if (!Number.isFinite(cpuMs) || !Number.isFinite(wallMs) || !Number.isFinite(maxRssKb)) {
+    return null;
+  }
+  return { cpuMs, wallMs, maxRssKb };
+}
+
+/**
+ * Distinguishes Docker CLI / daemon / proxy infrastructure outages (exit 125 or daemon errors)
+ * from genuine untrusted C++ compile or runtime errors.
+ */
+export function isDockerInfraError(exitCode: number | null, stderr: string): boolean {
+  if (exitCode === 125) {
+    return true;
+  }
+  return DOCKER_INFRA_STDERR_RE.test(stderr);
 }
 
 export interface DockerCommandExecutor {
@@ -157,6 +204,7 @@ export function classifyRunOutcome(params: {
   expectedOutput: string;
   durationMs: number;
   cpuTimeSec: number;
+  cpuMs?: number | null;
 }): JudgeVerdict {
   if (params.timedOut) {
     return 'TLE';
@@ -171,8 +219,10 @@ export function classifyRunOutcome(params: {
   if (params.exitCode === 152) {
     return 'TLE';
   }
-  // 137 = 128 + SIGKILL (9): if not OOMKilled and runtime reached CPU limit, RLIMIT_CPU hard-killed it
-  if (params.exitCode === 137 && params.durationMs >= params.cpuTimeSec * 900) {
+  // 137 = 128 + SIGKILL (9): prefer kernel cpuMs when available to avoid container startup false TLE
+  const cpuClockMs =
+    params.cpuMs !== undefined && params.cpuMs !== null ? params.cpuMs : params.durationMs;
+  if (params.exitCode === 137 && cpuClockMs >= params.cpuTimeSec * 900) {
     return 'TLE';
   }
   if (params.exitCode !== 0) {
@@ -202,13 +252,19 @@ export class CliDockerExecutor implements DockerCommandExecutor {
       let stderrBytes = 0;
       let timedOut = false;
       let outputExceeded = false;
+      let stderrExceeded = false;
       let settled = false;
 
       const timer = setTimeout(() => {
+        if (settled) {
+          return;
+        }
         timedOut = true;
         if (options.onTimeout) {
           void options.onTimeout().finally(() => {
-            child.kill('SIGKILL');
+            if (!settled) {
+              child.kill('SIGKILL');
+            }
           });
         } else {
           child.kill('SIGKILL');
@@ -222,7 +278,9 @@ export class CliDockerExecutor implements DockerCommandExecutor {
             outputExceeded = true;
             if (options.onOutputExceeded) {
               void options.onOutputExceeded().finally(() => {
-                child.kill('SIGKILL');
+                if (!settled) {
+                  child.kill('SIGKILL');
+                }
               });
             } else {
               child.kill('SIGKILL');
@@ -237,6 +295,17 @@ export class CliDockerExecutor implements DockerCommandExecutor {
         stderrBytes += chunk.length;
         if (stderrBytes <= options.maxStderrBytes) {
           stderrChunks.push(chunk);
+          return;
+        }
+        if (!stderrExceeded) {
+          stderrExceeded = true;
+          if (options.onStderrExceeded) {
+            void options.onStderrExceeded().finally(() => {
+              if (!settled) {
+                child.kill('SIGKILL');
+              }
+            });
+          }
         }
       });
 
@@ -259,6 +328,7 @@ export class CliDockerExecutor implements DockerCommandExecutor {
             stderr: Buffer.concat(stderrChunks).toString('utf8'),
             timedOut,
             outputExceeded,
+            stderrExceeded,
             durationMs: Math.max(0, Date.now() - started),
           });
         }
@@ -346,12 +416,31 @@ export class DockerSandboxRunner implements SandboxRunner {
         maxStdoutBytes: 32 * 1024 * 1024,
         maxStderrBytes: 256 * 1024,
         onTimeout: () => this.executor.removeContainer(compileContainer),
+        onOutputExceeded: () => this.executor.removeContainer(compileContainer),
+        onStderrExceeded: () => this.executor.removeContainer(compileContainer),
       });
 
-      if (compileRes.timedOut || compileRes.exitCode !== 0 || compileRes.stdout.length === 0) {
+      if (
+        !compileRes.timedOut &&
+        !compileRes.stderrExceeded &&
+        isDockerInfraError(compileRes.exitCode, compileRes.stderr)
+      ) {
+        const detail = compileRes.stderr.trim() || `docker exited with code ${compileRes.exitCode}`;
+        throw new Error(`Docker sandbox compile infrastructure error: ${detail}`);
+      }
+
+      if (
+        compileRes.timedOut ||
+        compileRes.outputExceeded ||
+        compileRes.stderrExceeded ||
+        compileRes.exitCode !== 0 ||
+        compileRes.stdout.length === 0
+      ) {
         const rawDiag = compileRes.timedOut
           ? 'Compilation exceeded the 10-second time limit.'
-          : compileRes.stderr || 'Compilation failed.';
+          : compileRes.outputExceeded
+            ? 'Compiled binary exceeded the 32 MiB sandbox limit.'
+            : compileRes.stderr || 'Compilation failed.';
         return {
           overallVerdict: 'CE',
           compileOutput: scrubCompileOutput(rawDiag, '/tmp'),
@@ -365,11 +454,12 @@ export class DockerSandboxRunner implements SandboxRunner {
       await this.executor.removeContainer(compileContainer);
     }
 
-    const wallLimitMs = Math.max(1000, job.limits.wallTimeSec * 1000);
+    const wallLimitMs = Math.min(30_000, Math.max(1000, job.limits.wallTimeSec * 1000));
     const outputLimitBytes = Math.max(1024, job.limits.outputLimitBytes);
     const headerBuf = Buffer.from(`${compiledBinary.length}\n`, 'utf8');
     const testResults: SubmissionTestResult[] = [];
     let maxTimeMs = 0;
+    let maxMemoryKb: number | null = null;
 
     for (let idx = 0; idx < job.testCases.length; idx += 1) {
       const tc = job.testCases[idx];
@@ -378,7 +468,8 @@ export class DockerSandboxRunner implements SandboxRunner {
       const framedStdin = Buffer.concat([headerBuf, compiledBinary, Buffer.from(tc.input, 'utf8')]);
 
       let verdict: JudgeVerdict;
-      let durationMs = 0;
+      let reportedTimeMs = 0;
+      let reportedMemoryKb: number | null = null;
 
       try {
         const runRes = await this.executor.run(runArgs, {
@@ -389,12 +480,24 @@ export class DockerSandboxRunner implements SandboxRunner {
           onTimeout: () => this.executor.removeContainer(runContainer),
           onOutputExceeded: () => this.executor.removeContainer(runContainer),
         });
-        durationMs = runRes.durationMs;
+
+        if (
+          !runRes.timedOut &&
+          !runRes.outputExceeded &&
+          isDockerInfraError(runRes.exitCode, runRes.stderr)
+        ) {
+          const detail = runRes.stderr.trim() || `docker exited with code ${runRes.exitCode}`;
+          throw new Error(`Docker sandbox execution infrastructure error: ${detail}`);
+        }
 
         const inspect =
           runRes.timedOut || runRes.outputExceeded
             ? { oomKilled: false, exitCode: runRes.exitCode }
             : await this.executor.inspectContainer(runContainer);
+
+        const stats = parseSandboxStats(runRes.stderr);
+        reportedTimeMs = stats ? Math.max(stats.cpuMs, stats.wallMs) : runRes.durationMs;
+        reportedMemoryKb = stats && stats.maxRssKb > 0 ? stats.maxRssKb : null;
 
         const effectiveExitCode = inspect.exitCode ?? runRes.exitCode;
         verdict = classifyRunOutcome({
@@ -404,21 +507,26 @@ export class DockerSandboxRunner implements SandboxRunner {
           exitCode: effectiveExitCode,
           stdout: runRes.stdout.toString('utf8'),
           expectedOutput: tc.expectedOutput,
-          durationMs,
+          durationMs: reportedTimeMs,
           cpuTimeSec: job.limits.cpuTimeSec,
+          cpuMs: stats ? stats.cpuMs : null,
         });
       } finally {
         await this.executor.removeContainer(runContainer);
       }
 
-      if (durationMs > maxTimeMs) {
-        maxTimeMs = durationMs;
+      if (reportedTimeMs > maxTimeMs) {
+        maxTimeMs = reportedTimeMs;
+      }
+      if (reportedMemoryKb !== null) {
+        maxMemoryKb =
+          maxMemoryKb === null ? reportedMemoryKb : Math.max(maxMemoryKb, reportedMemoryKb);
       }
       testResults.push({
         ordinal: idx + 1,
         verdict,
-        timeMs: durationMs,
-        memoryKb: null,
+        timeMs: reportedTimeMs,
+        memoryKb: reportedMemoryKb,
       });
     }
 
@@ -427,7 +535,7 @@ export class DockerSandboxRunner implements SandboxRunner {
       compileOutput: null,
       testResults,
       maxTimeMs: testResults.length > 0 ? maxTimeMs : null,
-      maxMemoryKb: null,
+      maxMemoryKb,
     };
   }
 }

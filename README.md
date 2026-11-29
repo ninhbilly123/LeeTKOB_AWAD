@@ -195,7 +195,7 @@ node leetkob-eval/eval.mjs --data leetkob-eval-team --predictions team-predictio
 
 ## 8. Standalone Judge Worker & Durable Queue (Task N1)
 
-`judge/` runs as a standalone Node.js 22 + TypeScript worker consuming the PostgreSQL 16 durable queue (`submission_jobs` via `FOR UPDATE SKIP LOCKED` + `LISTEN submission_jobs_ready` + stale-lease recovery). See [docs/contract/queue-and-judge.md](docs/contract/queue-and-judge.md).
+`judge/` runs as a standalone Node.js 22 + TypeScript worker consuming the PostgreSQL 16 durable queue (`submission_jobs` via `FOR UPDATE SKIP LOCKED` + `LISTEN submission_jobs_ready` + lease renewal heartbeat + `locked_by` fencing + stale-lease recovery + configurable `WORKER_CONCURRENCY` + container `HEALTHCHECK`). See [docs/contract/queue-and-judge.md](docs/contract/queue-and-judge.md).
 
 - **Secret isolation:** `GEMINI_API_KEY` is injected **only** into the internal `checker` HTTP service (`checker/src/server.py`, `POST /check` and `GET /health`). `judge-worker` validates its environment at startup and refuses to run if `GEMINI_API_KEY` / `MODEL_API_KEY` is present.
 - **Stop → Submit → Restart verification:** With Docker Compose running (`docker compose up -d --build` and demo seed applied), verify durable queue handoff, `AC` checker trigger, and single-verdict idempotency via:

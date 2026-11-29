@@ -9,6 +9,7 @@ export interface WorkerConfig {
   checkerUrl: string;
   checkerTimeoutMs: number;
   pollIntervalMs: number;
+  workerConcurrency: number;
   staleJobAfterSec: number;
   staleSweepIntervalMs: number;
   retryBackoffSec: number;
@@ -18,6 +19,7 @@ export interface WorkerConfig {
   dockerBinary: string;
   gppBinary: string;
   compileTimeoutMs: number;
+  healthFilePath: string;
 }
 
 function parsePositiveInt(name: string, raw: string | undefined, fallback: number): number {
@@ -65,10 +67,24 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
   if (rawSandboxMode !== 'docker' && rawSandboxMode !== 'process') {
     throw new Error(`Invalid SANDBOX_MODE='${env.SANDBOX_MODE}'. Expected 'docker' or 'process'.`);
   }
+  const nodeEnv = (env.NODE_ENV ?? '').trim().toLowerCase();
+  if (nodeEnv === 'production' && rawSandboxMode !== 'docker') {
+    throw new Error(
+      `Security violation: SANDBOX_MODE='${rawSandboxMode}' is forbidden when NODE_ENV=production. ` +
+        "Untrusted C++ submissions MUST run with SANDBOX_MODE='docker' (PA#3 Criterion 2).",
+    );
+  }
   const sandboxImage = (env.SANDBOX_IMAGE ?? 'leetkob-cpp-sandbox:pa3').trim();
   if (!sandboxImage) {
     throw new Error('SANDBOX_IMAGE must be a non-empty Docker image name.');
   }
+
+  const workerConcurrency = Math.min(
+    8,
+    parsePositiveInt('WORKER_CONCURRENCY', env.WORKER_CONCURRENCY, 1),
+  );
+  const healthFilePath =
+    (env.HEALTH_FILE_PATH ?? '/tmp/judge-worker.healthy').trim() || '/tmp/judge-worker.healthy';
 
   return {
     workerId,
@@ -77,6 +93,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
     checkerUrl,
     checkerTimeoutMs: parsePositiveInt('CHECKER_TIMEOUT_MS', env.CHECKER_TIMEOUT_MS, 35_000),
     pollIntervalMs: parsePositiveInt('WORKER_POLL_INTERVAL_MS', env.WORKER_POLL_INTERVAL_MS, 1000),
+    workerConcurrency,
     staleJobAfterSec: parsePositiveInt('STALE_JOB_AFTER_SEC', env.STALE_JOB_AFTER_SEC, 120),
     staleSweepIntervalMs: parsePositiveInt(
       'STALE_SWEEP_INTERVAL_MS',
@@ -90,5 +107,6 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
     dockerBinary: (env.DOCKER_BINARY ?? 'docker').trim() || 'docker',
     gppBinary: (env.GPP_BINARY ?? 'g++').trim() || 'g++',
     compileTimeoutMs: parsePositiveInt('COMPILE_TIMEOUT_MS', env.COMPILE_TIMEOUT_MS, 10_000),
+    healthFilePath,
   };
 }

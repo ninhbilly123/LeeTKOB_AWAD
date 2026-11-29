@@ -1,7 +1,7 @@
 import type { CheckerClient } from '../checker/checker-http.client';
 import { toCheckerConstraints } from '../checker/checker-http.client';
 import type { SandboxRunner } from '../sandbox/runner.interface';
-import type { SubmissionJob } from '../types';
+import type { SubmissionJob, SubmissionJobStage } from '../types';
 import type { WorkerJobStore } from './job-store';
 
 export interface JudgeWorkerOptions {
@@ -10,8 +10,10 @@ export interface JudgeWorkerOptions {
   sandboxRunner: SandboxRunner;
   checkerClient: CheckerClient;
   pollIntervalMs?: number;
+  concurrency?: number;
   staleJobAfterSec?: number;
   staleSweepIntervalMs?: number;
+  leaseRenewIntervalMs?: number;
   retryBackoffSec?: number;
   maxLlmCallsPerLab?: number;
   logger?: (message: string) => void;
@@ -22,7 +24,8 @@ export interface JudgeWorkerOptions {
  *   1. JUDGE: compiles & runs C++17 tests via SandboxRunner, records verdicts, promotes AC -> CHECK.
  *   2. CHECK: calls internal checker HTTP service for Accepted submissions, records findings/logs.
  *
- * Gracefully drains in-flight work on stop() (SIGTERM/SIGINT) and tolerates stop -> submit -> start
+ * Gracefully drains in-flight work on stop() (SIGTERM/SIGINT), renews active job leases during
+ * long evaluations, enforces locked_by fencing, and tolerates stop -> submit -> start
  * plus message redelivery without ever duplicating verdicts or findings.
  */
 export class JudgeWorker {
@@ -31,15 +34,18 @@ export class JudgeWorker {
   private readonly sandboxRunner: SandboxRunner;
   private readonly checkerClient: CheckerClient;
   private readonly pollIntervalMs: number;
+  private readonly concurrency: number;
   private readonly staleJobAfterSec: number;
   private readonly staleSweepIntervalMs: number;
+  private readonly leaseRenewIntervalMs: number;
   private readonly retryBackoffSec: number;
   private readonly maxLlmCallsPerLab: number;
   private readonly logger: (message: string) => void;
 
   private running = false;
   private draining = false;
-  private activeCycle: Promise<void> | null = null;
+  private readonly activeSlots = new Map<number, Promise<void>>();
+  private slotCounter = 0;
   private pollTimer: NodeJS.Timeout | null = null;
   private staleTimer: NodeJS.Timeout | null = null;
 
@@ -49,8 +55,12 @@ export class JudgeWorker {
     this.sandboxRunner = options.sandboxRunner;
     this.checkerClient = options.checkerClient;
     this.pollIntervalMs = options.pollIntervalMs ?? 1000;
+    this.concurrency = Math.min(8, Math.max(1, Math.floor(options.concurrency ?? 1)));
     this.staleJobAfterSec = options.staleJobAfterSec ?? 120;
     this.staleSweepIntervalMs = options.staleSweepIntervalMs ?? 30_000;
+    this.leaseRenewIntervalMs =
+      options.leaseRenewIntervalMs ??
+      Math.max(5_000, Math.floor((this.staleJobAfterSec * 1000) / 3));
     this.retryBackoffSec = options.retryBackoffSec ?? 5;
     this.maxLlmCallsPerLab = options.maxLlmCallsPerLab ?? 200;
     this.logger = options.logger ?? ((msg) => console.log(`[judge-worker] ${msg}`));
@@ -61,20 +71,23 @@ export class JudgeWorker {
   }
 
   /**
-   * Claims and executes at most one queued job (JUDGE first, then CHECK).
+   * Claims and executes at most one queued job (respecting stage preference, falling back to the other stage).
    * Returns true if a job was processed, false if the queue was empty.
    */
-  async processOnce(): Promise<boolean> {
-    const judgeJob = await this.jobStore.claimNextJob(this.workerId, 'JUDGE');
-    if (judgeJob) {
-      await this.handleJudgeJob(judgeJob);
-      return true;
-    }
+  async processOnce(preferStage: SubmissionJobStage = 'JUDGE'): Promise<boolean> {
+    const order: [SubmissionJobStage, SubmissionJobStage] =
+      preferStage === 'CHECK' ? ['CHECK', 'JUDGE'] : ['JUDGE', 'CHECK'];
 
-    const checkJob = await this.jobStore.claimNextJob(this.workerId, 'CHECK');
-    if (checkJob) {
-      await this.handleCheckJob(checkJob);
-      return true;
+    for (const stage of order) {
+      const job = await this.jobStore.claimNextJob(this.workerId, stage);
+      if (job) {
+        if (stage === 'JUDGE') {
+          await this.handleJudgeJob(job);
+        } else {
+          await this.handleCheckJob(job);
+        }
+        return true;
+      }
     }
 
     return false;
@@ -92,11 +105,26 @@ export class JudgeWorker {
     return processed;
   }
 
+  private startLeaseHeartbeat(jobId: string): NodeJS.Timeout | null {
+    if (!this.jobStore.renewJobLease) {
+      return null;
+    }
+    const renew = this.jobStore.renewJobLease.bind(this.jobStore);
+    return setInterval(() => {
+      void renew(jobId, this.workerId).catch((err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger(`Lease renewal error job=${jobId}: ${message}`);
+      });
+    }, this.leaseRenewIntervalMs);
+  }
+
   private async handleJudgeJob(job: SubmissionJob): Promise<void> {
+    const leaseTimer = this.startLeaseHeartbeat(job.id);
     try {
       const execResult = await this.sandboxRunner.evaluate(job);
       await this.jobStore.recordJudgeResult({
         submissionId: job.submissionId,
+        workerId: this.workerId,
         overallVerdict: execResult.overallVerdict,
         compileOutput: execResult.compileOutput,
         testResults: execResult.testResults,
@@ -114,20 +142,27 @@ export class JudgeWorker {
         job.submissionId,
         message,
         this.retryBackoffSec,
+        this.workerId,
       );
       this.logger(
         `Judge failure job=${job.id} submission=${job.submissionId} outcome=${outcome} error=${message}`,
       );
+    } finally {
+      if (leaseTimer) {
+        clearInterval(leaseTimer);
+      }
     }
   }
 
   private async handleCheckJob(job: SubmissionJob): Promise<void> {
+    const leaseTimer = this.startLeaseHeartbeat(job.id);
     try {
       const constraints = toCheckerConstraints(job.constraints ?? []);
       if (constraints.length === 0) {
         await this.jobStore.recordCheckerResult({
           submissionId: job.submissionId,
           labId: job.labId,
+          workerId: this.workerId,
           model: null,
           promptVersion: null,
           checkedAt: new Date().toISOString(),
@@ -152,6 +187,7 @@ export class JudgeWorker {
       await this.jobStore.recordCheckerResult({
         submissionId: job.submissionId,
         labId: job.labId,
+        workerId: this.workerId,
         model: checkerResult.model,
         promptVersion: checkerResult.promptVersion,
         checkedAt: checkerResult.checkedAt,
@@ -175,32 +211,44 @@ export class JudgeWorker {
         job.submissionId,
         message,
         this.retryBackoffSec,
+        this.workerId,
       );
       this.logger(
         `Check failure job=${job.id} submission=${job.submissionId} outcome=${outcome} error=${message}`,
       );
+    } finally {
+      if (leaseTimer) {
+        clearInterval(leaseTimer);
+      }
     }
   }
 
   private triggerCycle(): void {
-    if (!this.running || this.activeCycle) {
+    if (!this.running) {
       return;
     }
-    this.activeCycle = (async () => {
-      try {
-        while (this.running) {
-          const didWork = await this.processOnce();
-          if (!didWork) {
-            break;
+    while (this.activeSlots.size < this.concurrency) {
+      const slotIdx = this.slotCounter++;
+      const preferStage: SubmissionJobStage =
+        this.concurrency > 1 && slotIdx % 2 === 1 ? 'CHECK' : 'JUDGE';
+
+      const slotPromise = (async () => {
+        try {
+          while (this.running) {
+            const didWork = await this.processOnce(preferStage);
+            if (!didWork) {
+              break;
+            }
           }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          this.logger(`Worker loop error: ${message}`);
+        } finally {
+          this.activeSlots.delete(slotIdx);
         }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        this.logger(`Worker loop error: ${message}`);
-      } finally {
-        this.activeCycle = null;
-      }
-    })();
+      })();
+      this.activeSlots.set(slotIdx, slotPromise);
+    }
   }
 
   async start(): Promise<void> {
@@ -246,7 +294,7 @@ export class JudgeWorker {
   }
 
   async stop(): Promise<void> {
-    if (!this.running && !this.activeCycle) {
+    if (!this.running && this.activeSlots.size === 0) {
       return;
     }
     this.running = false;
@@ -259,8 +307,8 @@ export class JudgeWorker {
       clearInterval(this.staleTimer);
       this.staleTimer = null;
     }
-    if (this.activeCycle) {
-      await this.activeCycle;
+    if (this.activeSlots.size > 0) {
+      await Promise.allSettled([...this.activeSlots.values()]);
     }
   }
 }
