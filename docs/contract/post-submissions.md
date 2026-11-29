@@ -49,6 +49,7 @@ Every error response returns `Content-Type: application/problem+json` with requi
 | `401` | `https://leetkob.edu.vn/errors/unauthorized` | `Unauthorized` | Missing, malformed, invalid-signature, or expired Bearer JWT. | — |
 | `403` | `https://leetkob.edu.vn/errors/forbidden` | `Forbidden` | Caller is `TA`/`ADMIN`, or `STUDENT` is not actively enrolled in the class owning `labId`. | — |
 | `404` | `https://leetkob.edu.vn/errors/not-found` | `Not Found` | Target `labId` does not exist. | — |
+| `409` | `https://leetkob.edu.vn/errors/lab-not-open` | `Conflict` | Lab defines `openedAt` and server receipt timestamp is strictly before `lab.openedAt` (`FAQ-03` / lab lifecycle). | — |
 | `409` | `https://leetkob.edu.vn/errors/deadline-passed` | `Conflict` | Server receipt timestamp is at or after `lab.deadline` (`FAQ-03`). | — |
 | `409` | `https://leetkob.edu.vn/errors/idempotency-conflict` | `Conflict` | `Idempotency-Key` was previously used by this student with a different `code` or a different `labId` (Verified Incident 2026-11-11). | — |
 | `413` | `https://leetkob.edu.vn/errors/payload-too-large` | `Payload Too Large` | Raw JSON HTTP body exceeds 512 KiB transport limit. | — |
@@ -141,7 +142,7 @@ Every error response returns `Content-Type: application/problem+json` with requi
 1. Body parser rejects malformed JSON (`400`) or raw body > 512 KiB (`413`) before guards run.
 2. `ClassOwnershipGuard` verifies JWT (`401`), `STUDENT` role (`403`), and active class enrollment when the lab exists (`403`).
 3. Controller validates `Content-Type` (`415`), `Idempotency-Key` UUID v4 format (`400`), and `code` non-empty & ≤ 64 KiB (`400`).
-4. Service performs atomic idempotency lookup (`201` replay / `409 idempotency-conflict`), lab existence check (`404`), deadline check (`receivedAt >= deadline` → `409 deadline-passed`), and submission + outbox persistence.
+4. Service performs atomic idempotency lookup (`201` replay / `409 idempotency-conflict`), lab existence check (`404`), opening window check (`lab.openedAt` present and `receivedAt < openedAt` → `409 lab-not-open`), deadline check (`receivedAt >= deadline` → `409 deadline-passed`), and submission + outbox persistence.
 5. On any `4xx` or `5xx` failure, **no submission, no queue job, and no idempotency record is persisted**.
 
 #### Success Response (`201 Created`)

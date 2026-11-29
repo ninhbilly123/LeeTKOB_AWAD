@@ -7,6 +7,7 @@
   - `GET /labs/{labId}/review-queue` (`GET /v1/labs/{labId}/review-queue`) — Keyset cursor-paginated TA constraint review queue (`scope=counted` default | `scope=all`).
   - `GET /labs/{labId}/submissions/{submissionId}/review` (`GET /v1/labs/{labId}/submissions/{submissionId}/review`) — TA single-submission inspection (full C++ source, test verdicts, all findings).
   - `PATCH /labs/{labId}/submissions/{submissionId}/findings/{findingId}` (`PATCH /v1/labs/{labId}/submissions/{submissionId}/findings/{findingId}`) — TA review decision (`PASS` / `VIOLATION`) with evidence and audit logging.
+  - `POST /labs/{labId}/review-queue/bulk-approve-hard-rule` (`POST /v1/labs/{labId}/review-queue/bulk-approve-hard-rule`) — TA bulk approval strictly limited to `HARD_RULE` violations (`Proposal §2.5`, never `LLM` or `unsure`).
   - `POST /labs/{labId}/publish` (`POST /v1/labs/{labId}/publish`) — Atomic, state-idempotent lab grade publishing gated by deadline, judge/checker completion, and zero pending reviews.
 - **Referenced FAQs & Contracts:** [FAQ-01](../proposal/FAQ.md#faq-01), [FAQ-02](../proposal/FAQ.md#faq-02), [FAQ-03](../proposal/FAQ.md#faq-03), [FAQ-04](../proposal/FAQ.md#faq-04), [FAQ-08](../proposal/FAQ.md#faq-08), [FAQ-09](../proposal/FAQ.md#faq-09), [FAQ-10](../proposal/FAQ.md#faq-10), [FAQ-11](../proposal/FAQ.md#faq-11), [FAQ-12](../proposal/FAQ.md#faq-12), [checker-output.md](checker-output.md), [post-submissions.md](post-submissions.md), PA#3 Syllabus Rule.
 
@@ -38,6 +39,7 @@ All endpoints in this contract require a signed `HS256` Bearer JWT (`Authorizati
 | `GET /labs/{labId}/review-queue` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
 | `GET /labs/{labId}/submissions/{submissionId}/review` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
 | `PATCH /labs/{labId}/submissions/{submissionId}/findings/{findingId}` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
+| `POST /labs/{labId}/review-queue/bulk-approve-hard-rule` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
 | `POST /labs/{labId}/publish` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
 
 ### 1.3 Privacy, Grading Visibility & Keyset Pagination Conventions
@@ -72,7 +74,7 @@ Every error response returns `Content-Type: application/problem+json` with requi
 
 | Status | `type` URI | `title` | Triggering Conditions | Extensions / Headers |
 |:---:|---|---|---|---|
-| `400` | `https://leetkob.edu.vn/errors/bad-request` | `Bad Request` | Malformed JSON; invalid `scope` query param; malformed/out-of-scope `cursor` or `limit` outside `1..100`; invalid `decision` / `deduction` / `evidence` / `reason`; `decision === 'VIOLATION'` without $\ge 1$ evidence line (`FAQ-09`); modifying a finding after Publish without a non-empty `reason` (`FAQ-12`). | `errors[]` on `PATCH` body validation errors |
+| `400` | `https://leetkob.edu.vn/errors/bad-request` | `Bad Request` | Malformed JSON; invalid `scope` query param; malformed/out-of-scope `cursor` or `limit` outside `1..100`; invalid `decision` / `deduction` / `evidence` / `reason`; `decision === 'VIOLATION'` without $\ge 1$ evidence line (`FAQ-09`); custom `deduction` differing from the constraint's `configuredDeduction` without a non-empty `reason` (`FAQ-11`); modifying a finding after Publish without a non-empty `reason` (`FAQ-12`). | `errors[]` on `PATCH` body validation errors |
 | `401` | `https://leetkob.edu.vn/errors/unauthorized` | `Unauthorized` | Missing, malformed, invalid-signature, or expired Bearer JWT. | — |
 | `403` | `https://leetkob.edu.vn/errors/forbidden` | `Forbidden` | Student accessing another student's submission (IDOR) or TA review/publish endpoints; TA accessing a lab outside assigned `class_staff`; unenrolled student accessing class lab. | — |
 | `404` | `https://leetkob.edu.vn/errors/not-found` | `Not Found` | Unknown `labId`, `submissionId` (or not belonging to `labId`), `findingId`, or unknown route. | — |
@@ -368,12 +370,26 @@ For `STUDENT`, contains only caller's own submissions; for `TA`/`ADMIN`, contain
   1. Body parser (`413`/`400`) → JWT (`401`) → `Content-Type: application/json` (`415`).
   2. Multi-field body validation (collects all invalid fields into `errors[]`, returns `400`):
      - `decision`: required `"PASS"` or `"VIOLATION"`.
-     - `deduction` (optional): finite number in `[0, 10]`. Defaults to the lab constraint's `configuredDeduction` when `decision === "VIOLATION"`, forced to `0` when `decision === "PASS"`.
+     - `deduction` (optional): finite number in `[0, 10]`. Defaults to the lab constraint's `configuredDeduction` when `decision === "VIOLATION"`, forced to `0` when `decision === "PASS"`. When `decision === "VIOLATION"` and `deduction` differs from `configuredDeduction`, a non-empty `reason` is required (`FAQ-11`, `FAQ-12`).
      - `evidence`: array of `{ line: int >= 1, text: non-empty string }`; required non-empty (`length >= 1`) when `decision === "VIOLATION"` (`FAQ-09`).
-     - `reason`: optional string or `null` before Publish; **required non-empty string after Publish** (`lab.isPublished === true`, else `400`, `FAQ-12`).
+     - `reason`: optional string or `null` before Publish when using `configuredDeduction`; **required non-empty string** whenever overriding `configuredDeduction` (`FAQ-11`) or modifying a finding after Publish (`lab.isPublished === true`, else `400`, `FAQ-12`).
   3. Authorization (`TA` owning class or `ADMIN` → `403`) → existence of `labId` / `submissionId` / `findingId` (`404`).
 - **Persistence & Audit:** Atomically updates `constraint_findings` (`reviewStatus` → `"APPROVED_VIOLATION"` or `"DISMISSED_PASS"`) and inserts a `TA_REVIEW_FINDING` row into `audit_logs` capturing both `before_state` and `after_state` (`FAQ-10`, `FAQ-12`). On any `4xx`/`5xx` refusal, zero rows change.
 - **Response (`200 OK`):** Updated `ConstraintFindingRecord` (Section 3.4).
+
+### 4.6b `POST /labs/{labId}/review-queue/bulk-approve-hard-rule`
+- **Auth:** `TA` (owning class) or `ADMIN` (`STUDENT` and other-class `TA` → `403`).
+- **Headers:** `Authorization: Bearer <jwt>`, optional `Content-Type: application/json`.
+- **Request Body (optional):** `{ "constraintCode"?: "C1", "reason"?: "Confirmed AST ban-list violations." }`
+- **Guardrail (`Proposal §2.5`, `F2`, Syllabus Rule):** Atomically approves **ONLY** `PENDING_REVIEW` findings on counted `AC` submissions where `source === "HARD_RULE" && verdict === "violation"` and non-empty AST `evidence` exists (optionally narrowed to `constraintCode`). Uses each constraint's `configuredDeduction` (`FAQ-11`), copies AST `evidence` into `taEvidence`, and inserts one `TA_REVIEW_FINDING` row into `audit_logs` per approved finding. **NEVER approves or modifies `LLM` or `unsure` findings.**
+- **Response (`200 OK`):**
+```json
+{
+  "labId": "lab_018f2d5e-7a91-7f3c-b26a-98124d63e001",
+  "approvedCount": 3,
+  "findingIds": ["fnd_1", "fnd_2", "fnd_3"]
+}
+```
 
 ### 4.7 `POST /labs/{labId}/publish`
 - **Auth:** `TA` (owning class) or `ADMIN` (`STUDENT` and other-class `TA` → `403`).
