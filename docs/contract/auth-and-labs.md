@@ -2,7 +2,10 @@
 
 - **Endpoints (Baseline & `/v1` Alias):**
   - `GET /health` (`GET /v1/health`) — Service & persistence readiness probe.
-  - `POST /auth/login` (`POST /v1/auth/login`) — Authenticate user by `username` or `email` and issue HS256 Bearer JWT.
+  - `POST /auth/register` (`POST /v1/auth/register`) — Self-register a new `STUDENT` account by email/password/displayName and issue an HS256 access + refresh JWT pair (`A1`).
+  - `POST /auth/login` (`POST /v1/auth/login`) — Authenticate user by `username` or `email` and issue HS256 access + refresh JWT pair (`A1`).
+  - `POST /auth/refresh` (`POST /v1/auth/refresh`) — Rotate a valid, unrevoked refresh JWT for a fresh access + refresh JWT pair (`A1`).
+  - `POST /auth/logout` (`POST /v1/auth/logout`) — Revoke a refresh JWT so it can no longer mint access tokens (`A1`).
   - `GET /auth/me` (`GET /v1/auth/me`) — Retrieve authenticated caller profile (`email`, `displayName`, `role`, `classIds`).
   - `GET /users` (`GET /v1/users`) — `ADMIN`-only keyset cursor-paginated user directory (optional `?role=TA|STUDENT|ADMIN` filter for class staff assignment, `FAQ-01`).
   - `GET /classes` (`GET /v1/classes`) — Keyset cursor-paginated list of classes visible to caller role/ownership.
@@ -21,6 +24,7 @@
 ## 1. Conventions
 
 ### 1.1 Media Types, Identifiers, Time, Units & Unknown Fields
+
 - **Request `Content-Type`:** `application/json` is required on all `POST` endpoints (`415 Unsupported Media Type` otherwise). Raw JSON transport bodies exceeding **524,288 bytes (512 KiB)** are rejected with `413 Payload Too Large`.
 - **Success `Content-Type`:** `application/json`.
 - **Error `Content-Type`:** `application/problem+json` ([RFC 9457](https://datatracker.ietf.org/doc/html/rfc9457)).
@@ -36,27 +40,34 @@
 - **Unknown Fields:** Extra unrecognized JSON properties in request bodies are ignored unless a field validation rule explicitly rejects them.
 
 ### 1.2 Authentication, Roles & Ownership
-Except for `GET /health` and `POST /auth/login`, every endpoint requires a valid signed `HS256` Bearer JWT (`Authorization: Bearer <token>`, 24h TTL, required claims `sub`, `role`, `classIds`, `exp`). Missing, malformed, invalid-signature, or expired tokens return `401 Unauthorized`. Raw user IDs or unsigned fixture tokens are strictly rejected (Verified Incident 2026-11-11).
+
+Except for `GET /health`, `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, and `POST /auth/logout`, every endpoint requires a valid signed `HS256` Bearer **access** JWT (`Authorization: Bearer <token>`, `typ: "access"`, required claims `sub`, `role`, `classIds`, `exp`). Missing, malformed, invalid-signature, expired, or refresh-typed (`typ: "refresh"`) tokens return `401 Unauthorized`. Raw user IDs or unsigned fixture tokens are strictly rejected (Verified Incident 2026-11-11).
+
+**Refresh Tokens (`A1`):** `POST /auth/register`, `POST /auth/login`, and `POST /auth/refresh` issue a 7-day `HS256` refresh JWT (`typ: "refresh"`, unique `jti`). Only the SHA-256 hash of each refresh token is persisted in PostgreSQL (`refresh_tokens`). Rotating a refresh token revokes the previous token (`replaced_by`); presenting a revoked or expired refresh token returns `401 Unauthorized`.
 
 **Authorization Status Policy:** Unauthenticated callers always receive `401`. Authenticated callers lacking role permission or class ownership receive `403 Forbidden` (pinned across PA#2/PA#3 contracts and `PA3_rubric.md` Criterion 1). Missing resources (`classId` on `GET /classes/{classId}/labs`, `labId` on `GET /labs/{labId}`) return `404 Not Found`. On `POST /classes/{classId}/labs` and `POST /labs`, the TA's assigned `class_staff` membership is verified before loading class details, so an unassigned or unknown `classId` returns `403 Forbidden`.
 
-| Endpoint | Public | `STUDENT` (Enrolled) | `STUDENT` (Unenrolled) | `TA` (Owning Class) | `TA` (Other Class) | `ADMIN` |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|
-| `GET /health` | `200` / `503` | `200` / `503` | `200` / `503` | `200` / `503` | `200` / `503` | `200` / `503` |
-| `POST /auth/login` | `200` / `401` | `200` / `401` | `200` / `401` | `200` / `401` | `200` / `401` | `200` / `401` |
-| `GET /auth/me` | `401` | `200` | `200` | `200` | `200` | `200` |
-| `GET /users` | `401` | `403 Forbidden` | `403 Forbidden` | `403 Forbidden` | `403 Forbidden` | `200 OK` |
-| `GET /classes` | `401` | Own `ACTIVE` classes | Own `ACTIVE` classes (`[]`) | Assigned classes | Assigned classes | All classes |
-| `POST /classes` | `401` | `403 Forbidden` | `403 Forbidden` | `403 Forbidden` | `403 Forbidden` | `201 Created` |
-| `POST /classes/join` | `401` | `200 OK` | `200 OK` / `404` | `403 Forbidden` | `403 Forbidden` | `403 Forbidden` |
-| `POST /classes/{classId}/enrollments` | `401` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
-| `GET /classes/{classId}/labs` | `401` | `200` (sanitized) | `403 Forbidden` | `200` (full + counts) | `403 Forbidden` | `200` (full + counts) |
-| `POST /classes/{classId}/labs` | `401` | `403 Forbidden` | `403 Forbidden` | `201 Created` | `403 Forbidden` | `403 Forbidden` |
-| `POST /labs` | `401` | `403 Forbidden` | `403 Forbidden` | `201 Created` | `403 Forbidden` | `403 Forbidden` |
-| `GET /labs` | `401` | Own classes (sanitized) | `[]` | Own classes (full) | Own classes (full) | All labs (full) |
-| `GET /labs/{labId}` | `401` | `200` (sanitized) | `403 Forbidden` | `200` (full) | `403 Forbidden` | `200` (full) |
+| Endpoint                              |    Public     |  `STUDENT` (Enrolled)   |   `STUDENT` (Unenrolled)    |  `TA` (Owning Class)  | `TA` (Other Class) |        `ADMIN`        |
+| ------------------------------------- | :-----------: | :---------------------: | :-------------------------: | :-------------------: | :----------------: | :-------------------: |
+| `GET /health`                         | `200` / `503` |      `200` / `503`      |        `200` / `503`        |     `200` / `503`     |   `200` / `503`    |     `200` / `503`     |
+| `POST /auth/register`                 | `201` / `409` |      `201` / `409`      |        `201` / `409`        |     `201` / `409`     |   `201` / `409`    |     `201` / `409`     |
+| `POST /auth/login`                    | `200` / `401` |      `200` / `401`      |        `200` / `401`        |     `200` / `401`     |   `200` / `401`    |     `200` / `401`     |
+| `POST /auth/refresh`                  | `200` / `401` |      `200` / `401`      |        `200` / `401`        |     `200` / `401`     |   `200` / `401`    |     `200` / `401`     |
+| `POST /auth/logout`                   |     `200`     |          `200`          |            `200`            |         `200`         |       `200`        |         `200`         |
+| `GET /auth/me`                        |     `401`     |          `200`          |            `200`            |         `200`         |       `200`        |         `200`         |
+| `GET /users`                          |     `401`     |     `403 Forbidden`     |       `403 Forbidden`       |    `403 Forbidden`    |  `403 Forbidden`   |       `200 OK`        |
+| `GET /classes`                        |     `401`     |  Own `ACTIVE` classes   | Own `ACTIVE` classes (`[]`) |   Assigned classes    |  Assigned classes  |      All classes      |
+| `POST /classes`                       |     `401`     |     `403 Forbidden`     |       `403 Forbidden`       |    `403 Forbidden`    |  `403 Forbidden`   |     `201 Created`     |
+| `POST /classes/join`                  |     `401`     |        `200 OK`         |      `200 OK` / `404`       |    `403 Forbidden`    |  `403 Forbidden`   |    `403 Forbidden`    |
+| `POST /classes/{classId}/enrollments` |     `401`     |     `403 Forbidden`     |       `403 Forbidden`       |       `200 OK`        |  `403 Forbidden`   |       `200 OK`        |
+| `GET /classes/{classId}/labs`         |     `401`     |    `200` (sanitized)    |       `403 Forbidden`       | `200` (full + counts) |  `403 Forbidden`   | `200` (full + counts) |
+| `POST /classes/{classId}/labs`        |     `401`     |     `403 Forbidden`     |       `403 Forbidden`       |     `201 Created`     |  `403 Forbidden`   |    `403 Forbidden`    |
+| `POST /labs`                          |     `401`     |     `403 Forbidden`     |       `403 Forbidden`       |     `201 Created`     |  `403 Forbidden`   |    `403 Forbidden`    |
+| `GET /labs`                           |     `401`     | Own classes (sanitized) |            `[]`             |  Own classes (full)   | Own classes (full) |    All labs (full)    |
+| `GET /labs/{labId}`                   |     `401`     |    `200` (sanitized)    |       `403 Forbidden`       |     `200` (full)      |  `403 Forbidden`   |     `200` (full)      |
 
 ### 1.3 Visibility & Keyset Cursor Pagination Conventions
+
 1. **Student Lab Redaction (`FAQ-02`, `FAQ-06`):** For `STUDENT` callers, hidden test cases (`isHidden: true`) and their inputs/expected outputs are stripped at the SQL layer (`WHERE is_hidden = FALSE`). Students always see public sample tests, every constraint with its `deduction`, runtime limits (`FAQ-05`), and `reviewNotice`.
 2. **Keyset Cursor Pagination (`GET /users`, `GET /classes`, `GET /classes/{classId}/labs`):**
    - Query params: `cursor` (optional opaque Base64URL string), `limit` (optional integer `1..100`, default `20` on classes/labs and `50` on users).
@@ -74,22 +85,23 @@ Every error response returns `Content-Type: application/problem+json` with requi
 - **Field-Level Validation Reporting (`errors[]`):** For multi-field request validation errors (`400 Bad Request` on `POST /auth/login`, `POST /classes`, `POST /classes/{classId}/labs`, `POST /labs`), the response includes an optional extension array `errors: Array<{ field: string; message: string }>` listing **every** invalid field (not only the first). `detail` carries the first error summary for backward compatibility.
 - **Internal Server Errors (`500`):** Never expose SQL errors, table/column names, file paths, or stack traces. The server returns a fixed safe `detail`, attaches an `X-Request-Id` response header, and logs the full stack trace internally keyed by that `requestId`.
 
-| Status | `type` URI | `title` | Triggering Conditions | Extensions / Headers |
-|:---:|---|---|---|---|
-| `400` | `https://leetkob.edu.vn/errors/bad-request` | `Bad Request` | Malformed JSON; invalid `role` filter on `GET /users`; invalid/out-of-scope `cursor` or `limit` outside `1..100`; invalid optional `Idempotency-Key` (non-UUID-v4); missing/invalid `inviteCode` on `POST /classes/join`; empty/invalid `identifiers` on `POST /classes/{classId}/enrollments`; missing/invalid fields on `POST /auth/login`, `POST /classes`, `POST /labs`, or `POST /classes/{classId}/labs` (`openedAt >= deadline`, `cpuTimeLimitSec` outside `1..5`, `memoryLimitMb` outside `64..512`, empty `testCases`/`constraints`, `deduction` outside `[0, 10]`). | `errors[]` on body field validation errors |
-| `401` | `https://leetkob.edu.vn/errors/unauthorized` | `Unauthorized` | Invalid `username`/`email` or `password` on `POST /auth/login`; missing, malformed, unsigned, invalid-signature, or expired Bearer JWT on protected endpoints. | — |
-| `403` | `https://leetkob.edu.vn/errors/forbidden` | `Forbidden` | Non-`ADMIN` calling `GET /users` or `POST /classes`; non-`STUDENT` calling `POST /classes/join`; `STUDENT` or unassigned `TA` calling `POST /classes/{classId}/enrollments`; non-`TA` calling `POST /labs` or `POST /classes/{classId}/labs`; cross-class TA or unenrolled student accessing a class or lab (`FAQ-01`). | — |
-| `404` | `https://leetkob.edu.vn/errors/not-found` | `Not Found` | Unknown `inviteCode` on `POST /classes/join`; requested `classId` (on `GET /classes/{classId}/labs` or `POST /classes/{classId}/enrollments`), `labId` (on `GET /labs/{labId}`), or unknown HTTP route. | — |
-| `409` | `https://leetkob.edu.vn/errors/conflict` | `Conflict` | `POST /classes` attempted with a `code` that already exists (case-insensitive, enforced atomically in DB via `LOWER(code)` unique index). | — |
-| `409` | `https://leetkob.edu.vn/errors/idempotency-conflict` | `Conflict` | Optional `Idempotency-Key` reused by the same caller within 24h with a different payload or on a different route/target class. | — |
-| `413` | `https://leetkob.edu.vn/errors/payload-too-large` | `Payload Too Large` | Raw JSON HTTP body exceeds 512 KiB transport limit. | — |
-| `415` | `https://leetkob.edu.vn/errors/unsupported-media-type` | `Unsupported Media Type` | `POST` request missing `Content-Type: application/json`. | — |
-| `500` | `https://leetkob.edu.vn/errors/internal-server-error` | `Internal Server Error` | Unexpected server/database failure (safe fixed detail; stack logged internally with `requestId`). | Header `X-Request-Id` |
-| `503` | `https://leetkob.edu.vn/errors/service-unavailable` | `Service Unavailable` | `GET /health` when PostgreSQL connectivity check fails (`detail: "Database connectivity check failed."`). | — |
+| Status | `type` URI                                             | `title`                  | Triggering Conditions                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Extensions / Headers                       |
+| :----: | ------------------------------------------------------ | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `400`  | `https://leetkob.edu.vn/errors/bad-request`            | `Bad Request`            | Malformed JSON; invalid `role` filter on `GET /users`; invalid/out-of-scope `cursor` or `limit` outside `1..100`; invalid optional `Idempotency-Key` (non-UUID-v4); missing/invalid `inviteCode` on `POST /classes/join`; empty/invalid `identifiers` on `POST /classes/{classId}/enrollments`; missing/invalid fields on `POST /auth/login`, `POST /classes`, `POST /labs`, or `POST /classes/{classId}/labs` (`openedAt >= deadline`, `cpuTimeLimitSec` outside `1..5`, `memoryLimitMb` outside `64..512`, empty `testCases`/`constraints`, `deduction` outside `[0, 10]`). | `errors[]` on body field validation errors |
+| `401`  | `https://leetkob.edu.vn/errors/unauthorized`           | `Unauthorized`           | Invalid `username`/`email` or `password` on `POST /auth/login`; missing, malformed, unsigned, invalid-signature, or expired Bearer JWT on protected endpoints.                                                                                                                                                                                                                                                                                                                                                                                                                | —                                          |
+| `403`  | `https://leetkob.edu.vn/errors/forbidden`              | `Forbidden`              | Non-`ADMIN` calling `GET /users` or `POST /classes`; non-`STUDENT` calling `POST /classes/join`; `STUDENT` or unassigned `TA` calling `POST /classes/{classId}/enrollments`; non-`TA` calling `POST /labs` or `POST /classes/{classId}/labs`; cross-class TA or unenrolled student accessing a class or lab (`FAQ-01`).                                                                                                                                                                                                                                                       | —                                          |
+| `404`  | `https://leetkob.edu.vn/errors/not-found`              | `Not Found`              | Unknown `inviteCode` on `POST /classes/join`; requested `classId` (on `GET /classes/{classId}/labs` or `POST /classes/{classId}/enrollments`), `labId` (on `GET /labs/{labId}`), or unknown HTTP route.                                                                                                                                                                                                                                                                                                                                                                       | —                                          |
+| `409`  | `https://leetkob.edu.vn/errors/conflict`               | `Conflict`               | `POST /classes` attempted with a `code` that already exists (case-insensitive, enforced atomically in DB via `LOWER(code)` unique index).                                                                                                                                                                                                                                                                                                                                                                                                                                     | —                                          |
+| `409`  | `https://leetkob.edu.vn/errors/idempotency-conflict`   | `Conflict`               | Optional `Idempotency-Key` reused by the same caller within 24h with a different payload or on a different route/target class.                                                                                                                                                                                                                                                                                                                                                                                                                                                | —                                          |
+| `413`  | `https://leetkob.edu.vn/errors/payload-too-large`      | `Payload Too Large`      | Raw JSON HTTP body exceeds 512 KiB transport limit.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | —                                          |
+| `415`  | `https://leetkob.edu.vn/errors/unsupported-media-type` | `Unsupported Media Type` | `POST` request missing `Content-Type: application/json`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | —                                          |
+| `500`  | `https://leetkob.edu.vn/errors/internal-server-error`  | `Internal Server Error`  | Unexpected server/database failure (safe fixed detail; stack logged internally with `requestId`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Header `X-Request-Id`                      |
+| `503`  | `https://leetkob.edu.vn/errors/service-unavailable`    | `Service Unavailable`    | `GET /health` when PostgreSQL connectivity check fails (`detail: "Database connectivity check failed."`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | —                                          |
 
 ### Example Problem Responses (`application/problem+json`)
 
 - **400 Validation Error (Multi-Field `errors[]`):**
+
 ```json
 {
   "type": "https://leetkob.edu.vn/errors/bad-request",
@@ -105,6 +117,7 @@ Every error response returns `Content-Type: application/problem+json` with requi
 ```
 
 - **403 Forbidden:**
+
 ```json
 {
   "type": "https://leetkob.edu.vn/errors/forbidden",
@@ -120,6 +133,7 @@ Every error response returns `Content-Type: application/problem+json` with requi
 ## 3. Resources
 
 ### 3.1 `HealthResponse`
+
 ```json
 {
   "status": "ok",
@@ -127,16 +141,20 @@ Every error response returns `Content-Type: application/problem+json` with requi
 }
 ```
 
-| Field | Type | Nullable | Rules |
-|---|---|:---:|---|
-| `status` | `"ok"` | No | Always `"ok"` when HTTP `200`. |
-| `persistence` | `"postgres" \| "memory"` | No | Active persistence adapter mode. |
+| Field         | Type                     | Nullable | Rules                            |
+| ------------- | ------------------------ | :------: | -------------------------------- |
+| `status`      | `"ok"`                   |    No    | Always `"ok"` when HTTP `200`.   |
+| `persistence` | `"postgres" \| "memory"` |    No    | Active persistence adapter mode. |
 
 ### 3.2 `LoginResponse` & `UserProfile`
-- **`POST /auth/login` response (`LoginResponse`):** preserves exact compact `user` shape (`id`, `username`, `role`, `classIds`):
+
+- **`POST /auth/login` response (`LoginResponse`):** preserves exact compact `user` shape (`id`, `username`, `role`, `classIds`) and additively returns `refreshToken` and `expiresIn` (seconds):
+
 ```json
 {
   "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "refreshToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "expiresIn": 3600,
   "user": {
     "id": "usr_ta_01",
     "username": "ta1",
@@ -145,7 +163,10 @@ Every error response returns `Content-Type: application/problem+json` with requi
   }
 }
 ```
+
+- **`POST /auth/register` (`201 Created`) & `POST /auth/refresh` (`200 OK`) response:** returns `{ accessToken, refreshToken, expiresIn, user }` with full `UserProfile` (`email` and `displayName` included; `passwordHash` strictly omitted).
 - **`GET /auth/me` response (`UserProfile`):** returns full profile including `email` and `displayName` (**strictly omits** `passwordHash`):
+
 ```json
 {
   "id": "usr_ta_01",
@@ -157,16 +178,17 @@ Every error response returns `Content-Type: application/problem+json` with requi
 }
 ```
 
-| Field | Type | Optional / Nullable | Rules |
-|---|---|:---:|---|
-| `id` | `string` | Required, non-null | Opaque user identifier. |
-| `username` | `string` | Required, non-null | Unique login username. |
-| `email` | `string` | Present on `GET /auth/me` | Unique user email address. |
-| `displayName` | `string` | Present on `GET /auth/me` | Human-readable display name. |
-| `role` | `"STUDENT" \| "TA" \| "ADMIN"` | Required, non-null | Caller role enum. |
-| `classIds` | `string[]` | Required, non-null | Active enrolled classes (`STUDENT`), assigned classes (`TA`), or `[]` (`ADMIN`). |
+| Field         | Type                           |    Optional / Nullable    | Rules                                                                            |
+| ------------- | ------------------------------ | :-----------------------: | -------------------------------------------------------------------------------- |
+| `id`          | `string`                       |    Required, non-null     | Opaque user identifier.                                                          |
+| `username`    | `string`                       |    Required, non-null     | Unique login username.                                                           |
+| `email`       | `string`                       | Present on `GET /auth/me` | Unique user email address.                                                       |
+| `displayName` | `string`                       | Present on `GET /auth/me` | Human-readable display name.                                                     |
+| `role`        | `"STUDENT" \| "TA" \| "ADMIN"` |    Required, non-null     | Caller role enum.                                                                |
+| `classIds`    | `string[]`                     |    Required, non-null     | Active enrolled classes (`STUDENT`), assigned classes (`TA`), or `[]` (`ADMIN`). |
 
 ### 3.3 `ClassSummaryRecord`
+
 ```json
 {
   "id": "class_cs101",
@@ -182,21 +204,23 @@ Every error response returns `Content-Type: application/problem+json` with requi
 }
 ```
 
-| Field | Type | Nullable | Rules |
-|---|---|:---:|---|
-| `id` | `string` | No | Opaque class ID (`class_*`). |
-| `code` | `string` | No | Non-empty unique class code (case-insensitive). |
-| `name` | `string` | No | Non-empty class title. |
-| `term` | `string` | No | Academic term label. |
-| `inviteCode` | `string \| null` | Yes | Case-insensitive class join code (auto-generated as `LK-XXXXXX` on `POST /classes`; demo defaults `LK-24CLC1`, `LK-24CLC2`). |
-| `createdBy` | `string \| null` | Yes | Creator `ADMIN` user ID or `null`. |
-| `taIds` | `string[]` | No | Assigned TA user IDs (`class_staff`). |
-| `studentCount` | `integer` | No | Count of `ACTIVE` enrolled students (`>= 0`). |
-| `labCount` | `integer` | No | Count of labs belonging to the class (`>= 0`). |
-| `createdAt` | `string (ISO 8601)` | No | UTC creation timestamp used in keyset pagination. |
+| Field          | Type                | Nullable | Rules                                                                                                                        |
+| -------------- | ------------------- | :------: | ---------------------------------------------------------------------------------------------------------------------------- |
+| `id`           | `string`            |    No    | Opaque class ID (`class_*`).                                                                                                 |
+| `code`         | `string`            |    No    | Non-empty unique class code (case-insensitive).                                                                              |
+| `name`         | `string`            |    No    | Non-empty class title.                                                                                                       |
+| `term`         | `string`            |    No    | Academic term label.                                                                                                         |
+| `inviteCode`   | `string \| null`    |   Yes    | Case-insensitive class join code (auto-generated as `LK-XXXXXX` on `POST /classes`; demo defaults `LK-24CLC1`, `LK-24CLC2`). |
+| `createdBy`    | `string \| null`    |   Yes    | Creator `ADMIN` user ID or `null`.                                                                                           |
+| `taIds`        | `string[]`          |    No    | Assigned TA user IDs (`class_staff`).                                                                                        |
+| `studentCount` | `integer`           |    No    | Count of `ACTIVE` enrolled students (`>= 0`).                                                                                |
+| `labCount`     | `integer`           |    No    | Count of labs belonging to the class (`>= 0`).                                                                               |
+| `createdAt`    | `string (ISO 8601)` |    No    | UTC creation timestamp used in keyset pagination.                                                                            |
 
 ### 3.4 `Lab` (TA / Admin View) vs `LabStudentView` (Student View)
+
 - **TA / Admin View (`Lab`):** includes all `testCases` (`isHidden: false` and `isHidden: true`), all `constraints`, `createdAt`, and optional counts (`submissionCount`, `pendingReviewCount`) in `GET /classes/{classId}/labs`.
+
 ```json
 {
   "id": "lab_018f2d5e-7a91-7f3c-b26a-98124d63e001",
@@ -214,8 +238,18 @@ Every error response returns `Content-Type: application/problem+json` with requi
   "createdBy": "usr_ta_01",
   "createdAt": "2026-11-01T00:00:00.000Z",
   "testCases": [
-    { "id": "tc_1", "input": "5\n4 2 1 5 3\n", "expectedOutput": "1 2 3 4 5\n", "isHidden": false },
-    { "id": "tc_2", "input": "4\n9 7 5 3\n", "expectedOutput": "3 5 7 9\n", "isHidden": true }
+    {
+      "id": "tc_1",
+      "input": "5\n4 2 1 5 3\n",
+      "expectedOutput": "1 2 3 4 5\n",
+      "isHidden": false
+    },
+    {
+      "id": "tc_2",
+      "input": "4\n9 7 5 3\n",
+      "expectedOutput": "3 5 7 9\n",
+      "isHidden": true
+    }
   ],
   "constraints": [
     {
@@ -231,7 +265,9 @@ Every error response returns `Content-Type: application/problem+json` with requi
   ]
 }
 ```
+
 - **Student View (`LabStudentView`):** strictly omits all `testCases` where `isHidden === true` (`FAQ-02`), omits `createdBy` / `submissionCount` / `pendingReviewCount`, includes runtime limits (`FAQ-05`) and every constraint with its `deduction`, and adds `reviewNotice` (`FAQ-06`):
+
 ```json
 {
   "id": "lab_018f2d5e-7a91-7f3c-b26a-98124d63e001",
@@ -247,67 +283,122 @@ Every error response returns `Content-Type: application/problem+json` with requi
   "publishedAt": null,
   "isPublished": false,
   "testCases": [
-    { "id": "tc_1", "input": "5\n4 2 1 5 3\n", "expectedOutput": "1 2 3 4 5\n", "isHidden": false }
+    {
+      "id": "tc_1",
+      "input": "5\n4 2 1 5 3\n",
+      "expectedOutput": "1 2 3 4 5\n",
+      "isHidden": false
+    }
   ],
   "constraints": [
-    { "id": "C1", "text": "Do not call a library sort function: `std::sort`...", "deduction": 3 },
-    { "id": "C2", "text": "Sort with a merge sort you wrote yourself.", "deduction": 4 }
+    {
+      "id": "C1",
+      "text": "Do not call a library sort function: `std::sort`...",
+      "deduction": 3
+    },
+    {
+      "id": "C2",
+      "text": "Sort with a merge sort you wrote yourself.",
+      "deduction": 4
+    }
   ],
   "reviewNotice": "Submitted code is checked by syntax hard rules and an anonymized LLM constraint checker (comments, names, and student IDs are removed). A TA reviews all deductions before grades are published."
 }
 ```
 
-| Field | Type | Visibility / Optionality | Rules |
-|---|---|---|---|
-| `id` | `string` | All roles | Opaque lab ID (`lab_*`). |
-| `classId` | `string` | All roles | Owning class ID. |
-| `classCode` | `string` | Optional (additive) | Human-readable owning class code (e.g. `CSC10002-24CLC1`). |
-| `title` | `string` | All roles | Non-empty lab title. |
-| `statement` | `string` | All roles | Markdown problem statement. |
-| `openedAt` | `string (ISO 8601)` | Optional (`string \| undefined`) | Lab opening time; strictly before `deadline` when set. |
-| `deadline` | `string (ISO 8601)` | All roles | Submission cutoff timestamp (`FAQ-03`). |
-| `cpuTimeLimitSec` | `integer` | All roles | Seconds per test case, `1..5` (default `1`, `FAQ-05`). |
-| `memoryLimitMb` | `integer` | All roles | Megabytes per test case, `64..512` (default `256`, `FAQ-05`). |
-| `maxPayloadSize` | `integer` | All roles | Fixed `65536` bytes (64 KiB, `FAQ-05`). |
-| `isActive` | `boolean` | All roles | Active lab flag. |
-| `publishedAt` | `string \| null` | All roles | UTC publish timestamp or `null` before Publish. |
-| `isPublished` | `boolean` | All roles | `true` iff `publishedAt !== null`. |
-| `createdAt` | `string (ISO 8601)` | Optional (present on created/DB labs) | UTC creation timestamp used in keyset pagination. |
-| `createdBy` | `string \| null` | `TA` / `ADMIN` only (omitted for `STUDENT`) | Creator TA user ID. |
-| `testCases` | `LabTestCase[]` | `STUDENT`: `isHidden === false` only | `{ id, ordinal?, input, expectedOutput, isHidden }`. |
-| `constraints` | `LabConstraint[]` | All roles | `{ id, code?, checkType?, text, banPatterns?, deduction (0..10) }`. |
-| `reviewNotice` | `string` | `STUDENT` only | Mandatory transparency disclosure (`FAQ-06`). |
+| Field                  | Type                                                     | Visibility / Optionality                              | Rules                                                                                                                                   |
+| ---------------------- | -------------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                   | `string`                                                 | All roles                                             | Opaque lab ID (`lab_*`).                                                                                                                |
+| `classId`              | `string`                                                 | All roles                                             | Owning class ID.                                                                                                                        |
+| `classCode`            | `string`                                                 | Optional (additive)                                   | Human-readable owning class code (e.g. `CSC10002-24CLC1`).                                                                              |
+| `title`                | `string`                                                 | All roles                                             | Non-empty lab title.                                                                                                                    |
+| `statement`            | `string`                                                 | All roles                                             | Markdown problem statement.                                                                                                             |
+| `openedAt`             | `string (ISO 8601)`                                      | Optional (`string \| undefined`)                      | Lab opening time; strictly before `deadline` when set.                                                                                  |
+| `deadline`             | `string (ISO 8601)`                                      | All roles                                             | Submission cutoff timestamp (`FAQ-03`).                                                                                                 |
+| `cpuTimeLimitSec`      | `integer`                                                | All roles                                             | Seconds per test case, `1..5` (default `1`, `FAQ-05`).                                                                                  |
+| `memoryLimitMb`        | `integer`                                                | All roles                                             | Megabytes per test case, `64..512` (default `256`, `FAQ-05`).                                                                           |
+| `maxPayloadSize`       | `integer`                                                | All roles                                             | Fixed `65536` bytes (64 KiB, `FAQ-05`).                                                                                                 |
+| `isActive`             | `boolean`                                                | All roles                                             | Active lab flag.                                                                                                                        |
+| `publishedAt`          | `string \| null`                                         | All roles                                             | UTC publish timestamp or `null` before Publish.                                                                                         |
+| `isPublished`          | `boolean`                                                | All roles                                             | `true` iff `publishedAt !== null`.                                                                                                      |
+| `createdAt`            | `string (ISO 8601)`                                      | Optional (present on created/DB labs)                 | UTC creation timestamp used in keyset pagination.                                                                                       |
+| `createdBy`            | `string \| null`                                         | `TA` / `ADMIN` only (omitted for `STUDENT`)           | Creator TA user ID.                                                                                                                     |
+| `testCases`            | `LabTestCase[]`                                          | `STUDENT`: `isHidden === false` only                  | `{ id, ordinal?, input, expectedOutput, isHidden }`.                                                                                    |
+| `constraints`          | `LabConstraint[]`                                        | All roles                                             | `{ id, code?, checkType?, text, banPatterns?, deduction (0..10) }`.                                                                     |
+| `reviewNotice`         | `string`                                                 | `STUDENT` only                                        | Mandatory transparency disclosure (`FAQ-06`).                                                                                           |
 | `latestStudentVerdict` | `"AC" \| "WA" \| "TLE" \| "MLE" \| "RE" \| "CE" \| null` | `STUDENT` on `GET /classes/{classId}/labs` (additive) | Caller's own latest submission verdict (`null` if unsubmitted or still `QUEUED`/`JUDGING`; never leaks other students or checker data). |
-| `submissionCount` | `integer` | `TA` / `ADMIN` on `GET /classes/{classId}/labs` | Total submissions in lab (`>= 0`). |
-| `pendingReviewCount` | `integer` | `TA` / `ADMIN` on `GET /classes/{classId}/labs` | Count of `PENDING_REVIEW` queue items (`>= 0`). |
+| `submissionCount`      | `integer`                                                | `TA` / `ADMIN` on `GET /classes/{classId}/labs`       | Total submissions in lab (`>= 0`).                                                                                                      |
+| `pendingReviewCount`   | `integer`                                                | `TA` / `ADMIN` on `GET /classes/{classId}/labs`       | Count of `PENDING_REVIEW` queue items (`>= 0`).                                                                                         |
 
 ---
 
 ## 4. Endpoints
 
 ### 4.1 `GET /health`
+
 - **Auth:** Public.
 - **Response (`200 OK`):** `HealthResponse` (`{ "status": "ok", "persistence": "postgres" | "memory" }`).
 - **Failure (`503 Service Unavailable`):** When PostgreSQL mode is enabled and `SELECT 1` fails (`type: https://leetkob.edu.vn/errors/service-unavailable`, `detail: "Database connectivity check failed."`).
 
 ### 4.2 `POST /auth/login`
+
 - **Auth:** Public.
 - **Headers:** `Content-Type: application/json` (required, else `415`).
 - **Request Body:** Accepts `username` **or** `email` (if both are provided, non-empty `username` takes precedence) plus non-empty `password`.
+
 ```json
 {
   "email": "ta1@leetkob.edu.vn",
   "password": "ta123"
 }
 ```
-- **Validation Order & Persistence:** Body parser (`413`/`400`) → `Content-Type` (`415`) → field validation (`400` with `errors[]` for missing identifier and/or password) → timing-safe `scrypt` password check (`401`). No state is mutated on failure.
+
+- **Validation Order & Persistence:** Body parser (`413`/`400`) → `Content-Type` (`415`) → field validation (`400` with `errors[]` for missing identifier and/or password) → timing-safe `scrypt` password check (`401`). On success, persists SHA-256 hash of issued `refreshToken` in `refresh_tokens`.
 - **Response (`200 OK`):** `LoginResponse` (Section 3.2).
 
+### 4.2b `POST /auth/register`
+
+- **Auth:** Public (`A1`). Always assigns `role: "STUDENT"` regardless of any role field sent by the client.
+- **Headers:** `Content-Type: application/json` (required, else `415`).
+- **Request Body:**
+
+```json
+{
+  "displayName": "Nguyễn Văn An",
+  "email": "an.nguyen@student.hcmus.edu.vn",
+  "password": "StrongPassword123"
+}
+```
+
+- `displayName`: required non-empty string (`1..120` chars, full Unicode supported).
+- `email`: required valid email address (`<= 254` chars, normalized case-insensitively).
+- `password`: required string (`8..128` chars).
+- `username` (optional): if omitted, server derives a unique login handle from the email local-part while assigning an opaque `std_<uuid>` user ID.
+- **Conflict (`409` `account-already-exists`):** Email or username already exists (case-insensitive, enforced atomically via `uniq_users_email_lower` and `uniq_users_username_lower`).
+- **Response (`201 Created`):** `{ accessToken, refreshToken, expiresIn, user }`.
+
+### 4.2c `POST /auth/refresh`
+
+- **Auth:** Public (authenticates via `refreshToken` in JSON body).
+- **Headers:** `Content-Type: application/json` (required, else `415`).
+- **Request Body:** `{ "refreshToken": "<jwt>" }` (`400` if missing/empty).
+- **Rotation & Reuse Protection:** Verifies `HS256` signature and `typ === "refresh"`, looks up SHA-256 hash in `refresh_tokens` (`FOR UPDATE`), rejects expired/unknown/revoked tokens with `401 Unauthorized` (if a previously rotated token is replayed, revokes all active refresh tokens for that user), marks the old token revoked (`replaced_by`), persists the newly hashed refresh token, and returns fresh `{ accessToken, refreshToken, expiresIn, user }`.
+- **Response (`200 OK`):** Fresh access + refresh JWT pair and updated `UserProfile`.
+
+### 4.2d `POST /auth/logout`
+
+- **Auth:** Public (accepts `refreshToken` in JSON body).
+- **Headers:** `Content-Type: application/json` (required, else `415`).
+- **Request Body:** `{ "refreshToken": "<jwt>" }` (`400` if missing/empty).
+- **Behavior:** Marks the matching `refresh_tokens` row revoked (`revoked_at = NOW()`). Idempotent: already-revoked or unknown tokens still return `200 OK` `{ "revoked": true }`.
+
 ### 4.3 `GET /auth/me`
+
 - **Auth:** Any authenticated user (`STUDENT`, `TA`, `ADMIN`).
 - **Response (`200 OK`):** `UserProfile` (Section 3.2).
 
 ### 4.3b `GET /users`
+
 - **Auth:** Strictly `ADMIN` (`TA`/`STUDENT` → `403 Forbidden`, unauthenticated → `401 Unauthorized`).
 - **Query Params:**
   - `role` (optional): `"STUDENT" | "TA" | "ADMIN"`. Any other non-empty value returns `400 Bad Request`.
@@ -317,18 +408,21 @@ Every error response returns `Content-Type: application/problem+json` with requi
 - **Response (`200 OK`):** `{ "items": UserProfile[], "nextCursor": "<opaque>" | null }`. Strictly omits `passwordHash` and inactive users (`is_active = FALSE`).
 
 ### 4.4 `GET /classes`
+
 - **Auth:** Any authenticated user (`ADMIN` sees all; `TA` sees assigned `class_staff`; `STUDENT` sees `ACTIVE` `class_enrollments`).
 - **Query Params:** `cursor` (optional opaque Base64URL keyset cursor bound to scope `classes`), `limit` (optional `1..100`, default `20`).
 - **Ordering:** `createdAt DESC, id DESC`.
 - **Response (`200 OK`):** `{ "items": ClassSummaryRecord[], "nextCursor": "<opaque>" | null }`. Empty result returns `{ "items": [], "nextCursor": null }`.
 
 ### 4.5 `POST /classes`
+
 - **Auth:** Strictly `ADMIN` (`TA`/`STUDENT` → `403 Forbidden`, checked before body validation).
 - **Headers:**
   - `Authorization: Bearer <admin_jwt>` (required)
   - `Content-Type: application/json` (required, else `415`)
   - `Idempotency-Key: <UUID v4>` (optional; if supplied, must be valid UUID v4 else `400`).
 - **Request Body:**
+
 ```json
 {
   "code": "CS201",
@@ -337,17 +431,20 @@ Every error response returns `Content-Type: application/problem+json` with requi
   "taIds": ["usr_ta_01"]
 }
 ```
-| Field | Type | Required | Validation Rules |
-|---|---|:---:|---|
-| `code` | `string` | **Yes** | Non-empty trimmed string; must be unique case-insensitively (`409 Conflict` if duplicate). |
-| `name` | `string` | **Yes** | Non-empty trimmed string. |
-| `term` | `string` | **Yes** | Non-empty trimmed string. |
-| `taIds` | `string[]` | No | Optional array of TA user IDs (default `[]`). |
+
+| Field   | Type       | Required | Validation Rules                                                                           |
+| ------- | ---------- | :------: | ------------------------------------------------------------------------------------------ |
+| `code`  | `string`   | **Yes**  | Non-empty trimmed string; must be unique case-insensitively (`409 Conflict` if duplicate). |
+| `name`  | `string`   | **Yes**  | Non-empty trimmed string.                                                                  |
+| `term`  | `string`   | **Yes**  | Non-empty trimmed string.                                                                  |
+| `taIds` | `string[]` |    No    | Optional array of TA user IDs (default `[]`).                                              |
+
 - **Validation Order:** Body parser (`413`/`400`) → JWT (`401`) → `ADMIN` role (`403`) → `Content-Type` (`415`) → optional `Idempotency-Key` UUID v4 format (`400`) → multi-field body validation (`400` with `errors[]`) → atomic idempotency lookup (`201` replay / `409 idempotency-conflict`) & case-insensitive uniqueness check (`409 conflict`).
 - **Persistence & Optional Idempotency:** Atomically inserts `classes`, `class_staff`, and (when `Idempotency-Key` is provided) `idempotency_records` in one transaction (`24h` TTL, scoped to `(actorId, Idempotency-Key)`, canonical SHA-256 fingerprint of `{ scope: "POST /classes", code, name, term, taIds }`). On any `4xx`/`5xx` refusal, zero rows change and nothing is cached.
 - **Response (`201 Created`):** Header `Location: /classes/{classId}` (plus mirrored `Idempotency-Key` when supplied) and body `ClassSummaryRecord` (including its auto-generated `inviteCode`).
 
 ### 4.5b `POST /classes/join`
+
 - **Auth:** Strictly `STUDENT` (`TA`/`ADMIN` → `403 Forbidden`).
 - **Headers:** `Authorization: Bearer <student_jwt>`, `Content-Type: application/json` (required, else `415`).
 - **Request Body:** `{ "inviteCode": "LK-24CLC2" }` (non-empty trimmed string; matched case-insensitively).
@@ -355,11 +452,13 @@ Every error response returns `Content-Type: application/problem+json` with requi
 - **Response (`200 OK`):** Updated `ClassSummaryRecord` for the joined class.
 
 ### 4.5c `POST /classes/{classId}/enrollments`
+
 - **Auth:** `ADMIN` or a `TA` assigned to `classId` (`STUDENT` or unassigned `TA` → `403 Forbidden`; unknown `classId` → `404 Not Found`).
 - **Headers:** `Authorization: Bearer <jwt>`, `Content-Type: application/json` (required, else `415`).
 - **Request Body:** `{ "identifiers": ["student2@leetkob.edu.vn", "student1"] }` — non-empty array of student email addresses or usernames (supports single-student add and CSV-imported batches, `FAQ-01`).
 - **Behavior:** Resolves each identifier (case-insensitive email or username) to an active `STUDENT` user account and atomically upserts `ACTIVE` rows in `class_enrollments`. Identifiers that do not match an active `STUDENT` are reported in `unknownIdentifiers` without failing valid rows.
 - **Response (`200 OK`):**
+
 ```json
 {
   "classId": "class_cs102",
@@ -370,34 +469,37 @@ Every error response returns `Content-Type: application/problem+json` with requi
 ```
 
 ### 4.6 `GET /classes/{classId}/labs`
+
 - **Auth:** `ADMIN` (all); `TA`/`STUDENT` must belong to `classId` (`404` if `classId` unknown; `403` if caller lacks access).
 - **Query Params:** `cursor` (optional opaque Base64URL keyset cursor bound to scope `class-labs:{classId}`), `limit` (optional `1..100`, default `20`).
 - **Ordering:** `createdAt DESC, id DESC`.
 - **Response (`200 OK`):** `{ "items": (Lab | LabStudentView)[], "nextCursor": "<opaque>" | null }`. For `TA`/`ADMIN`, each item also includes `submissionCount` and `pendingReviewCount`. Empty result returns `{ "items": [], "nextCursor": null }`.
 
 ### 4.7 `POST /classes/{classId}/labs` & `POST /labs`
+
 - **Auth:** Strictly `TA` assigned to target `classId` (`STUDENT`/`ADMIN` or TA of another class → `403 Forbidden`).
 - **Headers:**
   - `Authorization: Bearer <ta_jwt>` (required)
   - `Content-Type: application/json` (required, else `415`)
   - `Idempotency-Key: <UUID v4>` (optional; if supplied, must be valid UUID v4 else `400`).
 - **Request Body:** `POST /classes/{classId}/labs` takes `classId` from the path parameter; `POST /labs` requires `classId` in the JSON body. Both share identical validation rules:
-| Field | Type | Required | Validation Rules |
-|---|---|:---:|---|
-| `classId` | `string` | Path / Body | Must belong to the caller's assigned `class_staff` (`403` otherwise). |
-| `title` | `string` | **Yes** | Non-empty trimmed string. |
-| `statement` | `string` | **Yes** | Non-empty string (Markdown problem description). |
-| `openedAt` | `string (ISO 8601)` | No | Valid ISO 8601 timestamp; if provided, `deadline` MUST be strictly after `openedAt`. |
-| `deadline` | `string (ISO 8601)` | **Yes** | Valid ISO 8601 timestamp. |
-| `cpuTimeLimitSec` | `integer` | No | Integer `1..5` (default `1`, `FAQ-05`). |
-| `memoryLimitMb` | `integer` | No | Integer `64..512` (default `256`, `FAQ-05`). |
-| `testCases` | `array` | **Yes** | Non-empty array; each item requires non-empty `id`, string `input`, string `expectedOutput`, boolean `isHidden`, and optional integer `ordinal >= 1`. |
-| `constraints` | `array` | **Yes** | Non-empty array; each item requires non-empty `id`, non-empty `text`, finite `deduction` in `[0, 10]`, and optional `code` (string, defaults to `id`), `checkType` (`"HARD_RULE" \| "LLM" \| "SEMANTIC_LLM"`), and `banPatterns` (`string[]`). All supplied metadata fields are preserved on save and returned in `Lab`. |
+  | Field | Type | Required | Validation Rules |
+  |---|---|:---:|---|
+  | `classId` | `string` | Path / Body | Must belong to the caller's assigned `class_staff` (`403` otherwise). |
+  | `title` | `string` | **Yes** | Non-empty trimmed string. |
+  | `statement` | `string` | **Yes** | Non-empty string (Markdown problem description). |
+  | `openedAt` | `string (ISO 8601)` | No | Valid ISO 8601 timestamp; if provided, `deadline` MUST be strictly after `openedAt`. |
+  | `deadline` | `string (ISO 8601)` | **Yes** | Valid ISO 8601 timestamp. |
+  | `cpuTimeLimitSec` | `integer` | No | Integer `1..5` (default `1`, `FAQ-05`). |
+  | `memoryLimitMb` | `integer` | No | Integer `64..512` (default `256`, `FAQ-05`). |
+  | `testCases` | `array` | **Yes** | Non-empty array; each item requires non-empty `id`, string `input`, string `expectedOutput`, boolean `isHidden`, and optional integer `ordinal >= 1`. |
+  | `constraints` | `array` | **Yes** | Non-empty array; each item requires non-empty `id`, non-empty `text`, finite `deduction` in `[0, 10]`, and optional `code` (string, defaults to `id`), `checkType` (`"HARD_RULE" \| "LLM" \| "SEMANTIC_LLM"`), and `banPatterns` (`string[]`). All supplied metadata fields are preserved on save and returned in `Lab`. |
 - **Validation Order:** Body parser (`413`/`400`) → JWT (`401`) → `TA` role (`403`) → `Content-Type` (`415`) → optional `Idempotency-Key` UUID v4 format (`400`) → multi-field body validation (`400` with `errors[]`) → `class_staff` ownership (`403`) → atomic idempotency lookup & persistence.
 - **Persistence & Optional Idempotency:** Atomically saves `labs`, `lab_test_cases`, `lab_constraints` (`deduction_centipoints` integer), and (when `Idempotency-Key` is provided) `idempotency_records` in one transaction (`24h` TTL, scoped to `(taUserId, Idempotency-Key)`, canonical SHA-256 fingerprint of `{ scope: "CREATE_LAB", classId, title, statement, openedAt, deadline, cpuTimeLimitSec, memoryLimitMb, testCases, constraints }`). On any `4xx`/`5xx` refusal, zero rows change and nothing is cached.
 - **Response (`201 Created`):** Header `Location: /labs/{labId}` (plus mirrored `Idempotency-Key` when supplied) and body `Lab` (Section 3.4).
 
 ### 4.8 `GET /labs` & `GET /labs/{labId}`
+
 - **`GET /labs` (`200 OK`):** Returns `{ "labs": (Lab | LabStudentView)[] }` ordered by `createdAt DESC, id DESC`, scoped to caller role/classes (preserved 100% as legacy flat listing alongside paginated `GET /classes/{classId}/labs`).
 - **`GET /labs/{labId}` (`200 OK`):** Returns `LabStudentView` for `STUDENT` (hidden test cases redacted in SQL) or `Lab` for owning-class `TA`/`ADMIN`. Returns `404` if `labId` does not exist; `403` if caller is a TA of another class or an unenrolled student.
 

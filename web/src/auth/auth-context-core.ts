@@ -1,9 +1,10 @@
 import { createContext, useContext } from 'react';
-import type { AuthSession, LoginInput, UserRole } from '../types/auth';
+import type { AuthSession, LoginInput, RegisterInput, UserRole } from '../types/auth';
 
 export interface AuthContextValue {
   session: AuthSession | null;
   login: (input: LoginInput) => Promise<AuthSession>;
+  register: (input: RegisterInput) => Promise<AuthSession>;
   logout: () => void;
   setExpiredMessage: (message: string | null) => void;
   expiredMessage: string | null;

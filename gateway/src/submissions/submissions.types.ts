@@ -318,6 +318,29 @@ export interface ResolveGradeAppealInput {
   nowMs?: number;
 }
 
+export interface CreateStudentUserInput {
+  id: string;
+  username: string;
+  email: string;
+  displayName: string;
+  passwordHash: string;
+}
+
+export interface RefreshTokenRecord {
+  id: string;
+  userId: string;
+  tokenHash: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  replacedBy: string | null;
+  createdAt: string;
+}
+
+export type RefreshRotationResult =
+  | { status: 'ROTATED'; userId: string }
+  | { status: 'REUSED'; userId: string }
+  | { status: 'INVALID' };
+
 export interface IdempotencyRecord<TBody = SubmissionResponse> {
   key: string;
   studentId: string;

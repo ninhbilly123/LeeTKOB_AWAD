@@ -3,7 +3,7 @@ import {
   deriveConstraintMetadataFromText,
   parseBanListFromConstraintText,
 } from '../src/labs/constraint-metadata.util';
-import { LATEST_MIGRATION_VERSION, listMigrationPairs } from '../src/persistence/migrations';
+import { HARDENING_MIGRATION_VERSION, listMigrationPairs } from '../src/persistence/migrations';
 import type { PgClientLike, PgPoolLike, PgQueryResult } from '../src/persistence/pg.types';
 import { PostgresPersistence } from '../src/persistence/postgres.store';
 
@@ -39,7 +39,7 @@ function createRecordingPool(
 describe('DB Schema Hardening Migration 0002 & Source Bug Fixes (AC1, AC2, AC3)', () => {
   it('AC3: defines paired 0002_harden_schema_and_indexes up/down SQL with lock_timeout, case-insensitive unique indexes, hot indexes, and invariants', () => {
     const pairs = listMigrationPairs();
-    const m2 = pairs.find((p) => p.version === LATEST_MIGRATION_VERSION);
+    const m2 = pairs.find((p) => p.version === HARDENING_MIGRATION_VERSION);
     expect(m2).toBeDefined();
 
     const upSql = readFileSync(m2!.upPath, 'utf8');

@@ -1,9 +1,13 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import { DEMO_ENROLLMENTS, DEMO_USERS } from './password.util';
+import { problemException } from '../common/http-problems';
 import { compareDescTimestampId, isAfterDescKeyset, KeysetCursor } from '../common/pagination';
 import { PostgresPersistence } from '../persistence/postgres.store';
 import {
   ClassMembership,
+  CreateStudentUserInput,
+  RefreshRotationResult,
+  RefreshTokenRecord,
   StoredUser,
   UserProfile,
   UserRole,
@@ -18,6 +22,7 @@ interface InMemoryUserEntry {
 @Injectable()
 export class AuthStore {
   private readonly users = new Map<string, InMemoryUserEntry>();
+  private readonly refreshTokens = new Map<string, RefreshTokenRecord>();
   private memberships: ClassMembership[] = [];
 
   constructor(@Optional() private readonly postgres?: PostgresPersistence) {
@@ -26,6 +31,7 @@ export class AuthStore {
 
   seedDefaults(memberships: ReadonlyArray<ClassMembership> = DEMO_ENROLLMENTS): void {
     this.users.clear();
+    this.refreshTokens.clear();
     const baseMs = Date.parse('2026-11-01T00:00:00.000Z');
     DEMO_USERS.forEach((user, idx) => {
       this.users.set(user.username, {
@@ -203,5 +209,97 @@ export class AuthStore {
       return this.postgres!.activeClasses(studentId);
     }
     return this.activeClasses(studentId);
+  }
+
+  // --- Self-Registration & Refresh Tokens (Proposal A1) ---
+
+  async createStudentUserAsync(input: CreateStudentUserInput): Promise<StoredUser> {
+    if (this.usePostgres) {
+      return this.postgres!.createStudentUser(input);
+    }
+    const normalizedEmail = input.email.trim().toLowerCase();
+    const normalizedUsername = input.username.trim().toLowerCase();
+    for (const entry of this.users.values()) {
+      if (
+        entry.user.email.toLowerCase() === normalizedEmail ||
+        entry.user.username.toLowerCase() === normalizedUsername
+      ) {
+        throw problemException(
+          HttpStatus.CONFLICT,
+          'An account with this email or username already exists.',
+          'account-already-exists',
+        );
+      }
+    }
+    const created: StoredUser = {
+      id: input.id,
+      username: input.username.trim(),
+      email: normalizedEmail,
+      displayName: input.displayName.trim(),
+      passwordHash: input.passwordHash,
+      role: 'STUDENT',
+      classIds: [],
+    };
+    this.users.set(created.username, {
+      user: { ...created, classIds: [] },
+      createdAt: new Date().toISOString(),
+    });
+    return { ...created, classIds: [] };
+  }
+
+  async saveRefreshTokenAsync(record: RefreshTokenRecord): Promise<void> {
+    if (this.usePostgres) {
+      await this.postgres!.saveRefreshToken(record);
+      return;
+    }
+    this.refreshTokens.set(record.tokenHash, { ...record });
+  }
+
+  async rotateRefreshTokenAsync(
+    oldTokenHash: string,
+    next: RefreshTokenRecord,
+    nowIso: string = new Date().toISOString(),
+  ): Promise<RefreshRotationResult> {
+    if (this.usePostgres) {
+      return this.postgres!.rotateRefreshToken(oldTokenHash, next, nowIso);
+    }
+    const existing = this.refreshTokens.get(oldTokenHash);
+    if (!existing) {
+      return { status: 'INVALID' };
+    }
+    if (existing.revokedAt) {
+      for (const token of this.refreshTokens.values()) {
+        if (token.userId === existing.userId && token.revokedAt === null) {
+          token.revokedAt = nowIso;
+        }
+      }
+      return { status: 'REUSED', userId: existing.userId };
+    }
+    if (Date.parse(existing.expiresAt) <= Date.parse(nowIso)) {
+      return { status: 'INVALID' };
+    }
+    existing.revokedAt = nowIso;
+    existing.replacedBy = next.id;
+    this.refreshTokens.set(next.tokenHash, {
+      ...next,
+      userId: existing.userId,
+      revokedAt: null,
+      replacedBy: null,
+    });
+    return { status: 'ROTATED', userId: existing.userId };
+  }
+
+  async revokeRefreshTokenByHashAsync(
+    tokenHash: string,
+    nowIso: string = new Date().toISOString(),
+  ): Promise<void> {
+    if (this.usePostgres) {
+      await this.postgres!.revokeRefreshTokenByHash(tokenHash, nowIso);
+      return;
+    }
+    const existing = this.refreshTokens.get(tokenHash);
+    if (existing && !existing.revokedAt) {
+      existing.revokedAt = nowIso;
+    }
   }
 }

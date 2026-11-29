@@ -1,4 +1,4 @@
-import type { AuthSession, LoginInput, SessionUser, UserRole } from '../types/auth';
+import type { AuthSession, LoginInput, RegisterInput, SessionUser, UserRole } from '../types/auth';
 import type {
   ClassSummary,
   CreateClassInput,
@@ -38,6 +38,10 @@ export interface LeeTkobApiClient {
 
   // Auth & Users
   login(input: LoginInput): Promise<AuthSession>;
+  register?(input: RegisterInput): Promise<AuthSession>;
+  refreshSession?(refreshToken: string): Promise<AuthSession>;
+  logoutSession?(refreshToken: string): Promise<void>;
+  setTokenRefreshHandler?(handler: ((failedToken?: string) => Promise<string | null>) | null): void;
   getCurrentUser(token: string): Promise<SessionUser>;
   listUsers(token: string, role?: UserRole): Promise<SessionUser[]>;
 

@@ -3,7 +3,8 @@ import { join, resolve } from 'node:path';
 import type { PgPoolLike } from './pg.types';
 
 export const REQUIRED_MIGRATION_VERSION = '0001_init_pa3_schema';
-export const LATEST_MIGRATION_VERSION = '0002_harden_schema_and_indexes';
+export const HARDENING_MIGRATION_VERSION = '0002_harden_schema_and_indexes';
+export const LATEST_MIGRATION_VERSION = '0003_add_refresh_tokens';
 
 export interface MigrationPair {
   version: string;
@@ -140,7 +141,7 @@ export async function assertMigrationsApplied(
 ): Promise<void> {
   const versionsToCheck = requiredVersion
     ? [requiredVersion]
-    : [REQUIRED_MIGRATION_VERSION, LATEST_MIGRATION_VERSION];
+    : [REQUIRED_MIGRATION_VERSION, HARDENING_MIGRATION_VERSION, LATEST_MIGRATION_VERSION];
 
   for (const version of versionsToCheck) {
     try {
