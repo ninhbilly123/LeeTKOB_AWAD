@@ -96,7 +96,7 @@ export function buildSubmissionJob(
     limits: {
       ...DEFAULT_SUBMISSION_LIMITS,
       cpuTimeSec,
-      wallTimeSec: Math.max(cpuTimeSec + 2, DEFAULT_SUBMISSION_LIMITS.wallTimeSec),
+      wallTimeSec: Math.max(cpuTimeSec * 3, DEFAULT_SUBMISSION_LIMITS.wallTimeSec),
       memoryMb,
     },
     testCases: (lab.testCases ?? []).map((tc) => ({

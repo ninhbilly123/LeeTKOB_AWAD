@@ -13,9 +13,11 @@
  *     container alive until the runner's wall-clock `docker rm -f` kills the entire container.
  */
 #define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE
 
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -25,11 +27,13 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define MAX_SOURCE_BYTES (128 * 1024)
 #define MAX_BINARY_BYTES (32 * 1024 * 1024)
 #define MAX_INPUT_BYTES (16 * 1024 * 1024)
+#define COMPILE_CPU_LIMIT_SEC 10
 #define IO_BUF_SIZE 8192
 
 static int write_all(int fd, const unsigned char* buf, size_t len) {
@@ -149,6 +153,27 @@ static int mode_compile(void) {
   if (pid == 0) {
     /* Redirect compiler stdout to stderr so stdout carries ONLY the compiled binary bytes. */
     dup2(STDERR_FILENO, STDOUT_FILENO);
+
+    struct rlimit cpu_lim;
+    cpu_lim.rlim_cur = (rlim_t)COMPILE_CPU_LIMIT_SEC;
+    cpu_lim.rlim_max = (rlim_t)(COMPILE_CPU_LIMIT_SEC + 1);
+    setrlimit(RLIMIT_CPU, &cpu_lim);
+
+    struct rlimit core_lim;
+    core_lim.rlim_cur = 0;
+    core_lim.rlim_max = 0;
+    setrlimit(RLIMIT_CORE, &core_lim);
+
+    struct rlimit fsize_lim;
+    fsize_lim.rlim_cur = (rlim_t)MAX_BINARY_BYTES;
+    fsize_lim.rlim_max = (rlim_t)MAX_BINARY_BYTES;
+    setrlimit(RLIMIT_FSIZE, &fsize_lim);
+
+    clearenv();
+    setenv("PATH", "/usr/local/bin:/usr/bin:/bin", 1);
+    setenv("TMPDIR", "/tmp", 1);
+    setenv("HOME", "/tmp", 1);
+
     char* const args[] = {
         "g++", "-std=c++17", "-O2", "/tmp/solution.cpp", "-o", "/tmp/solution", NULL,
     };
@@ -219,6 +244,10 @@ static int mode_run(unsigned long cpu_sec, unsigned long output_limit_bytes) {
   }
   close(in_fd);
 
+  struct timespec t_start;
+  memset(&t_start, 0, sizeof(t_start));
+  clock_gettime(CLOCK_MONOTONIC, &t_start);
+
   pid_t child = fork();
   if (child < 0) {
     perror("fork solution");
@@ -233,6 +262,16 @@ static int mode_run(unsigned long cpu_sec, unsigned long output_limit_bytes) {
     dup2(rd_fd, STDIN_FILENO);
     close(rd_fd);
     unlink("/tmp/input.txt");
+
+    /*
+     * Redirect student runtime stderr to /dev/null so untrusted code cannot flood stderr
+     * or spoof the parent's __LEETKOB_SANDBOX_STATS__ rusage trailer (FAQ-02).
+     */
+    int null_fd = open("/dev/null", O_WRONLY);
+    if (null_fd >= 0) {
+      dup2(null_fd, STDERR_FILENO);
+      close(null_fd);
+    }
 
     struct rlimit cpu_lim;
     cpu_lim.rlim_cur = (rlim_t)cpu_sec;
@@ -262,9 +301,13 @@ static int mode_run(unsigned long cpu_sec, unsigned long output_limit_bytes) {
   /* Wait for the primary child AND any reparented descendants (proving wall-clock container kill). */
   int main_status = 0;
   int have_main = 0;
+  uint64_t total_cpu_us = 0;
+  uint64_t max_rss_kb = 0;
   for (;;) {
     int st = 0;
-    pid_t done = waitpid(-1, &st, 0);
+    struct rusage ru;
+    memset(&ru, 0, sizeof(ru));
+    pid_t done = wait4(-1, &st, 0, &ru);
     if (done < 0) {
       if (errno == EINTR) {
         continue;
@@ -274,11 +317,35 @@ static int mode_run(unsigned long cpu_sec, unsigned long output_limit_bytes) {
       }
       break;
     }
+    uint64_t child_cpu_us =
+        (uint64_t)ru.ru_utime.tv_sec * 1000000ULL + (uint64_t)ru.ru_utime.tv_usec +
+        (uint64_t)ru.ru_stime.tv_sec * 1000000ULL + (uint64_t)ru.ru_stime.tv_usec;
+    total_cpu_us += child_cpu_us;
+    if (ru.ru_maxrss > 0 && (uint64_t)ru.ru_maxrss > max_rss_kb) {
+      max_rss_kb = (uint64_t)ru.ru_maxrss;
+    }
     if (done == child) {
       main_status = st;
       have_main = 1;
     }
   }
+
+  struct timespec t_end;
+  memset(&t_end, 0, sizeof(t_end));
+  clock_gettime(CLOCK_MONOTONIC, &t_end);
+  int64_t sec_diff = (int64_t)t_end.tv_sec - (int64_t)t_start.tv_sec;
+  int64_t nsec_diff = (int64_t)t_end.tv_nsec - (int64_t)t_start.tv_nsec;
+  int64_t wall_ms_signed = sec_diff * 1000 + nsec_diff / 1000000;
+  uint64_t wall_ms = wall_ms_signed > 0 ? (uint64_t)wall_ms_signed : 0ULL;
+  uint64_t cpu_ms = total_cpu_us / 1000ULL;
+
+  fprintf(
+      stderr,
+      "__LEETKOB_SANDBOX_STATS__ cpu_ms=%" PRIu64 " wall_ms=%" PRIu64 " max_rss_kb=%" PRIu64 "\n",
+      cpu_ms,
+      wall_ms,
+      max_rss_kb);
+  fflush(stderr);
 
   if (!have_main) {
     return 1;
