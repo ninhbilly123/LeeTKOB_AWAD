@@ -304,8 +304,8 @@ export class PostgresJobStore implements WorkerJobStore {
       if (input.overallVerdict === 'AC') {
         await client.query(
           `UPDATE submission_jobs
-           SET stage = 'CHECK', status = 'PENDING', locked_by = NULL, locked_at = NULL,
-               available_at = NOW(), updated_at = NOW()
+           SET stage = 'CHECK', status = 'PENDING', attempts = 0, locked_by = NULL, locked_at = NULL,
+               last_error = NULL, available_at = NOW(), updated_at = NOW()
            WHERE submission_id = $1`,
           [input.submissionId],
         );
@@ -504,18 +504,30 @@ export class PostgresJobStore implements WorkerJobStore {
   }
 
   async requeueStaleJobs(staleAfterSeconds: number): Promise<number> {
-    const res = await this.pool.query(
-      `UPDATE submission_jobs
-       SET status = CASE WHEN attempts >= max_attempts THEN 'FAILED' ELSE 'PENDING' END,
-           locked_by = NULL,
-           locked_at = NULL,
-           last_error = COALESCE(last_error, 'Worker lease expired before completion'),
-           updated_at = NOW()
-       WHERE status = 'PROCESSING'
-         AND locked_at < NOW() - ($1 * INTERVAL '1 second')`,
+    const res = await this.pool.query<{ affected_count: string | number }>(
+      `WITH updated_jobs AS (
+         UPDATE submission_jobs
+         SET status = CASE WHEN attempts >= max_attempts THEN 'FAILED' ELSE 'PENDING' END,
+             locked_by = NULL,
+             locked_at = NULL,
+             last_error = COALESCE(last_error, 'Worker lease expired before completion'),
+             updated_at = NOW()
+         WHERE status = 'PROCESSING'
+           AND locked_at < NOW() - ($1 * INTERVAL '1 second')
+         RETURNING id, submission_id, stage, status
+       ),
+       failed_subs AS (
+         UPDATE submissions
+         SET pipeline_status = 'JUDGE_ERROR'
+         WHERE id IN (
+           SELECT submission_id FROM updated_jobs WHERE status = 'FAILED' AND stage = 'JUDGE'
+         )
+           AND pipeline_status <> 'COMPLETED'
+       )
+       SELECT COUNT(*)::int AS affected_count FROM updated_jobs`,
       [staleAfterSeconds],
     );
-    return res.rowCount ?? 0;
+    return Number(res.rows[0]?.affected_count ?? res.rowCount ?? 0);
   }
 
   async countLabModelCalls(labId: string): Promise<number> {
@@ -637,6 +649,8 @@ export class InMemoryJobStore implements WorkerJobStore {
       if (input.overallVerdict === 'AC') {
         job.stage = 'CHECK';
         job.status = 'PENDING';
+        job.attempts = 0;
+        job.lastError = null;
         for (const notify of this.listeners) {
           notify();
         }
@@ -701,7 +715,14 @@ export class InMemoryJobStore implements WorkerJobStore {
     let count = 0;
     for (const job of this.jobs.values()) {
       if (job.status === 'PROCESSING') {
-        job.status = (job.attempts ?? 1) >= 3 ? 'FAILED' : 'PENDING';
+        const failed = (job.attempts ?? 1) >= 3;
+        job.status = failed ? 'FAILED' : 'PENDING';
+        if (failed && (job.stage ?? 'JUDGE') === 'JUDGE') {
+          const sub = this.submissions.get(job.submissionId);
+          if (sub && sub.pipelineStatus !== 'COMPLETED') {
+            sub.pipelineStatus = 'JUDGE_ERROR';
+          }
+        }
         count += 1;
       }
     }
