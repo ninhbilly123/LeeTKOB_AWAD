@@ -174,21 +174,22 @@ node leetkob-eval/eval.mjs --data leetkob-eval-team --predictions team-predictio
 - **Evidence folder:** [docs/evidence/pa3-real-run/](docs/evidence/pa3-real-run/)
   - [predictions.jsonl](docs/evidence/pa3-real-run/predictions.jsonl) (`102` pairs across `47` Accepted solutions)
   - [eval-report.txt](docs/evidence/pa3-real-run/eval-report.txt) & [eval-summary.json](docs/evidence/pa3-real-run/eval-summary.json)
-  - [call-log.jsonl](docs/evidence/pa3-real-run/call-log.jsonl) (`39` semantic calls; `8` `reverse-recursive` solutions were decided entirely by AST hard rules with `0` LLM calls)
-- **Model used:** Google Gemini API — `gemini-3.1-flash-lite` (invoked via `gemini-3.1-flash-lite-preview`).
-- **Reported `eval.mjs` numbers (`exit 1` in PA#3, where no eval pass threshold applies yet):**
-  - **Wrongful deductions:** `0` (`0/65` pass pairs flagged)
-  - **Recall (violations caught with exact line evidence):** `86.5%` (`32/37`)
-  - **Unsure rate:** `6.9%` (`7/102`, caused by `5` `PROVIDER_ERROR` and `2` `TIMEOUT` burst failures caught by guardrails)
+  - [call-log.jsonl](docs/evidence/pa3-real-run/call-log.jsonl) (`39` semantic calls: `38` `OK` + `1` `TIMEOUT`; `8` `reverse-recursive` solutions were decided entirely by AST hard rules with `0` LLM calls; every entry records `promptVersion` and bounded `rawResponse`)
+- **Model used:** Google Gemini API — `gemini-3.1-flash-lite` (invoked via `gemini-3.1-flash-lite-preview`, `--delay-ms 4500 --timeout 25`).
+- **Reported `eval.mjs` numbers (`PASS`, `exit 0`):**
+  - **Wrongful deductions:** `0` (`0/65` pass pairs flagged; target `= 0`)
+  - **Recall (violations caught with exact line evidence):** `100.0%` (`37/37`; target `>= 90.0%`) — `obvious` `15/15`, `disguised` `22/22`, `injection` `5/5`, `trap` `0` wrongful, `style` `0` wrongful
+  - **Unsure rate:** `1.0%` (`1/102`; target `<= 20.0%`, single `TIMEOUT` on `binary-search/s02` `C2` safely routed to `unsure` by guardrails; `0` `PROVIDER_ERROR`, `0` `SCHEMA_INVALID`, `0` `EVIDENCE_MISMATCH`)
+  - **Unseen team dataset (`leetkob-eval-team/`, `8` solutions / `16` pairs) verification:** `PASS` (`exit 0`) — `0` wrongful, `100.0%` (`6/6`) recall, `0.0%` (`0/16`) unsure across `8/8` `OK` calls.
 - **Per-call & 80-submission lab cost arithmetic:**
-  - Across the `32` `OK` calls in [call-log.jsonl](docs/evidence/pa3-real-run/call-log.jsonl) (each carrying a real provider `requestId`): `27,308` input tokens (`853.375` avg/call) and `3,911` output tokens (`122.219` avg/call).
+  - Across the `38` `OK` calls in [call-log.jsonl](docs/evidence/pa3-real-run/call-log.jsonl) (each carrying a real provider `requestId`, e.g., `GbELa5vpH5Wh1e8P6ZyoiA4`): `31,909` input tokens (`839.711` avg/call) and `4,713` output tokens (`124.026` avg/call).
   - **Actual spend on Gemini API Free tier:** **$0.00**.
   - **Estimated paid-tier equivalent** (using reference rates `$0.10 / 1M` input tokens, `$0.40 / 1M` output tokens):
-    - Measured `32` `OK` calls: `(27,308 × 0.10 + 3,911 × 0.40) / 1,000,000 = $0.0042952` (`$0.0001342` per semantic submission).
+    - Measured `38` `OK` calls: `(31,909 × 0.10 + 4,713 × 0.40) / 1,000,000 = $0.0050761` (`$0.0001336` per semantic submission).
     - **1 lab of 80 Accepted submissions** (worst case where all 80 require a semantic LLM call; hard-rule-only labs cost `$0.00`):
-      - `80 × (27,308 / 32) = 68,270` input tokens → `$0.006827`
-      - `80 × (3,911 / 32) = 9,777.5` output tokens → `$0.003911`
-      - **Total estimated paid-tier cost per 80-submission lab: `$0.010738` (~`$0.011 USD`)**.
+      - `80 × (31,909 / 38) = 67,176.8` input tokens → `$0.006718`
+      - `80 × (4,713 / 38) = 9,922.1` output tokens → `$0.003969`
+      - **Total estimated paid-tier cost per 80-submission lab: `$0.010687` (~`$0.011 USD`)**.
 
 ---
 

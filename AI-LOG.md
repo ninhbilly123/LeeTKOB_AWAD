@@ -781,3 +781,23 @@ Team Members:
 - **Rejected**: Running `eval.mjs` or real Gemini API calls (per explicit user instruction), adding `HEALTHCHECK` to CLI-entrypoint `checker/Dockerfile` (kept in `docker-compose.yml`), tuning prompts on dev-set cases, or editing any existing test assertions.
 - **Validation**:
   - Offline quality gates only (`0` eval runs, `0` live model calls, `git diff --name-only leetkob-eval leetkob-eval-team docs/evidence` empty): `npm run lint` (PASSED), `npm run format:check` (PASSED — Prettier + Ruff format 18 Python files), `npm run typecheck` (PASSED — TS + `mypy --strict` 18 files), `npm run test` (**200/200 passed**: Gateway Jest 14 suites / 114 tests, Web Vitest 4 files / 20 tests, Judge Jest 5 suites / 21 tests, Checker Pytest 45 tests), and `docker compose config --quiet` (OK).
+
+---
+
+## 2026-11-29 — Update PA#3 Real-Model Eval Evidence (`PASS`, 100% Recall, 0 Wrongful)
+
+- **Tool**: Antigravity (CLI orchestration) + Gemini API (`gemini-3.1-flash-lite-preview`).
+- **Asked for**: Re-run checker tests and real-model `eval.mjs` evaluation after PR #39 (`fix/checker-hardening`) merged into `main`, then update `docs/evidence/pa3-real-run/`, `README.md`, and `AI-LOG.md` with the verified `PASS (exit 0)` artifacts on a new branch (`docs/update-pa3-real-eval-evidence`).
+- **Model & Cost Arithmetic**:
+  - **Model used**: Google Gemini API — `gemini-3.1-flash-lite` (`gemini-3.1-flash-lite-preview`, `--delay-ms 4500 --timeout 25`, `GEMINI_API_KEY` read from gitignored `.env` in memory only).
+  - **Measured across `38` `OK` calls (`39` semantic calls total: `38` `OK`, `1` `TIMEOUT`; `8` `reverse-recursive` solutions handled 100% by AST hard rules with `0` LLM calls)**: `31,909` input tokens (`839.711` avg/call) and `4,713` output tokens (`124.026` avg/call).
+  - **Actual free-tier spend**: `$0.00`.
+  - **Estimated paid-tier equivalent** (`$0.10 / 1M` input, `$0.40 / 1M` output): `$0.0050761` across the `38` `OK` calls (`$0.0001336` per semantic submission). Scaled to **1 lab of 80 Accepted submissions**: `67,176.8` input tokens (`$0.006718`) + `9,922.1` output tokens (`$0.003969`) = **`$0.010687` (~`$0.011 USD` per lab)**.
+- **Kept**: Byte-for-byte unmodified `leetkob-eval/` (`eval.mjs` `c836edd8713521bb…`, `labels.jsonl` `262cda7b0ef5612e…`) and `leetkob-eval-team/`; zero source or test modifications.
+- **Changed**:
+  - Replaced `docs/evidence/pa3-real-run/` (`predictions.jsonl`, `call-log.jsonl`, `eval-report.txt`, `eval-summary.json`) verbatim from the post-hardening Gemini API run (`PASS`, `exit 0`: `0` wrongful deductions, `100.0%` (`37/37`) recall, `1.0%` (`1/102`) unsure from a single `TIMEOUT` on `binary-search/s02` `C2`, `0` `PROVIDER_ERROR`, `38/38` `OK` calls carrying real provider `requestId`, `39/39` `promptVersion: "v1"`, `38/38` `rawResponse`, `0` comment leaks).
+  - Updated `README.md` Section 7 with exact post-hardening `PASS (exit 0)` metrics, `leetkob-eval-team` verification (`PASS`, `exit 0`, `0` wrongful, `100.0%` `6/6` recall, `0.0%` `0/16` unsure), and recalculated 80-submission paid-tier cost arithmetic.
+- **Rejected**: Hand-editing `predictions.jsonl` or `eval-report.txt` (both generated verbatim by `python -m src` and re-scored directly by `node leetkob-eval/eval.mjs`) or committing any local scratch files.
+- **Validation**:
+  - Re-scored `docs/evidence/pa3-real-run/predictions.jsonl` directly via `node leetkob-eval/eval.mjs`: **`PASS` (`exit 0`)**, matching `eval-report.txt` and `eval-summary.json` 100%.
+  - Verified all four canonical root quality gates (`npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run test` — **200/200 passed**) and empty `git diff --name-only leetkob-eval leetkob-eval-team`.
