@@ -4,6 +4,7 @@ import { useAuth } from '../../auth/auth-context-core';
 import { CodeViewer } from '../../components/CodeViewer';
 import { ProblemBanner } from '../../components/ProblemBanner';
 import { EmptyPanel, ForbiddenPanel, LoadingPanel } from '../../components/StatePanels';
+import { TaConstraintsModal } from '../../components/TaConstraintsModal';
 import { ConstraintVerdictBadge, JudgeVerdictBadge } from '../../components/VerdictBadge';
 import { Link } from '../../router/router';
 import { useRouter } from '../../router/router-core';
@@ -157,6 +158,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
   const [appealTouched, setAppealTouched] = useState<Record<string, boolean>>({});
   const [resolvingAppealId, setResolvingAppealId] = useState<string | null>(null);
   const appealReasonRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  const [constraintsModalOpen, setConstraintsModalOpen] = useState(false);
 
   const handleAuthError = useCallback(
     (status: number) => {
@@ -599,6 +601,12 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
               {bulkApproving
                 ? 'Đang duyệt quy tắc cứng...'
                 : `Xác nhận nhóm quy tắc cứng (HARD_RULE: ${pendingHardRuleCount})`}
+            </button>
+          )}
+
+          {api.updateLabConstraints && (
+            <button type="button" className="btn" onClick={() => setConstraintsModalOpen(true)}>
+              Sửa ràng buộc (FAQ-07)
             </button>
           )}
 
@@ -1401,6 +1409,20 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
             </>
           )}
         </>
+      )}
+
+      {api.updateLabConstraints && (
+        <TaConstraintsModal
+          labId={labId}
+          open={constraintsModalOpen}
+          onClose={() => setConstraintsModalOpen(false)}
+          onSaved={() => {
+            void loadQueue(true);
+            if (selectedId) {
+              void loadDetail(selectedId, true);
+            }
+          }}
+        />
       )}
     </div>
   );

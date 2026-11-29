@@ -6,6 +6,7 @@ import {
   HARDENING_MIGRATION_VERSION,
   LATEST_MIGRATION_VERSION,
   listMigrationPairs,
+  REFRESH_TOKENS_MIGRATION_VERSION,
   REQUIRED_MIGRATION_VERSION,
   rollbackLastMigration,
   runMigrationsUp,
@@ -169,6 +170,7 @@ describe('Database Hardening: Migrations, Config, Centipoints & Worker Outbox', 
       expect(firstRun).toEqual([
         REQUIRED_MIGRATION_VERSION,
         HARDENING_MIGRATION_VERSION,
+        REFRESH_TOKENS_MIGRATION_VERSION,
         LATEST_MIGRATION_VERSION,
       ]);
 
@@ -177,6 +179,14 @@ describe('Database Hardening: Migrations, Config, Centipoints & Worker Outbox', 
 
       const rolledBackLatest = await rollbackLastMigration(pool);
       expect(rolledBackLatest).toBe(LATEST_MIGRATION_VERSION);
+      expect(appliedVersions).toEqual([
+        REQUIRED_MIGRATION_VERSION,
+        HARDENING_MIGRATION_VERSION,
+        REFRESH_TOKENS_MIGRATION_VERSION,
+      ]);
+
+      const rolledBackRefreshTokens = await rollbackLastMigration(pool);
+      expect(rolledBackRefreshTokens).toBe(REFRESH_TOKENS_MIGRATION_VERSION);
       expect(appliedVersions).toEqual([REQUIRED_MIGRATION_VERSION, HARDENING_MIGRATION_VERSION]);
 
       const rolledBackHardening = await rollbackLastMigration(pool);

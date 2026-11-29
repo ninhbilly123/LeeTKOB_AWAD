@@ -8,7 +8,11 @@ import { EmptyPanel, ForbiddenPanel, LoadingPanel } from '../../components/State
 import { JudgeVerdictBadge, PipelineStatusBadge } from '../../components/VerdictBadge';
 import { Link } from '../../router/router';
 import { useRouter } from '../../router/router-core';
-import { MAX_CPP_CODE_BYTES, type StudentLabDetail } from '../../types/lab';
+import {
+  MAX_CPP_CODE_BYTES,
+  type ConstraintRevisionItem,
+  type StudentLabDetail,
+} from '../../types/lab';
 import { isApiError, type Rfc9457ProblemDetails } from '../../types/problem-details';
 import type { StudentSubmissionSummary, StudentSubmissionView } from '../../types/submission';
 import { generateIdempotencyKey } from '../../utils/idempotency';
@@ -28,6 +32,8 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
   const { navigate } = useRouter();
 
   const [lab, setLab] = useState<StudentLabDetail | null>(null);
+  const [constraintRevisions, setConstraintRevisions] = useState<ConstraintRevisionItem[]>([]);
+  const [constraintsUpdatedAt, setConstraintsUpdatedAt] = useState<string | null>(null);
   const [history, setHistory] = useState<StudentSubmissionSummary[]>([]);
   const [activeSub, setActiveSub] = useState<StudentSubmissionView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -77,11 +83,18 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
     setLoading(true);
     setLoadProblem(null);
     try {
-      const [labDetail, subList] = await Promise.all([
+      const [labDetail, subList, revRes] = await Promise.all([
         api.getStudentLab(session.accessToken, labId),
         api.listMySubmissions(session.accessToken, labId),
+        api.listLabConstraintRevisions
+          ? api.listLabConstraintRevisions(session.accessToken, labId).catch(() => null)
+          : Promise.resolve(null),
       ]);
       setLab(labDetail);
+      setConstraintRevisions(revRes?.revisions ?? []);
+      setConstraintsUpdatedAt(
+        revRes?.constraintsUpdatedAt ?? labDetail.constraintsUpdatedAt ?? null,
+      );
       setHistory(subList.items);
       if (subList.items.length > 0) {
         const latestDetail = await api.getStudentSubmission(
@@ -519,6 +532,12 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
               <p className="field-hint" style={{ marginTop: 0 }}>
                 Các ràng buộc kỹ thuật và mức trừ tối đa do Trợ giảng công bố trước khi nộp bài.
               </p>
+              {constraintsUpdatedAt && (
+                <div className="field-hint mono" style={{ marginBottom: '0.75rem' }}>
+                  Ngày sửa ràng buộc gần nhất (<code>FAQ-07</code>):{' '}
+                  <strong>{formatDateTimeVi(constraintsUpdatedAt)}</strong>
+                </div>
+              )}
               {lab.constraints.length === 0 ? (
                 <EmptyPanel
                   title="Không có ràng buộc phụ"
@@ -563,6 +582,79 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                     </li>
                   ))}
                 </ul>
+              )}
+
+              {constraintRevisions.length > 0 && (
+                <details
+                  open
+                  style={{
+                    marginTop: '1rem',
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: 'var(--radius-sm)',
+                    padding: '0.75rem 0.9rem',
+                  }}
+                >
+                  <summary style={{ fontWeight: 700, cursor: 'pointer', fontSize: '0.92rem' }}>
+                    Lịch sử sửa ràng buộc ({constraintRevisions.length}) — đối chiếu theo FAQ-07
+                  </summary>
+                  <ul
+                    style={{
+                      listStyle: 'none',
+                      padding: 0,
+                      margin: '0.7rem 0 0',
+                      display: 'grid',
+                      gap: '0.55rem',
+                    }}
+                  >
+                    {constraintRevisions.map((rev) => (
+                      <li
+                        key={rev.id}
+                        style={{
+                          borderTop: '1px dashed var(--border-subtle)',
+                          paddingTop: '0.55rem',
+                          fontSize: '0.85rem',
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            gap: '0.5rem',
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <strong className="mono">
+                            {rev.constraintCode} —{' '}
+                            {rev.action === 'DELETE'
+                              ? 'ĐÃ XÓA'
+                              : rev.action === 'CREATE'
+                                ? 'THÊM TRƯỚC MỞ'
+                                : 'CẬP NHẬT'}
+                          </strong>
+                          <span className="field-hint mono">{formatDateTimeVi(rev.createdAt)}</span>
+                        </div>
+                        <div className="mono">
+                          Mức trừ: -{rev.previousDeduction}đ &rarr; -{rev.newDeduction}đ
+                        </div>
+                        {rev.previousText && (
+                          <div className="field-hint">
+                            <strong>Trước:</strong> {rev.previousText}
+                          </div>
+                        )}
+                        {rev.newText && (
+                          <div>
+                            <strong>Sau:</strong> {rev.newText}
+                          </div>
+                        )}
+                        {rev.reason && (
+                          <div className="field-hint">
+                            <strong>Lý do TA:</strong> {rev.reason}
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               )}
             </div>
           )}

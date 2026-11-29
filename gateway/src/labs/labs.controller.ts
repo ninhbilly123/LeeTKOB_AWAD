@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Req,
   Res,
@@ -259,5 +260,132 @@ export class LabsController {
   @Get(':labId')
   async getLab(@Param('labId') labId: string, @Req() req: JwtAuthenticatedRequest) {
     return this.labsService.getLabForUser(labId, req.user.id, req.user.role);
+  }
+
+  @Get(':labId/constraints/revisions')
+  async listConstraintRevisions(
+    @Param('labId') labId: string,
+    @Req() req: JwtAuthenticatedRequest,
+  ) {
+    return this.labsService.listConstraintRevisions(labId, req.user.id, req.user.role);
+  }
+
+  @Patch(':labId/constraints')
+  async updateLabConstraints(
+    @Param('labId') labId: string,
+    @Body() body: Record<string, unknown>,
+    @Headers('content-type') contentType: string | undefined,
+    @Req() req: JwtAuthenticatedRequest,
+  ) {
+    if (req.user.role !== 'TA' && req.user.role !== 'ADMIN') {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Only assigned TAs or admins may modify lab constraints (FAQ-07).',
+      );
+    }
+    assertJsonContentType(contentType);
+
+    const fieldErrors: ValidationFieldError[] = [];
+    const parsedConstraints: LabConstraint[] = [];
+    const seenCodes = new Set<string>();
+
+    if (!body || !Array.isArray(body.constraints)) {
+      fieldErrors.push({
+        field: 'constraints',
+        message: "Field 'constraints' must be an array of constraint objects.",
+      });
+    } else {
+      body.constraints.forEach((raw, idx) => {
+        const item = raw as Record<string, unknown>;
+        const rawCode =
+          item && isNonEmptyString(item.code)
+            ? item.code.trim()
+            : item && isNonEmptyString(item.id)
+              ? item.id.trim()
+              : '';
+        if (
+          !item ||
+          rawCode.length === 0 ||
+          !isNonEmptyString(item.text) ||
+          typeof item.deduction !== 'number' ||
+          !Number.isFinite(item.deduction) ||
+          item.deduction < 0 ||
+          item.deduction > 10
+        ) {
+          fieldErrors.push({
+            field: `constraints[${idx}]`,
+            message: 'Each constraint must include code (or id), text, and deduction in [0, 10].',
+          });
+          return;
+        }
+        if (seenCodes.has(rawCode)) {
+          fieldErrors.push({
+            field: `constraints[${idx}].code`,
+            message: `Duplicate constraint code '${rawCode}' in request.`,
+          });
+          return;
+        }
+        seenCodes.add(rawCode);
+
+        const constraint: LabConstraint = {
+          id: isNonEmptyString(item.id) ? item.id.trim() : rawCode,
+          code: rawCode,
+          text: item.text.trim(),
+          deduction: item.deduction,
+        };
+        if (
+          item.checkType === 'HARD_RULE' ||
+          item.checkType === 'LLM' ||
+          item.checkType === 'SEMANTIC_LLM'
+        ) {
+          constraint.checkType = (
+            item.checkType === 'SEMANTIC_LLM' ? 'LLM' : item.checkType
+          ) as LabConstraintCheckType;
+        }
+        if (
+          Array.isArray(item.banPatterns) &&
+          item.banPatterns.every((p) => typeof p === 'string')
+        ) {
+          constraint.banPatterns = item.banPatterns
+            .map((p) => p.trim())
+            .filter((p) => p.length > 0);
+        }
+        parsedConstraints.push(constraint);
+      });
+    }
+
+    let reason: string | null = null;
+    if (body && body.reason !== undefined && body.reason !== null) {
+      if (typeof body.reason !== 'string') {
+        fieldErrors.push({
+          field: 'reason',
+          message: "Field 'reason' must be a string or null.",
+        });
+      } else if (body.reason.trim().length > 2000) {
+        fieldErrors.push({
+          field: 'reason',
+          message: "Field 'reason' must not exceed 2000 characters.",
+        });
+      } else if (body.reason.trim().length > 0) {
+        reason = body.reason.trim();
+      }
+    }
+
+    if (fieldErrors.length > 0) {
+      throw problemException(
+        HttpStatus.BAD_REQUEST,
+        fieldErrors[0].message,
+        undefined,
+        fieldErrors,
+      );
+    }
+
+    return this.labsService.updateLabConstraints(
+      labId,
+      req.user.id,
+      req.user.role,
+      parsedConstraints,
+      reason,
+    );
   }
 }

@@ -4,9 +4,12 @@ import type {
   CreateClassInput,
   CreateLabInput,
   EnrollStudentsResult,
+  LabConstraintRevisionsResponse,
   LabSummary,
   StudentLabDetail,
   TaLabDetail,
+  UpdateLabConstraintItem,
+  UpdateLabConstraintsResult,
 } from '../types/lab';
 import type { PaginatedResponse } from '../types/problem-details';
 import type {
@@ -64,6 +67,16 @@ export interface LeeTkobApiClient {
   createLab(token: string, classId: string, input: CreateLabInput): Promise<TaLabDetail>;
   getStudentLab(token: string, labId: string): Promise<StudentLabDetail>;
   getTaLab(token: string, labId: string): Promise<TaLabDetail>;
+  updateLabConstraints?(
+    token: string,
+    labId: string,
+    constraints: UpdateLabConstraintItem[],
+    reason?: string | null,
+  ): Promise<UpdateLabConstraintsResult>;
+  listLabConstraintRevisions?(
+    token: string,
+    labId: string,
+  ): Promise<LabConstraintRevisionsResponse>;
 
   // Submissions (POST matches docs/contract/post-submissions.md)
   createSubmission(

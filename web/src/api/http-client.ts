@@ -4,9 +4,12 @@ import type {
   CreateClassInput,
   CreateLabInput,
   EnrollStudentsResult,
+  LabConstraintRevisionsResponse,
   LabSummary,
   StudentLabDetail,
   TaLabDetail,
+  UpdateLabConstraintItem,
+  UpdateLabConstraintsResult,
 } from '../types/lab';
 import {
   ApiError,
@@ -67,6 +70,7 @@ interface GatewayLabDto {
   maxPayloadSize?: number;
   maxCodeBytes?: number;
   publishedAt?: string | null;
+  constraintsUpdatedAt?: string | null;
   reviewNotice?: string;
   submissionCount?: number;
   pendingReviewCount?: number;
@@ -299,6 +303,7 @@ function mapToStudentLab(dto: GatewayLabDto): StudentLabDetail {
     memoryLimitMb: dto.memoryLimitMb ?? 256,
     maxCodeBytes: dto.maxCodeBytes ?? dto.maxPayloadSize ?? 65536,
     publishedAt: dto.publishedAt ?? null,
+    constraintsUpdatedAt: dto.constraintsUpdatedAt ?? null,
     reviewNotice: dto.reviewNotice,
     sampleTests,
     constraints: (dto.constraints ?? []).map((c) => ({
@@ -323,6 +328,7 @@ function mapToTaLab(dto: GatewayLabDto): TaLabDetail {
     memoryLimitMb: dto.memoryLimitMb ?? 256,
     maxCodeBytes: dto.maxCodeBytes ?? dto.maxPayloadSize ?? 65536,
     publishedAt: dto.publishedAt ?? null,
+    constraintsUpdatedAt: dto.constraintsUpdatedAt ?? null,
     testCases: (dto.testCases ?? []).map((tc, idx) => ({
       id: tc.id,
       ordinal: tc.ordinal ?? idx + 1,
@@ -650,6 +656,48 @@ export class HttpApiClient implements LeeTkobApiClient {
   async getTaLab(token: string, labId: string): Promise<TaLabDetail> {
     const dto = await this.request<GatewayLabDto>(`/labs/${encodeURIComponent(labId)}`, { token });
     return mapToTaLab(dto);
+  }
+
+  async updateLabConstraints(
+    token: string,
+    labId: string,
+    constraints: UpdateLabConstraintItem[],
+    reason?: string | null,
+  ): Promise<UpdateLabConstraintsResult> {
+    const res = await this.request<{
+      lab: GatewayLabDto;
+      revisions: UpdateLabConstraintsResult['revisions'];
+      recheckQueuedCount: number;
+    }>(`/labs/${encodeURIComponent(labId)}/constraints`, {
+      method: 'PATCH',
+      token,
+      body: {
+        constraints: constraints.map((c) => ({
+          ...(c.id ? { id: c.id } : {}),
+          code: c.code.trim(),
+          checkType: c.type === 'BAN_LIST' ? 'HARD_RULE' : 'LLM',
+          text: c.description.trim(),
+          banPatterns: c.patterns,
+          deduction: c.deduction,
+        })),
+        reason: reason?.trim() ? reason.trim() : null,
+      },
+    });
+    return {
+      lab: mapToTaLab(res.lab),
+      revisions: res.revisions ?? [],
+      recheckQueuedCount: res.recheckQueuedCount ?? 0,
+    };
+  }
+
+  async listLabConstraintRevisions(
+    token: string,
+    labId: string,
+  ): Promise<LabConstraintRevisionsResponse> {
+    return this.request<LabConstraintRevisionsResponse>(
+      `/labs/${encodeURIComponent(labId)}/constraints/revisions`,
+      { token },
+    );
   }
 
   createSubmission(

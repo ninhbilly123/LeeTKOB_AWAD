@@ -64,6 +64,45 @@ export interface TaConstraint extends PublicConstraint {
   patterns: string[];
 }
 
+export type ConstraintRevisionAction = 'CREATE' | 'UPDATE' | 'DELETE';
+
+export interface ConstraintRevisionItem {
+  id: string;
+  labId: string;
+  constraintId: string | null;
+  constraintCode: string;
+  action: ConstraintRevisionAction;
+  isPostOpen: boolean;
+  previousText: string;
+  newText: string;
+  previousDeduction: number;
+  newDeduction: number;
+  changedBy: string;
+  reason: string | null;
+  createdAt: string;
+}
+
+export interface LabConstraintRevisionsResponse {
+  labId: string;
+  constraintsUpdatedAt: string | null;
+  revisions: ConstraintRevisionItem[];
+}
+
+export interface UpdateLabConstraintItem {
+  id?: string;
+  code: string;
+  type: ConstraintType;
+  description: string;
+  patterns: string[];
+  deduction: number;
+}
+
+export interface UpdateLabConstraintsResult {
+  lab: TaLabDetail;
+  revisions: ConstraintRevisionItem[];
+  recheckQueuedCount: number;
+}
+
 export interface LabSummary {
   id: string;
   classId: string;
@@ -104,6 +143,7 @@ export interface StudentLabDetail {
   memoryLimitMb: number;
   maxCodeBytes: number;
   publishedAt: string | null;
+  constraintsUpdatedAt?: string | null;
   reviewNotice?: string;
   sampleTests: SampleTestCase[];
   constraints: PublicConstraint[];

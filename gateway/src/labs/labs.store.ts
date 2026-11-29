@@ -1,7 +1,14 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
+import { problemException } from '../common/http-problems';
 import { compareDescTimestampId, isAfterDescKeyset, KeysetCursor } from '../common/pagination';
 import { OptionalIdempotencyParams, PostgresPersistence } from '../persistence/postgres.store';
-import { Lab } from '../submissions/submissions.types';
+import {
+  ConstraintRevisionRecord,
+  Lab,
+  LabConstraint,
+  UpdateLabConstraintsResult,
+} from '../submissions/submissions.types';
+import { computeConstraintRevisionPlan } from './constraint-revisions.util';
 
 const DEFAULT_LAB_CREATED_AT = '2026-11-01T00:00:00.000Z';
 
@@ -9,6 +16,7 @@ const DEFAULT_LAB_CREATED_AT = '2026-11-01T00:00:00.000Z';
 @Injectable()
 export class LabsStore {
   private readonly labs = new Map<string, Lab>();
+  private readonly constraintRevisions = new Map<string, ConstraintRevisionRecord[]>();
 
   constructor(@Optional() private readonly postgres?: PostgresPersistence) {}
 
@@ -20,6 +28,7 @@ export class LabsStore {
 
   resetLabs(labs: Lab[] = []): void {
     this.labs.clear();
+    this.constraintRevisions.clear();
     const baseMs = Date.parse(DEFAULT_LAB_CREATED_AT);
     labs.forEach((lab, idx) => {
       this.labs.set(lab.id, {
@@ -128,5 +137,90 @@ export class LabsStore {
         )
       : all;
     return filtered.slice(0, limit + 1);
+  }
+
+  async listConstraintRevisionsAsync(labId: string): Promise<ConstraintRevisionRecord[]> {
+    if (this.usePostgres) {
+      return this.postgres!.listLabConstraintRevisions(labId);
+    }
+    return [...(this.constraintRevisions.get(labId) ?? [])].sort((a, b) =>
+      compareDescTimestampId(a.createdAt, a.id, b.createdAt, b.id),
+    );
+  }
+
+  async updateLabConstraintsAsync(params: {
+    labId: string;
+    actorId: string;
+    constraints: LabConstraint[];
+    reason?: string | null;
+    nowMs?: number;
+    onInvalidateInMemory?: (deletedIdsOrCodes: string[], modifiedIdsOrCodes: string[]) => number;
+  }): Promise<UpdateLabConstraintsResult> {
+    if (this.usePostgres) {
+      return this.postgres!.updateLabConstraintsAtomic(params);
+    }
+
+    const existing = this.labs.get(params.labId);
+    if (!existing) {
+      throw problemException(
+        HttpStatus.NOT_FOUND,
+        `The requested lab with ID '${params.labId}' does not exist.`,
+      );
+    }
+
+    const nowMs = params.nowMs ?? Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const isPostOpen = existing.openedAt ? nowMs >= Date.parse(existing.openedAt) : true;
+    const isPublished = Boolean(existing.isPublished || existing.publishedAt != null);
+    const cleanReason =
+      params.reason && params.reason.trim().length > 0 ? params.reason.trim() : null;
+
+    const plan = computeConstraintRevisionPlan({
+      labId: params.labId,
+      existingConstraints: existing.constraints ?? [],
+      incomingConstraints: params.constraints,
+      isPostOpen,
+      isPublished,
+      actorId: params.actorId,
+      reason: cleanReason,
+      nowIso,
+      idForNewConstraint: (code) => code,
+    });
+
+    let recheckQueuedCount = 0;
+    const normalizedRevisions = plan.revisions.map((rev) =>
+      rev.action === 'DELETE' ? { ...rev, constraintId: null } : rev,
+    );
+
+    if (plan.changed) {
+      const updatedLab: Lab = {
+        ...existing,
+        constraints: plan.nextConstraints.map((c) => ({ ...c })),
+        constraintsUpdatedAt: nowIso,
+      };
+      this.labs.set(params.labId, updatedLab);
+
+      const history = this.constraintRevisions.get(params.labId) ?? [];
+      this.constraintRevisions.set(params.labId, [...normalizedRevisions, ...history]);
+
+      if (params.onInvalidateInMemory) {
+        recheckQueuedCount = params.onInvalidateInMemory(
+          [...plan.deletedConstraintIds, ...plan.deletedConstraintCodes],
+          [...plan.modifiedConstraintIds, ...plan.modifiedConstraintCodes],
+        );
+      }
+
+      return {
+        lab: updatedLab,
+        revisions: normalizedRevisions,
+        recheckQueuedCount,
+      };
+    }
+
+    return {
+      lab: existing,
+      revisions: [],
+      recheckQueuedCount: 0,
+    };
   }
 }
