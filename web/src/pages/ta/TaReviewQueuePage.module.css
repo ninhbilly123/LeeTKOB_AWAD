@@ -1,8 +1,44 @@
+.page {
+  overflow-wrap: anywhere;
+}
+
+.page :global(.field),
+.page :global(.field) :is(input, select) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.actions {
+  display: flex;
+  gap: 0.75rem;
+  align-items: end;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
 .workbench {
   display: grid;
-  grid-template-columns: 290px minmax(380px, 1fr) 360px;
+  grid-template-columns: minmax(0, 290px) minmax(0, 1fr) minmax(0, 360px);
   gap: 1rem;
   align-items: start;
+}
+
+.workbench > * {
+  min-inline-size: 0;
+}
+
+.verdictList,
+.finding,
+.decisionForm,
+.queueBtn {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.decisionFields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 110px;
+  gap: 0.45rem;
 }
 
 .queueList {
@@ -35,6 +71,8 @@
 }
 
 .evidenceBtn {
+  max-inline-size: 100%;
+  text-align: start;
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
@@ -48,24 +86,34 @@
   cursor: pointer;
 }
 
+.evidenceBtn > :first-child {
+  flex: none;
+}
+
 .evidenceBtn:hover {
   filter: brightness(0.96);
 }
 
-.mobileTabs {
+.page .mobileTabs {
   display: none;
 }
 
 @media (max-width: 1120px) {
   .workbench {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .mobileTabs {
+  .page .mobileTabs {
     display: flex;
   }
 
   .hiddenMobile {
     display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .decisionFields {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

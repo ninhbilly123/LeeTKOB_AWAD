@@ -446,7 +446,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
   const effectivePublishedAt = detail?.publishedAt ?? labPublishedAt;
 
   return (
-    <div className="container-wide">
+    <div className={`container-wide ${styles.page}`}>
       <div
         style={{
           display: 'flex',
@@ -477,7 +477,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
           )}
         </div>
 
-        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'end', flexWrap: 'wrap' }}>
+        <div className={styles.actions}>
           <div className="field" style={{ marginBottom: 0 }}>
             <label htmlFor="review-scope">Phạm vi bài nộp AC</label>
             <select
@@ -549,7 +549,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
         }}
         aria-label="Tra cứu từng bài nộp trong Lab"
       >
-        <div className="field" style={{ marginBottom: 0, minWidth: '220px', flex: '1 1 220px' }}>
+        <div className="field" style={{ marginBottom: 0, flex: '1 1 220px' }}>
           <label htmlFor="ta-submission-lookup">Tra cứu trực tiếp theo Submission ID (demo)</label>
           <input
             id="ta-submission-lookup"
@@ -569,7 +569,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
         </button>
 
         {allSubmissions.length > 0 && (
-          <div className="field" style={{ marginBottom: 0, minWidth: '260px', flex: '1 1 260px' }}>
+          <div className="field" style={{ marginBottom: 0, flex: '1 1 260px' }}>
             <label htmlFor="ta-all-submissions-select">
               Hoặc chọn mọi bài nộp trong Lab ({allSubmissions.length})
             </label>
@@ -784,7 +784,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                   lát.
                 </div>
               ) : (
-                <div style={{ display: 'grid', gap: '0.85rem' }}>
+                <div className={styles.verdictList} style={{ display: 'grid', gap: '0.85rem' }}>
                   <div className="notice-box">
                     <strong>Nguyên tắc Syllabus Rule:</strong> Mọi kết luận vi phạm từ quy tắc cứng
                     hay LLM đều là đề xuất cho Trợ giảng xem xét — chưa tự động trừ điểm sinh viên
@@ -799,6 +799,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                     return (
                       <article
                         key={draftKey}
+                        className={styles.finding}
                         style={{
                           border: '1px solid var(--border-subtle)',
                           borderRadius: 'var(--radius-sm)',
@@ -926,6 +927,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                         {/* Per-finding TA review decision form (FAQ-09, FAQ-10, FAQ-12) */}
                         {cv.findingId && (
                           <div
+                            className={styles.decisionForm}
                             style={{
                               marginTop: '0.35rem',
                               paddingTop: '0.55rem',
@@ -934,13 +936,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                               gap: '0.45rem',
                             }}
                           >
-                            <div
-                              style={{
-                                display: 'grid',
-                                gridTemplateColumns: '1fr 110px',
-                                gap: '0.45rem',
-                              }}
-                            >
+                            <div className={styles.decisionFields}>
                               <div className="field" style={{ marginBottom: 0 }}>
                                 <label htmlFor={`ta-decision-${draftKey}`}>Quyết định của TA</label>
                                 <select
