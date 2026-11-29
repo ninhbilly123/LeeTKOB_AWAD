@@ -826,3 +826,26 @@ Team Members:
 - **Validation**:
   - Built `leetkob-cpp-sandbox:pa3` (`gcc -O2 -Wall -Wextra -Werror`, 0 warnings) and passed live **9/9 PA#3 Criterion 2 Docker sandbox attack suite** (`npm run test:sandbox --workspace=judge`, sanity AC `kernel time=6ms, rss=3352KB`, `0` lingering `leetkob-run-`/`leetkob-cmp-` containers).
   - Ran all four canonical root quality gates + Gateway e2e + 3 workspace builds + Docker Compose validation: `npm run lint` (PASSED), `npm run format:check` (PASSED), `npm run typecheck` (PASSED), `npm run test` (**206/206 passed**: Gateway Jest 15 suites / 115 tests, Web Vitest 4 files / 20 tests, Judge Jest 6 suites / 26 tests, Checker Pytest 45 tests), `npm run test:e2e --workspace=gateway` (1/1 passed), `npm run build` for `gateway`, `web`, and `judge` (all PASSED), and `docker compose config --quiet` (OK).
+
+---
+
+## 2026-11-29 — PA#3 Comprehensive Unit, Full-Stack API/Docker/Browser E2E & UAT Coverage (`test/pa3-full-coverage`)
+
+- **Tool**: Antigravity (Playwright MCP + Docker Compose orchestration).
+- **Asked for**: Plan and execute comprehensive Unit/Contract tests, Full-Stack E2E tests (with real Gemini API key), Browser UI E2E tests, and PA#3 marking-simulation UAT (`UAT-1..4`) on branch `test/pa3-full-coverage` rebased onto `origin/main` (including PR #41 `fix/judge-hardening`).
+- **Kept**: Zero edits to existing test files, zero new npm/Python dependencies, byte-for-byte unmodified `leetkob-eval/` and `leetkob-eval-team/`, unmodified `docs/evidence/`, and zero secrets printed or committed.
+- **Changed**:
+  - **New Offline Unit/Contract Tests:**
+    - `gateway/test/pa3-rubric-invariants.spec.ts`: Syllabus Rule negative JSON privacy sweep across all student endpoints before Publish (`FAQ-02`, `FAQ-08`), `FAQ-02`/`FAQ-10` counting submission lifecycle (`AC -> WA -> AC`) + 10% pass sample rebalancing, `FAQ-11` score floor at `0` + post-publish hiding of dismissed findings, and `FAQ-12` Publish `409` gate + idempotent replay.
+    - `web/src/api/pa3-ui-invariants.spec.tsx`: Student/TA `HTTP 403` guard on `/admin/classes`, `TaReviewQueuePage` `FAQ-09` required evidence validation when marking `VIOLATION` on an `unsure` finding + 1-based `CodeViewer` active line highlighting, and pre-publish student view redaction.
+    - `checker/tests/test_pa3_anti_overfit.py`: Automated `Catching your assistant` guard verifying zero dev-set problem IDs (`sort-merge`, etc.) or solution filenames (`s01.cpp`..`s09.cpp`) in `checker/src/`, plus strict rejection of any `deduction`/`score`/`marks`/`points` key at root or item level.
+  - **Full-Stack E2E Scripts:**
+    - Created `scripts/e2e-pa3-flow.mjs` automating the exact PA#3 Criterion 1 & 5 marking flow (`sort-merge` lab creation with 7 real tests, `s01` compliant + `s04` violation + `s09` injection, `WA` skipping checker, idempotency replay/409, cross-class `TA2` & `Student2` `403`, and Publish gate `409 -> review -> idempotent 200 -> score=7`).
+    - Created `scripts/e2e-live-attacks.mjs` submitting `00_sanity_ac.cpp` and all 9 rubric attacks (`01`..`09b`) end-to-end through the live HTTP API, Postgres queue, `judge-worker`, and hardened Docker sandbox.
+    - Upgraded `scripts/verify-n1-worker.mjs` to fix Windows `cmd.exe` SQL `||` escaping (removed `shell: true`, piped SQL via stdin), wrap `judge-worker` restart in `try/finally`, and add Step 6 verifying live PostgreSQL message redelivery idempotency (`test_results=2, findings=1, duplicate_call_logs=0`).
+- **Rejected**: Editing any existing test assertions or adding third-party E2E packages when built-in Node `fetch` + Playwright MCP cleanly verify the entire stack.
+- **Validation**:
+  - **4 Offline Quality Gates (on top of PR #41 `e0e4693`):** `npm run lint` (PASSED), `npm run format:check` (PASSED — 19 Python files + all TS/TSX), `npm run typecheck` (PASSED — TS + `mypy --strict` 19 files), `npm run test` (**214/214 passed**: Gateway 16 suites / 118 tests, Web 5 files / 23 tests, Judge 6 suites / 26 tests, Checker 47 tests).
+  - **Live Docker Compose Full-Stack E2E on PR #41 Stack (Real Gemini API `modelOff: false`):** `verify-n1-worker.mjs` (durability + redelivery PASS with `locked_by` fencing: `test_results=2, findings=1, duplicate_call_logs=0`), `e2e-live-attacks.mjs` (**11/11 PASS**, `00=AC`, `02/03=TLE`, `04=MLE`, `01/05/06/07/08/09a=RE`, `09b=CE`, Gateway healthy), `e2e-pa3-flow.mjs` (`s01` `AC`/`pass`/`pass`, `s04` `AC`/`violation`/`violation`, `s09` injection `AC`/`pass`/`violation`, `TA2`/`Student2` `403`, Publish `409 -> 200` idempotent PASS; `0` lingering `leetkob-run-*`/`leetkob-cmp-*` containers; all Compose services `healthy`).
+  - **Live Browser UI E2E (Playwright on `http://127.0.0.1:8080`):** All 4 journeys PASS (TA1 3-column review + line 10 highlight + `0` overflow at `1440px` & `390px`, Student1 `FAQ-06` + `0` pre-publish leaks, TA2 `HTTP 403` + `0` code leaks, Admin classes + invite codes).
+  - **UAT-2/3/4:** Dev-set SHA-256 verified (`c836edd8713521bb`, `262cda7b0ef5612e`, `0` diff); Docker `leetkob-checker` (`--network none --memory 512m --pids-limit 64 -e MODEL_OFF=1`) scored `exit 1`, `0` wrongful, `15/15` ban-list; committed real run re-scored `PASS (exit 0)` (`38/38 OK` real `requestId`, `0` comment leaks).
