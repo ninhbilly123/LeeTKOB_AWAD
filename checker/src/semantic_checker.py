@@ -35,6 +35,10 @@ _SCHEMA_RETRY_SUFFIX = (
 )
 
 
+_MAX_RAW_RESPONSE_CHARS = 32768
+_MIN_RETRY_BUDGET_SECONDS = 1.0
+
+
 def is_model_off() -> bool:
     """Return True when MODEL_OFF=1 (or truthy) disables all LLM calls."""
     return os.environ.get("MODEL_OFF", "").strip().lower() in {"1", "true", "yes"}
@@ -119,21 +123,32 @@ def check_submission(
     semantic_findings: list[ConstraintFinding] = []
     actual_model = resolved_model
     max_attempts = max(0, max_schema_retries) + 1
+    total_deadline = time.monotonic() + max(0.05, timeout_seconds)
 
     for attempt in range(max_attempts):
+        if attempt > 0:
+            remaining_budget = total_deadline - time.monotonic()
+            if remaining_budget < _MIN_RETRY_BUDGET_SECONDS:
+                break
+            attempt_timeout = remaining_budget
+        else:
+            attempt_timeout = timeout_seconds
+
         attempt_prompt = prompt if attempt == 0 else f"{prompt}\n\n{_SCHEMA_RETRY_SUFFIX}"
         started = time.monotonic()
         call_status: CallStatus
         request_id = ""
         actual_model = resolved_model
+        raw_response_text: str | None = None
         input_tokens = 0
         output_tokens = 0
         latency_ms = 0
 
         try:
-            raw_resp = active_transport.generate(attempt_prompt, resolved_model, timeout_seconds)
+            raw_resp = active_transport.generate(attempt_prompt, resolved_model, attempt_timeout)
             request_id = raw_resp.request_id
             actual_model = raw_resp.model
+            raw_response_text = raw_resp.text[:_MAX_RAW_RESPONSE_CHARS]
             input_tokens = raw_resp.input_tokens
             output_tokens = raw_resp.output_tokens
             latency_ms = raw_resp.latency_ms
@@ -165,8 +180,10 @@ def check_submission(
             {
                 "requestId": request_id,
                 "model": actual_model,
+                "promptVersion": PROMPT_VERSION,
                 "constraints": [c["id"] for c in semantic_constraints],
                 "sanitizedPrompt": attempt_prompt,
+                "rawResponse": raw_response_text,
                 "inputTokens": input_tokens,
                 "outputTokens": output_tokens,
                 "latencyMs": latency_ms,

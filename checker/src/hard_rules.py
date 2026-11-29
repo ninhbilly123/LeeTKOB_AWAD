@@ -35,7 +35,15 @@ _KEYWORD_NODE_MAP: dict[str, str] = {
     "for_range_loop": "for",
     "while_statement": "while",
     "do_statement": "do",
+    "switch_statement": "switch",
+    "try_statement": "try",
+    "catch_clause": "catch",
+    "throw_statement": "throw",
+    "placeholder_type_specifier": "auto",
 }
+
+_STORAGE_KEYWORDS = frozenset({"static", "mutable", "extern", "register", "thread_local"})
+_MAX_MACRO_EXPANSION_DEPTH = 5
 
 # Non-swap <algorithm> symbols used to distinguish "<algorithm> included only for swap".
 _NON_SWAP_ALGORITHM_SYMBOLS = frozenset(
@@ -148,8 +156,12 @@ class _CppProgramIndex:
         return current
 
     def has_user_definition(self, short_name: str, enclosing_ns: str) -> bool:
-        if enclosing_ns and short_name in self.user_defined_by_ns.get(enclosing_ns, set()):
-            return True
+        if enclosing_ns:
+            parts = enclosing_ns.split("::")
+            for depth in range(len(parts), 0, -1):
+                scope = "::".join(parts[:depth])
+                if short_name in self.user_defined_by_ns.get(scope, set()):
+                    return True
         return short_name in self.user_defined_global
 
 
@@ -184,12 +196,17 @@ def _extract_declarator_name(source_bytes: bytes, node: Node) -> str | None:
     """Extract the declared function or identifier name from a declarator subtree."""
     if node.type in {"identifier", "field_identifier"}:
         return _node_text(source_bytes, node)
+    if node.type == "qualified_identifier":
+        parts = _extract_qualified_parts(source_bytes, node)
+        return parts[-1] if parts else None
     for child in node.children:
         if child.type in {
             "function_declarator",
             "pointer_declarator",
             "reference_declarator",
             "parenthesized_declarator",
+            "array_declarator",
+            "qualified_identifier",
             "identifier",
             "field_identifier",
         }:
@@ -199,6 +216,52 @@ def _extract_declarator_name(source_bytes: bytes, node: Node) -> str | None:
     return None
 
 
+def _extract_qualified_declarator_parts(source_bytes: bytes, node: Node) -> list[str] | None:
+    """Return namespace/class qualifier segments when a declarator is a qualified_identifier."""
+    if node.type == "qualified_identifier":
+        parts = _extract_qualified_parts(source_bytes, node)
+        return parts if len(parts) >= 2 else None
+    for child in node.children:
+        if child.type in {
+            "function_declarator",
+            "pointer_declarator",
+            "reference_declarator",
+            "parenthesized_declarator",
+            "qualified_identifier",
+        }:
+            found = _extract_qualified_declarator_parts(source_bytes, child)
+            if found:
+                return found
+    return None
+
+
+def _expand_macro_tokens(
+    index: _CppProgramIndex,
+    macro_name: str,
+    max_depth: int = _MAX_MACRO_EXPANSION_DEPTH,
+) -> list[str]:
+    """Expand nested #define macro chains up to max_depth with cycle protection."""
+    expanded: list[str] = []
+
+    def _expand(name: str, depth: int, visited: frozenset[str]) -> None:
+        if depth > max_depth or name in visited:
+            return
+        body = index.macro_bodies.get(name)
+        if body is None:
+            return
+        next_visited = visited | {name}
+        cleaned_body = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', " ", body)
+        for tok in _IDENTIFIER_TOKEN_RE.findall(cleaned_body):
+            clean_tok = tok.lstrip(":")
+            if clean_tok in index.macro_bodies and clean_tok not in next_visited:
+                _expand(clean_tok, depth + 1, next_visited)
+            else:
+                expanded.append(clean_tok)
+
+    _expand(macro_name, 0, frozenset())
+    return expanded
+
+
 def _is_declaration_name(node: Node) -> bool:
     """Return True if identifier/type_identifier is a declaration target, not a usage."""
     parent = node.parent
@@ -206,6 +269,7 @@ def _is_declaration_name(node: Node) -> bool:
         return False
     if parent.type in {
         "function_declarator",
+        "destructor_name",
         "struct_specifier",
         "class_specifier",
         "union_specifier",
@@ -228,10 +292,16 @@ def _is_declaration_name(node: Node) -> bool:
         if parent.type == "parameter_declaration":
             return parent.child_by_field_name("declarator") == node
         return True
-    if parent.type == "init_declarator":
-        return parent.child_by_field_name("declarator") == node
-    if parent.type == "declaration":
-        return parent.child_by_field_name("declarator") == node
+    if parent.type in {
+        "declaration",
+        "field_declaration",
+        "init_declarator",
+        "pointer_declarator",
+        "reference_declarator",
+        "array_declarator",
+        "parenthesized_declarator",
+    }:
+        return node in parent.children_by_field_name("declarator")
     return False
 
 
@@ -261,20 +331,49 @@ def _index_cpp(source_code: str) -> _CppProgramIndex:
             return
         if node.type in {"struct_specifier", "class_specifier"}:
             name_node = node.child_by_field_name("name")
+            next_stack = ns_stack
             if name_node is not None:
-                record_user_def(_node_text(source_bytes, name_node), ns_stack)
+                record_name = _node_text(source_bytes, name_node)
+                record_user_def(record_name, ns_stack)
+                next_stack = ns_stack + [record_name]
             for child in node.children:
-                collect_user_defs(child, ns_stack, in_record=True)
+                collect_user_defs(child, next_stack, in_record=True)
             return
         if node.type == "function_definition":
             decl = node.child_by_field_name("declarator")
             if decl is not None:
-                fn_name = _extract_declarator_name(source_bytes, decl)
-                if fn_name:
-                    if in_record:
-                        index.user_defined_methods.add(fn_name)
-                    else:
-                        record_user_def(fn_name, ns_stack)
+                qual_parts = _extract_qualified_declarator_parts(source_bytes, decl)
+                if qual_parts and qual_parts[0] != "std":
+                    # Out-of-class method or namespaced function definition (e.g. MyList::sort)
+                    method_name = qual_parts[-1]
+                    index.user_defined_methods.add(method_name)
+                    record_user_def(method_name, ns_stack + qual_parts[:-1])
+                else:
+                    fn_name = _extract_declarator_name(source_bytes, decl)
+                    if fn_name:
+                        if in_record:
+                            index.user_defined_methods.add(fn_name)
+                            if ns_stack:
+                                record_user_def(fn_name, ns_stack)
+                        else:
+                            record_user_def(fn_name, ns_stack)
+        elif node.type == "field_declaration" and in_record:
+            # Register struct/class member fields and method prototypes so obj.field / obj.method()
+            # on student-defined types are never misflagged as banned STL methods.
+            for child in node.children:
+                if child.type in {
+                    "field_identifier",
+                    "function_declarator",
+                    "pointer_declarator",
+                    "reference_declarator",
+                    "array_declarator",
+                    "init_declarator",
+                }:
+                    member_name = _extract_declarator_name(source_bytes, child)
+                    if member_name:
+                        index.user_defined_methods.add(member_name)
+                        if ns_stack:
+                            record_user_def(member_name, ns_stack)
         elif node.type == "alias_declaration":
             name_node = node.child_by_field_name("name")
             if name_node is not None:
@@ -343,9 +442,20 @@ def _index_cpp(source_code: str) -> _CppProgramIndex:
                             index.using_symbols[parts[-1]] = canonical
             return
 
-        if node.type == "namespace_definition":
+        if node.type in {"namespace_definition", "struct_specifier", "class_specifier"}:
             name_node = node.child_by_field_name("name")
             next_stack = ns_stack + ([_node_text(source_bytes, name_node)] if name_node else [])
+            for child in node.children:
+                walk(child, next_stack)
+            return
+
+        if node.type == "function_definition":
+            decl = node.child_by_field_name("declarator")
+            next_stack = ns_stack
+            if decl is not None:
+                qual_parts = _extract_qualified_declarator_parts(source_bytes, decl)
+                if qual_parts and qual_parts[0] != "std":
+                    next_stack = ns_stack + qual_parts[:-1]
             for child in node.children:
                 walk(child, next_stack)
             return
@@ -353,8 +463,14 @@ def _index_cpp(source_code: str) -> _CppProgramIndex:
         if node.type in _KEYWORD_NODE_MAP:
             kw = _KEYWORD_NODE_MAP[node.type]
             index.keyword_lines.setdefault(kw, []).append(line)
+        elif node.type == "storage_class_specifier":
+            spec = _node_text(source_bytes, node).strip()
+            if spec in _STORAGE_KEYWORDS:
+                index.keyword_lines.setdefault(spec, []).append(line)
 
         if node.type == "qualified_identifier":
+            if _is_declaration_name(node):
+                return
             parts = _extract_qualified_parts(source_bytes, node)
             if parts:
                 head = index.resolve_namespace(parts[0])
@@ -423,11 +539,9 @@ def _index_cpp(source_code: str) -> _CppProgramIndex:
                 index.uses_other_algorithm = True
 
             if name in index.macro_bodies:
-                body = index.macro_bodies[name]
-                cleaned_body = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', " ", body)
-                for tok in _IDENTIFIER_TOKEN_RE.findall(cleaned_body):
-                    clean_tok = tok.lstrip(":")
-                    if clean_tok in _KEYWORD_NODE_MAP.values():
+                all_keywords = set(_KEYWORD_NODE_MAP.values()) | _STORAGE_KEYWORDS
+                for clean_tok in _expand_macro_tokens(index, name):
+                    if clean_tok in all_keywords:
                         index.keyword_lines.setdefault(clean_tok, []).append(line)
                     index.occurrences.append(
                         _Occurrence(
@@ -488,7 +602,7 @@ def _matches_banned_header(index: _CppProgramIndex, header_item: str) -> list[in
 
 def _matches_banned_symbol(index: _CppProgramIndex, target: str) -> list[int]:
     """Match a banned C++ function, type, or keyword against the indexed AST."""
-    if target in _KEYWORD_NODE_MAP.values():
+    if target in _KEYWORD_NODE_MAP.values() or target in _STORAGE_KEYWORDS:
         return index.keyword_lines.get(target, [])
 
     lines: list[int] = []
