@@ -11,7 +11,10 @@
   - `PATCH /labs/{labId}/submissions/{submissionId}/findings/{findingId}` (`PATCH /v1/labs/{labId}/submissions/{submissionId}/findings/{findingId}`) — TA review decision (`PASS` / `VIOLATION`) with evidence and audit logging.
   - `POST /labs/{labId}/review-queue/bulk-approve-hard-rule` (`POST /v1/labs/{labId}/review-queue/bulk-approve-hard-rule`) — TA bulk approval strictly limited to `HARD_RULE` violations (`Proposal §2.5`, never `LLM` or `unsure`).
   - `POST /labs/{labId}/publish` (`POST /v1/labs/{labId}/publish`) — Atomic, state-idempotent lab grade publishing gated by deadline, judge/checker completion, and zero pending reviews.
-- **Referenced FAQs & Contracts:** [FAQ-01](../proposal/FAQ.md#faq-01), [FAQ-02](../proposal/FAQ.md#faq-02), [FAQ-03](../proposal/FAQ.md#faq-03), [FAQ-04](../proposal/FAQ.md#faq-04), [FAQ-08](../proposal/FAQ.md#faq-08), [FAQ-09](../proposal/FAQ.md#faq-09), [FAQ-10](../proposal/FAQ.md#faq-10), [FAQ-11](../proposal/FAQ.md#faq-11), [FAQ-12](../proposal/FAQ.md#faq-12), [checker-output.md](checker-output.md), [post-submissions.md](post-submissions.md), PA#3 Syllabus Rule.
+  - `POST /labs/{labId}/submissions/{submissionId}/findings/{findingId}/appeals` (`POST /v1/...`) — Student submits one appeal per confirmed deduction within 7 days of Publish (`FAQ-13`, `FAQ-14`).
+  - `GET /labs/{labId}/appeals` (`GET /v1/labs/{labId}/appeals`) — TA/Admin lists grade appeals for a lab (filterable by status).
+  - `PATCH /labs/{labId}/appeals/{appealId}` (`PATCH /v1/labs/{labId}/appeals/{appealId}`) — TA/Admin accepts or rejects a pending appeal with mandatory reason (`FAQ-13`, `FAQ-14`), atomically removing the deduction when accepted.
+- **Referenced FAQs & Contracts:** [FAQ-01](../proposal/FAQ.md#faq-01), [FAQ-02](../proposal/FAQ.md#faq-02), [FAQ-03](../proposal/FAQ.md#faq-03), [FAQ-04](../proposal/FAQ.md#faq-04), [FAQ-08](../proposal/FAQ.md#faq-08), [FAQ-09](../proposal/FAQ.md#faq-09), [FAQ-10](../proposal/FAQ.md#faq-10), [FAQ-11](../proposal/FAQ.md#faq-11), [FAQ-12](../proposal/FAQ.md#faq-12), [FAQ-13](../proposal/FAQ.md#faq-13), [FAQ-14](../proposal/FAQ.md#faq-14), [checker-output.md](checker-output.md), [post-submissions.md](post-submissions.md), PA#3 Syllabus Rule.
 
 ---
 
@@ -45,13 +48,16 @@ All endpoints in this contract require a signed `HS256` Bearer JWT (`Authorizati
 | `PATCH /labs/{labId}/submissions/{submissionId}/findings/{findingId}` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
 | `POST /labs/{labId}/review-queue/bulk-approve-hard-rule` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
 | `POST /labs/{labId}/publish` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
+| `POST /labs/{labId}/submissions/{submissionId}/findings/{findingId}/appeals` | Own counted AC deduction within 7d (`201`); other student's → `403` | `403 Forbidden` | `403 Forbidden` | `403 Forbidden` | `403 Forbidden` |
+| `GET /labs/{labId}/appeals` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
+| `PATCH /labs/{labId}/appeals/{appealId}` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
 
 ### 1.3 Privacy, Grading Visibility & Keyset Pagination Conventions
 1. **Student Before Publish (`isPublished === false`, `FAQ-02`, `FAQ-08`):**
    - Student responses return **only** pipeline status, `overallVerdict`, `passedTests`, `totalTests`, `maxTimeMs`, `maxMemoryKb`, `isCounting`, `submittedAt`, and `testVerdicts[]` (`ordinal`, `verdict`, `timeMs`, `memoryKb`).
    - Student responses **strictly omit** `code`, test `input`, `expectedOutput`, `actualOutput`, compiler/runtime internals, and **all** checker/review fields (`findings`, `verdict`, `source`, `evidence`, `unsureReason`, `reason`, `proposedDeduction`, `deductions`, `finalScore`, `isSampledPass`).
-2. **Student After Publish (`isPublished === true`, `FAQ-04`, `FAQ-08`, `FAQ-11`):**
-   - Adds `publishedAt`, `finalScore`, and `deductions[]`.
+2. **Student After Publish (`isPublished === true`, `FAQ-04`, `FAQ-08`, `FAQ-11`, `FAQ-13`):**
+   - Adds `publishedAt`, `finalScore`, `deductions[]` (including `findingId` to target per-deduction appeals), and `appeals[]` (student's own submitted appeals and TA resolutions for that submission).
    - `finalScore`: if `manualScore` was explicitly set by a TA (`FAQ-04`), returns `manualScore`; otherwise for `overallVerdict === 'AC'`, $\max(0, 10 - \sum \text{taDeduction})$ across distinct `constraintCode` entries with `reviewStatus === 'APPROVED_VIOLATION' && taDecision === 'VIOLATION'` (each constraint deducted at most once); for non-`AC`, `0`.
    - `deductions[]` includes **only** TA-approved violations (`APPROVED_VIOLATION`). Students **never** see `unsure` verdicts, `DISMISSED_PASS` proposals, checker `source`, `unsureReason`, or `isSampledPass`.
 3. **TA Review Queue Sampling (`FAQ-02`, `FAQ-10`):**
@@ -288,6 +294,31 @@ Returned by `PATCH /labs/{labId}/submissions/{submissionId}/findings/{findingId}
 }
 ```
 
+### 3.6 `GradeAppealView` (`FAQ-13`, `FAQ-14`)
+Returned by `POST .../appeals`, `GET /labs/{labId}/appeals` (`appeals[]`), `PATCH /labs/{labId}/appeals/{appealId}`, and inside post-publish `StudentSubmissionResultView.appeals[]`:
+```json
+{
+  "id": "apl_018f2d5e-7a91-7f3c-b26a-98124d63e099",
+  "labId": "lab_018f2d5e-7a91-7f3c-b26a-98124d63e001",
+  "submissionId": "sub_9f8c1b82-412e-4b68-8a8b-18a7c6f0923e",
+  "findingId": "fnd_sub1_C1",
+  "studentId": "std_23120244",
+  "studentName": "Student One",
+  "constraintCode": "C1",
+  "constraintText": "Do not call a library sort function: `std::sort`...",
+  "deduction": 3,
+  "evidence": [{ "line": 12, "text": "std::sort(a, a + n);" }],
+  "studentReason": "Hàm std::sort chỉ dùng trong lời giải nháp, không nằm trong hàm chính.",
+  "status": "PENDING",
+  "taDecisionReason": null,
+  "resolvedBy": null,
+  "createdAt": "2026-11-26T09:00:00.000Z",
+  "resolvedAt": null
+}
+```
+- `status`: `"PENDING" | "ACCEPTED" | "REJECTED"`.
+- `taDecisionReason` and `resolvedAt`: `null` when `status === "PENDING"`, required non-empty string / ISO timestamp when `status` is `"ACCEPTED"` or `"REJECTED"`.
+
 ---
 
 ## 4. Endpoints
@@ -422,6 +453,45 @@ For `STUDENT`, contains only caller's own submissions; for `TA`/`ADMIN`, contain
   5. Rebalance the `FAQ-10` 10% `pass` sample across counted `AC` submissions.
   6. If any finding on a counted submission has `reviewStatus === 'PENDING_REVIEW'` → `409 Conflict` (`ROLLBACK`, no mutation).
   7. Set `labs.published_at = NOW()`, insert `PUBLISH_LAB_GRADES` into `audit_logs`, commit, and return `200 OK` (`PublishLabResponse`, Section 3.5).
+
+### 4.8 `POST /labs/{labId}/submissions/{submissionId}/findings/{findingId}/appeals`
+- **Auth:** `STUDENT` (enrolled, owning `submissionId`; other students, unenrolled students, `TA`, `ADMIN` → `403`).
+- **Headers:** `Content-Type: application/json` (`415` otherwise), `Authorization: Bearer <jwt>`.
+- **Request Body:** `{ "reason": "<non-empty student explanation, 1..2000 chars>" }` (`400 Bad Request` with `errors[]` if empty or > 2000 chars).
+- **Guards (`FAQ-13`, `FAQ-14`):**
+  - Lab must be published (`409` `lab-not-published` otherwise).
+  - Submission must be the student's counted `AC` submission without manual score override (`409` `appeal-not-eligible` otherwise — test verdicts and manual scores are not appealable in-system per `FAQ-13`).
+  - Current server time must be within **7 days** (`7 * 24 * 60 * 60 * 1000` ms) of `lab.publishedAt` (`409` `appeal-window-expired` otherwise).
+  - Finding must currently be an active deduction (`reviewStatus === 'APPROVED_VIOLATION' && taDecision === 'VIOLATION'`, else `409` `finding-not-deducted`).
+  - At most **one appeal per finding** (`UNIQUE(finding_id)`): any existing appeal (`PENDING`, `ACCEPTED`, or `REJECTED`) returns `409` `appeal-already-exists` — rejected appeals cannot be reopened (`FAQ-14`).
+- **Response (`201 Created`):** `GradeAppealView` (Section 3.6).
+
+### 4.9 `GET /labs/{labId}/appeals`
+- **Auth:** `TA` (owning class) or `ADMIN` (`STUDENT` and other-class `TA` → `403`).
+- **Query Params:** `status` (optional `"ALL"` | `"PENDING"` | `"ACCEPTED"` | `"REJECTED"`, default `"ALL"`; invalid → `400`).
+- **Response (`200 OK`):**
+```json
+{
+  "labId": "lab_018f2d5e-7a91-7f3c-b26a-98124d63e001",
+  "labTitle": "Sorting Lab — Merge Sort",
+  "isPublished": true,
+  "publishedAt": "2026-11-25T10:00:00.000Z",
+  "pendingCount": 1,
+  "appeals": []
+}
+```
+Ordered with `PENDING` appeals first, then `createdAt DESC`.
+
+### 4.10 `PATCH /labs/{labId}/appeals/{appealId}`
+- **Auth:** `TA` (owning class) or `ADMIN` (`STUDENT` and other-class `TA` → `403`).
+- **Headers:** `Content-Type: application/json` (`415` otherwise), `Authorization: Bearer <jwt>`.
+- **Request Body:** `{ "decision": "ACCEPTED" | "REJECTED", "reason": "<mandatory non-empty TA explanation, 1..2000 chars>" }` (`400 Bad Request` with `errors[]` if missing/invalid).
+- **Atomic Resolution (`FAQ-13`, `FAQ-14`):**
+  - Locks `grade_appeals` row (`FOR UPDATE`). If `status !== 'PENDING'` → `409` `appeal-already-resolved` (no mutation; TA can still adjust the finding directly via `PATCH .../findings/{findingId}` per `FAQ-12`/`FAQ-14`).
+  - Updates `grade_appeals` (`status`, `ta_decision_reason`, `resolved_by`, `resolved_at = NOW()`).
+  - When `decision === 'ACCEPTED'`, atomically updates `constraint_findings` (`review_status = 'DISMISSED_PASS'`, `ta_decision = 'PASS'`, `ta_deduction_centipoints = 0`, `ta_reason = reason`, `reviewed_by = actorId`, `reviewed_at = NOW()`), removing the deduction and immediately updating `finalScore`.
+  - Inserts `RESOLVE_GRADE_APPEAL` into `audit_logs` with `before_state`, `after_state`, and `reason`.
+- **Response (`200 OK`):** Updated `GradeAppealView` (Section 3.6).
 
 ---
 
