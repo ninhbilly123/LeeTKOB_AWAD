@@ -20,8 +20,9 @@ LeeTKOB uses the normalized `submission_jobs` table as a transactional outbox an
    LIMIT 1
    ```
    and marks `status = 'PROCESSING'`, `attempts = attempts + 1`, `locked_by = workerId`, `locked_at = NOW()`. For `stage = 'JUDGE'`, `submissions.pipeline_status` transitions from `'QUEUED'` to `'JUDGING'`.
-3. **Wakeup & Recovery:** Worker maintains a dedicated `LISTEN submission_jobs_ready` connection with a 1-second fallback poll and a periodic `requeueStaleJobs(staleAfterSeconds)` sweep to reclaim jobs whose worker crashed mid-run.
+3. **Wakeup, Lease Renewal & Recovery:** Worker maintains a dedicated `LISTEN submission_jobs_ready` connection with a 1-second fallback poll, supports configurable `WORKER_CONCURRENCY` (1–8 slots), periodically renews `locked_at` during long-running jobs (`renewJobLease`), enforces `locked_by` fencing on job transitions so stale workers cannot rewind completed jobs, and runs a periodic `requeueStaleJobs(staleAfterSeconds)` sweep to reclaim jobs whose worker crashed mid-run.
 4. **No Long Transactions:** Database connections and transactions are NEVER held open while compiling/executing C++ code or calling the `checker` HTTP endpoint.
+5. **Safe Terminal Failure Degradation:** If a `JUDGE` job exhausts `max_attempts`, `submissions.pipeline_status` transitions atomically to `'JUDGE_ERROR'`. If a `CHECK` job exhausts `max_attempts`, the store materializes safe `verdict: "unsure"`, `unsure_reason: "PROVIDER_ERROR"`, `review_status: "PENDING_REVIEW"` findings (preserving any existing TA review decision) and completes `submissions.checker_status = 'COMPLETED'` so no `Accepted` submission is silently stuck out of the TA review queue (`FAQ-09`).
 
 ---
 
@@ -67,11 +68,13 @@ LeeTKOB uses the normalized `submission_jobs` table as a transactional outbox an
 
 ## 3. Judge Result & Verdict Rules (`FAQ-02`, `FAQ-04`, `FAQ-05`)
 
-- **Compiler:** `g++ -std=c++17 -O2`, 10-second compile timeout (`CE`). All temporary host/container paths are scrubbed to `solution.cpp` in `compile_output`.
-- **Per-Test Evaluation:** All `K` test cases run sequentially; stdout comparison trims trailing spaces/tabs per line (`rtrim`) and trailing blank lines. Stdout exceeding `limits.outputLimitBytes` (1 MB) returns `RE`.
+- **Compiler:** `g++ -std=c++17 -O2` inside the isolated sandbox container with `RLIMIT_CPU=10s`, `RLIMIT_CORE=0`, `RLIMIT_FSIZE=32 MiB`, clean env, and 10-second wall timeout (`CE`). Compile stderr exceeding 256 KiB terminates the compile container early and returns scrubbed truncated `CE` diagnostics. All temporary host/container paths are scrubbed to `solution.cpp` in `compile_output`.
+- **Wall-Time Rule (`FAQ-05`):** Gateway derives `limits.wallTimeSec = Math.max(cpuTimeSec * 3, 3)` (3× CPU time, e.g., `1s -> 3s`, `5s -> 15s`).
+- **Per-Test Evaluation & Resource Stats:** All `K` test cases run sequentially in fresh ephemeral containers; `sandbox-exec` redirects untrusted runtime `stderr` to `/dev/null`, measures kernel `wait4` `rusage` (`cpu_ms`, `wall_ms`, `max_rss_kb`), and reports accurate `time_ms` / `memory_kb` excluding Docker container startup overhead. Stdout comparison trims trailing spaces/tabs per line (`rtrim`) and trailing blank lines. Stdout exceeding `limits.outputLimitBytes` (1 MB) returns `RE`.
+- **Infra Error Isolation:** Docker CLI/daemon failures (`exitCode === 125` or daemon/image errors) throw a retryable worker error (`RETRYING` → `JUDGE_ERROR`) and are NEVER misclassified as student `CE` or `RE`.
 - **No Test I/O Persisted:** Only `(submission_id, ordinal, verdict, time_ms, memory_kb)` is written to `submission_test_results` (`FAQ-02`).
 - **Overall Verdict & Stage Transition:**
-  - All tests `AC` → `overall_verdict = 'AC'`, `checker_status = 'PENDING'`, `submission_jobs.stage = 'CHECK'`, `status = 'PENDING'`, `pg_notify('submission_jobs_ready', submission_id)`.
+  - All tests `AC` → `overall_verdict = 'AC'`, `checker_status = 'PENDING'`, `submission_jobs.stage = 'CHECK'`, `status = 'PENDING'`, `attempts = 0`, `last_error = NULL`, `pg_notify('submission_jobs_ready', submission_id)`.
   - Any non-`AC` test → `overall_verdict` = first non-`AC` verdict, `checker_status = 'NOT_APPLICABLE'`, `submission_jobs.status = 'DONE'`. Checker is **not** invoked (`FAQ-04`). `rebalanceLabPassSample()` runs so `FAQ-10` 10% sampling stays balanced if a non-`AC` resubmission superseded an earlier `AC` submission.
 
 ---
@@ -141,6 +144,8 @@ LeeTKOB uses the normalized `submission_jobs` table as a transactional outbox an
   - `404 Not Found` (`{"error": "Not Found"}`): Unknown `GET` or `POST` path on the internal server.
 - **Compatibility, Retry & Fail-Safe Guardrail in Worker:**
   - Unknown extra JSON properties on `POST /check` are ignored by `parse_check_request()`, allowing additive producer updates without lockstep deploys.
+  - Worker propagates `timeoutSeconds` in the `POST /check` request body (leaving a ~3-second buffer below `CHECKER_TIMEOUT_MS`) so the internal checker finishes its own timeout handling and returns audit `callLogs` before HTTP abort.
+  - Worker strictly validates every `evidence[i]` item (`integer line >= 1`, `string text`) and exact 1-to-1 constraint coverage (no duplicates or missing IDs); any violation degrades to `unsure` (`SCHEMA_INVALID`).
   - `POST /check` is stateless and side-effect-free on the checker side; worker retries on transient failures are safely deduplicated on persistence via `UNIQUE (submission_id, constraint_id)` and `UNIQUE (submission_id, call_ordinal)` (Section 5).
   - If `POST /check` times out or returns HTTP 5xx / invalid JSON, the worker degrades every constraint safely to `verdict: "unsure"` (`unsureReason: "TIMEOUT"` or `"PROVIDER_ERROR"`) instead of dropping the submission or inventing a deduction (`FAQ-09`, Syllabus Rule).
 
