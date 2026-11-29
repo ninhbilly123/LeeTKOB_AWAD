@@ -69,10 +69,12 @@ Used when `checker` returns findings to `worker` / `gateway` for an `Accepted` s
 
 | Field | Type | Required | Description |
 |---|---|:---:|---|
-| `requestId` | `string` | **Yes** | Provider request ID returned by the LLM API (never fabricated). |
+| `requestId` | `string` | **Yes** | Provider request ID returned by the LLM API (never fabricated; `""` on `TIMEOUT`/`PROVIDER_ERROR`). |
 | `model` | `string` | **Yes** | Model identifier used for the call. |
+| `promptVersion` | `string` | No | Prompt template version used for this call (e.g., `"v1"`), persisted to `model_call_logs.prompt_version`. |
 | `constraints` | `string[]` | **Yes** | Semantic constraint IDs evaluated in this call (MUST exclude hard-rule constraint IDs). |
 | `sanitizedPrompt` | `string` | **Yes** | Exact prompt sent to the model (comments and student identity stripped, line numbers preserved). |
+| `rawResponse` | `string \| null` | No | Raw text payload returned by the model provider (bounded to 32 KiB, or `null` on timeout/provider failure), persisted to `model_call_logs.raw_response` for audit only. |
 | `inputTokens` | `integer` | **Yes** | Prompt token count reported by provider (`>= 0`). |
 | `outputTokens` | `integer` | **Yes** | Completion token count reported by provider (`>= 0`). |
 | `latencyMs` | `integer` | **Yes** | Wall-clock call duration in milliseconds (`>= 0`). |
@@ -105,7 +107,7 @@ Validation rules applied before accepting any LLM output:
 2. `verdict` is strictly `"pass"`, `"violation"`, or `"unsure"`.
 3. No extra fields (especially `deduction`, `score`, `marks`) exist anywhere in the object or items.
 4. If `verdict === "violation"`, `evidence` MUST be non-empty (`len >= 1`).
-5. Every `evidence[i]` MUST satisfy `1 <= line <= len(original_lines)` and `text` matches `original_lines[line - 1]` (normalized whitespace). Failing this turns the finding into `verdict: "unsure"`, `unsureReason: "EVIDENCE_MISMATCH"`.
+5. Every `evidence[i]` MUST satisfy `1 <= line <= len(original_lines)` and `text` matches `original_lines[line - 1]` (or `sanitized_lines[line - 1]`) after normalizing internal whitespace and stripping an accidental leading `"<line>:"` prefix for that same line number; accepted entries ALWAYS emit the exact original source line (`original_lines[line - 1].strip()`). Failing this turns the finding into `verdict: "unsure"`, `unsureReason: "EVIDENCE_MISMATCH"`.
 
 ---
 
