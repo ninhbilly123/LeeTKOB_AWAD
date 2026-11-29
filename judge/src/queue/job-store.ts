@@ -220,6 +220,7 @@ export class PostgresJobStore implements WorkerJobStore {
           "UPDATE submissions SET pipeline_status = 'JUDGING' WHERE id = $1 AND pipeline_status = 'QUEUED'",
           [job.submissionId],
         );
+        await client.query("SELECT pg_notify('submission_updates', $1)", [job.submissionId]);
       }
 
       await client.query('COMMIT');
@@ -418,6 +419,8 @@ export class PostgresJobStore implements WorkerJobStore {
           await this.rebalanceLabPassSample(client, labId);
         }
       }
+
+      await client.query("SELECT pg_notify('submission_updates', $1)", [input.submissionId]);
 
       await client.query('COMMIT');
     } catch (err) {
@@ -629,6 +632,7 @@ export class PostgresJobStore implements WorkerJobStore {
             "UPDATE submissions SET pipeline_status = 'JUDGE_ERROR' WHERE id = $1 AND pipeline_status <> 'COMPLETED'",
             [submissionId],
           );
+          await client.query("SELECT pg_notify('submission_updates', $1)", [submissionId]);
         }
       }
       await client.query('COMMIT');
@@ -665,6 +669,10 @@ export class PostgresJobStore implements WorkerJobStore {
            SELECT submission_id FROM updated_jobs WHERE status = 'FAILED' AND stage = 'JUDGE'
          )
            AND pipeline_status <> 'COMPLETED'
+         RETURNING id
+       ),
+       notify_failed AS (
+         SELECT pg_notify('submission_updates', id) FROM failed_subs
        ),
        failed_check_findings AS (
          INSERT INTO constraint_findings (
@@ -702,7 +710,9 @@ export class PostgresJobStore implements WorkerJobStore {
          )
            AND checker_status = 'PENDING'
        )
-       SELECT COUNT(*)::int AS affected_count FROM updated_jobs`,
+       SELECT
+         (SELECT COUNT(*)::int FROM updated_jobs) AS affected_count,
+         (SELECT COUNT(*)::int FROM notify_failed) AS notified_count`,
       [staleAfterSeconds],
     );
     return Number(res.rows[0]?.affected_count ?? res.rowCount ?? 0);

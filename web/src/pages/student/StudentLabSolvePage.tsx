@@ -60,6 +60,8 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
   const [appealSubmittingId, setAppealSubmittingId] = useState<string | null>(null);
   const [appealProblem, setAppealProblem] = useState<Rfc9457ProblemDetails | null>(null);
   const [appealNotice, setAppealNotice] = useState<string | null>(null);
+  const [streamFallbackSubId, setStreamFallbackSubId] = useState<string | null>(null);
+  const [liveStreamActive, setLiveStreamActive] = useState(false);
 
   const codeDialogRef = useRef<HTMLDialogElement | null>(null);
   const sourceRequestSeqRef = useRef(0);
@@ -119,10 +121,79 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
     void loadLabAndHistory();
   }, [loadLabAndHistory]);
 
-  // Poll submission status while QUEUED or JUDGING
+  const activeSubId = activeSub?.id ?? null;
+  const isActiveSubInProgress = activeSub?.status === 'QUEUED' || activeSub?.status === 'JUDGING';
+
+  // D4: Realtime SSE stream while submission is QUEUED or JUDGING (with automatic polling fallback)
   useEffect(() => {
-    if (!session || !activeSub) return;
-    if (activeSub.status !== 'QUEUED' && activeSub.status !== 'JUDGING') return;
+    if (!session || !activeSubId || !isActiveSubInProgress) {
+      setLiveStreamActive(false);
+      return;
+    }
+    if (!api.subscribeSubmissionEvents || streamFallbackSubId === activeSubId) {
+      setLiveStreamActive(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLiveStreamActive(true);
+
+    const refreshHistory = async () => {
+      try {
+        const refreshedList = await api.listMySubmissions(session.accessToken, labId);
+        if (!cancelled) {
+          setHistory(refreshedList.items);
+        }
+      } catch {
+        // Ignore non-fatal history list refresh failures during SSE transition
+      }
+    };
+
+    const subscription = api.subscribeSubmissionEvents(session.accessToken, activeSubId, {
+      onUpdate: (updated) => {
+        if (cancelled) return;
+        setActiveSub(updated);
+        if (updated.status === 'COMPLETED' || updated.status === 'JUDGE_ERROR') {
+          setLiveStreamActive(false);
+          void refreshHistory();
+        }
+      },
+      onDone: (finalSub) => {
+        if (cancelled) return;
+        setActiveSub(finalSub);
+        setLiveStreamActive(false);
+        void refreshHistory();
+      },
+      onError: (err) => {
+        if (cancelled) return;
+        setLiveStreamActive(false);
+        if (isApiError(err) && handleAuthError(err.status)) {
+          return;
+        }
+        // Automatically degrade to 1.2s polling fallback without blocking the student
+        setStreamFallbackSubId(activeSubId);
+      },
+    });
+
+    return () => {
+      cancelled = true;
+      setLiveStreamActive(false);
+      subscription.close();
+    };
+  }, [
+    activeSubId,
+    api,
+    handleAuthError,
+    isActiveSubInProgress,
+    labId,
+    session,
+    streamFallbackSubId,
+  ]);
+
+  // Fallback polling when SSE is unavailable or disconnected before terminal state
+  useEffect(() => {
+    if (!session || !activeSub || !isActiveSubInProgress) return;
+    if (api.subscribeSubmissionEvents && streamFallbackSubId !== activeSub.id) return;
 
     const pollIntervalMs = api.mode === 'http' ? 1200 : 500;
     const timer = window.setTimeout(async () => {
@@ -139,7 +210,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
     }, pollIntervalMs);
 
     return () => window.clearTimeout(timer);
-  }, [activeSub, api, handleAuthError, labId, session]);
+  }, [activeSub, api, handleAuthError, isActiveSubInProgress, labId, session, streamFallbackSubId]);
 
   const byteCount = utf8ByteLength(code);
   const maxBytes = lab?.maxCodeBytes ?? MAX_CPP_CODE_BYTES;
@@ -192,6 +263,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
         api.getStudentSubmission(session.accessToken, accepted.id),
         api.listMySubmissions(session.accessToken, lab.id),
       ]);
+      setStreamFallbackSubId(null);
       setActiveSub(detail);
       setHistory(listRes.items);
     } catch (err) {
@@ -217,6 +289,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
     if (!session) return;
     try {
       const detail = await api.getStudentSubmission(session.accessToken, submissionId);
+      setStreamFallbackSubId(null);
       setActiveSub(detail);
       setSourceProblem(null);
       setActiveCodeLine(null);
@@ -881,6 +954,14 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                     )}
                   </div>
                 </div>
+
+                {isActiveSubInProgress && (
+                  <p className="field-hint" style={{ margin: '0.45rem 0 0' }}>
+                    {liveStreamActive
+                      ? 'Đang nhận trạng thái & verdict trực tiếp qua SSE...'
+                      : 'Đang tự động cập nhật trạng thái chấm bài...'}
+                  </p>
+                )}
 
                 {activeSub.status === 'COMPLETED' && (
                   <>

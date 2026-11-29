@@ -32,6 +32,8 @@ import type {
   StudentSubmissionSummary,
   StudentSubmissionView,
   SubmissionAcceptedDto,
+  SubmissionEventHandlers,
+  SubmissionEventSubscription,
   SubmissionSourceView,
 } from '../types/submission';
 
@@ -93,6 +95,11 @@ export interface LeeTkobApiClient {
   ): Promise<PaginatedResponse<StudentSubmissionSummary>>;
   getStudentSubmission(token: string, submissionId: string): Promise<StudentSubmissionView>;
   getSubmissionSource?(token: string, submissionId: string): Promise<SubmissionSourceView>;
+  subscribeSubmissionEvents?(
+    token: string,
+    submissionId: string,
+    handlers: SubmissionEventHandlers,
+  ): SubmissionEventSubscription;
 
   // TA Review Queue, Submission Lookup & Grade Publish (Task D2)
   listLabSubmissions(
