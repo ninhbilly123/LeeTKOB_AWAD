@@ -1832,6 +1832,17 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
         );
       }
 
+      const subMetaRes = await client.query<{
+        checker_model: string | null;
+        prompt_version: string | null;
+      }>('SELECT checker_model, prompt_version FROM submissions WHERE id = $1', [
+        input.submissionId,
+      ]);
+      const subMeta = subMetaRes.rows[0];
+      const reviewedAtIso = updatedRow.reviewed_at
+        ? toIsoString(updatedRow.reviewed_at)
+        : new Date().toISOString();
+
       await client.query(
         `INSERT INTO audit_logs (id, lab_id, submission_id, actor_id, action, before_state, after_state, reason)
          VALUES ($1, $2, $3, $4, 'TA_REVIEW_FINDING', $5::jsonb, $6::jsonb, $7)`,
@@ -1846,6 +1857,10 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
             reviewStatus,
             decision: input.decision,
             deduction: input.decision === 'VIOLATION' ? input.deduction : 0,
+            reviewedBy: input.actorId,
+            reviewedAt: reviewedAtIso,
+            checkerModel: subMeta?.checker_model ?? null,
+            promptVersion: subMeta?.prompt_version ?? null,
           }),
           input.reason ?? null,
         ],
@@ -1892,8 +1907,11 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
         evidence: unknown;
         reason: string | null;
         deduction_centipoints: number | string;
+        checker_model: string | null;
+        prompt_version: string | null;
       }>(
-        `SELECT cf.id, cf.submission_id, cf.constraint_code, cf.evidence, cf.reason, lc.deduction_centipoints
+        `SELECT cf.id, cf.submission_id, cf.constraint_code, cf.evidence, cf.reason,
+                lc.deduction_centipoints, s.checker_model, s.prompt_version
          FROM constraint_findings cf
          INNER JOIN submissions s ON s.id = cf.submission_id
          INNER JOIN lab_constraints lc ON lc.id = cf.constraint_id
@@ -1923,7 +1941,7 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
               ? String(row.reason)
               : 'Bulk-approved HARD_RULE AST violation (Proposal §2.5).';
 
-        await client.query(
+        const bulkUpdatedRes = await client.query<{ reviewed_at: Date | string }>(
           `UPDATE constraint_findings
            SET review_status = 'APPROVED_VIOLATION',
                ta_decision = 'VIOLATION',
@@ -1932,9 +1950,13 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
                ta_reason = $3,
                reviewed_by = $4,
                reviewed_at = NOW()
-           WHERE id = $1`,
+           WHERE id = $1
+           RETURNING reviewed_at`,
           [findingId, deductionCp, effectiveReason, actorId],
         );
+        const reviewedAtIso = bulkUpdatedRes.rows[0]?.reviewed_at
+          ? toIsoString(bulkUpdatedRes.rows[0].reviewed_at)
+          : new Date().toISOString();
 
         await client.query(
           `INSERT INTO audit_logs (id, lab_id, submission_id, actor_id, action, before_state, after_state, reason)
@@ -1956,6 +1978,10 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
               decision: 'VIOLATION',
               deduction: deductionCp / 100,
               bulkHardRule: true,
+              reviewedBy: actorId,
+              reviewedAt: reviewedAtIso,
+              checkerModel: row.checker_model ?? null,
+              promptVersion: row.prompt_version ?? null,
             }),
             effectiveReason,
           ],
@@ -2058,12 +2084,81 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
         );
       }
 
+      const reviewersRes = await client.query<{ value: string }>(
+        `SELECT DISTINCT btrim(cf.reviewed_by) AS value
+         FROM constraint_findings cf
+         INNER JOIN submissions s ON s.id = cf.submission_id
+         WHERE s.lab_id = $1
+           AND s.is_counting = TRUE
+           AND cf.reviewed_by IS NOT NULL
+           AND btrim(cf.reviewed_by) <> ''
+         ORDER BY value ASC`,
+        [labId],
+      );
+      const modelsRes = await client.query<{ value: string }>(
+        `SELECT DISTINCT value FROM (
+           SELECT btrim(s.checker_model) AS value
+           FROM submissions s
+           WHERE s.lab_id = $1
+             AND s.is_counting = TRUE
+             AND s.checker_model IS NOT NULL
+             AND btrim(s.checker_model) <> ''
+           UNION
+           SELECT btrim(m.model) AS value
+           FROM model_call_logs m
+           INNER JOIN submissions s ON s.id = m.submission_id
+           WHERE s.lab_id = $1
+             AND s.is_counting = TRUE
+             AND m.model IS NOT NULL
+             AND btrim(m.model) <> ''
+         ) t
+         ORDER BY value ASC`,
+        [labId],
+      );
+      const promptVersionsRes = await client.query<{ value: string }>(
+        `SELECT DISTINCT value FROM (
+           SELECT btrim(s.prompt_version) AS value
+           FROM submissions s
+           WHERE s.lab_id = $1
+             AND s.is_counting = TRUE
+             AND s.prompt_version IS NOT NULL
+             AND btrim(s.prompt_version) <> ''
+           UNION
+           SELECT btrim(m.prompt_version) AS value
+           FROM model_call_logs m
+           INNER JOIN submissions s ON s.id = m.submission_id
+           WHERE s.lab_id = $1
+             AND s.is_counting = TRUE
+             AND m.prompt_version IS NOT NULL
+             AND btrim(m.prompt_version) <> ''
+         ) t
+         ORDER BY value ASC`,
+        [labId],
+      );
+
+      const reviewers = reviewersRes.rows.map((r) => String(r.value));
+      const models = modelsRes.rows.map((r) => String(r.value));
+      const promptVersions = promptVersionsRes.rows.map((r) => String(r.value));
+
       const publishedAt = new Date(nowMs).toISOString();
       await client.query('UPDATE labs SET published_at = $2 WHERE id = $1', [labId, publishedAt]);
       await client.query(
-        `INSERT INTO audit_logs (id, lab_id, actor_id, action, after_state)
-         VALUES ($1, $2, $3, 'PUBLISH_LAB_GRADES', $4::jsonb)`,
-        [`aud_${randomUUID()}`, labId, actorId, JSON.stringify({ publishedAt })],
+        `INSERT INTO audit_logs (id, lab_id, actor_id, action, before_state, after_state)
+         VALUES ($1, $2, $3, 'PUBLISH_LAB_GRADES', $4::jsonb, $5::jsonb)`,
+        [
+          `aud_${randomUUID()}`,
+          labId,
+          actorId,
+          JSON.stringify({ isPublished: false, publishedAt: null }),
+          JSON.stringify({
+            isPublished: true,
+            publishedAt,
+            publishedBy: actorId,
+            reviewers,
+            models,
+            promptVersions,
+          }),
+        ],
       );
       await client.query('COMMIT');
       return publishedAt;
