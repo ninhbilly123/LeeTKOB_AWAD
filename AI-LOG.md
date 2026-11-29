@@ -872,6 +872,24 @@ Team Members:
 
 ---
 
+## 2026-11-29 — Grade Appeals Workflow (`G2`, `FAQ-13` & `FAQ-14`, `feat/grade-appeals`)
+
+- **Tool**: Antigravity (Contract First + Modern Web Guidance + Live Docker Compose/Playwright/PostgreSQL verification).
+- **Asked for**: Implement the complete `G2` (`FAQ-13`, `FAQ-14`) grade appeals flow: per-deduction appeals within 7 days of Publish, single-shot non-reopenable appeals, TA accept/reject both requiring non-empty reasons, atomic deduction removal & score update on acceptance, and full Student/TA UI.
+- **Kept**: Zero database migrations (reused existing `grade_appeals` table with `UNIQUE(finding_id)` and `CHECK` constraints in `0001_init_pa3_schema.up.sql`), zero edits to existing test files, zero new dependencies, and zero leakage before Publish (`appeals` strictly omitted pre-publish).
+- **Changed**:
+  - **Contract (`docs/contract/reviews-and-results.md`):** Documented `POST /labs/{labId}/submissions/{submissionId}/findings/{findingId}/appeals`, `GET /labs/{labId}/appeals`, `PATCH /labs/{labId}/appeals/{appealId}` (plus `/v1` aliases), `GradeAppealView`, and post-publish `findingId`/`appeals[]` extensions.
+  - **Gateway (`submissions.types.ts`, `postgres.store.ts`, `submissions.store.ts`, `submissions.service.ts`, `submissions.controller.ts`):**
+    - Implemented transactional PostgreSQL + in-memory appeal creation enforcing post-publish gate (`lab-not-published`), 7-day window (`appeal-window-expired`), counted `AC` without manual score (`appeal-not-eligible`), active deduction (`finding-not-deducted`), single-appeal uniqueness (`appeal-already-exists`, catching PG `23505`), and `SUBMIT_GRADE_APPEAL` audit logging.
+    - Implemented transactional `resolveGradeAppeal` (`FOR UPDATE` locking, blocking re-resolution `appeal-already-resolved`, requiring non-empty TA reason for both `ACCEPTED`/`REJECTED`, atomically updating `constraint_findings` to `DISMISSED_PASS` with `0` deduction on `ACCEPTED`, and logging `RESOLVE_GRADE_APPEAL` in `audit_logs`).
+  - **Web (`types/submission.ts`, `api/client.interface.ts`, `api/http-client.ts`, `api/mock-client.ts`, `pages/student/StudentLabSolvePage.tsx`, `pages/ta/TaReviewQueuePage.tsx`):**
+    - Added `submitGradeAppeal`, `listLabAppeals`, and `resolveGradeAppeal` to both `HttpApiClient` and `MockApiClient`.
+    - Added per-deduction Student appeal form (7-day deadline display, status badges, accepted-appeal summary banner, and no re-appeal button once rejected) and TA **"Khiếu nại của sinh viên"** tab with status filter, jump-to-submission button, and mandatory-reason Accept/Reject controls following `validate-input-after-interaction` & `accessible-error-announcement`.
+  - **New Tests:** Added `gateway/test/grade-appeals.contract.spec.ts` and `web/src/api/grade-appeals.spec.tsx`.
+- **Rejected**: Allowing appeals before Publish, reopening rejected appeals (`FAQ-14`), or adding a new SQL migration when `grade_appeals` already existed with exact constraints.
+- **Validation**:
+  - **4 Offline Quality Gates + Builds:** `npm run lint` (PASSED), `npm run format:check` (PASSED), `npm run typecheck` (PASSED), `npm run test` (**223/223 passed**: Gateway 18 suites / 121 tests, Web 7 files / 29 tests, Judge 6 suites / 26 tests, Checker 47 tests), `npm run build` for `gateway` & `web` (PASSED).
+  - **Live Docker Compose + Playwright + PostgreSQL (`http://127.0.0.1:8080`):** Verified end-to-end live flow on 2 published labs (`lab_b867e229` ACCEPTED: `student1` score updated `7 -> 10 / 10` with green banner & TA reason; `lab_458cf408` REJECTED: score kept `7 / 10`, `Bị bác (không thể mở lại — FAQ-14)` shown, no re-appeal button; `0` overflow; confirmed persisted `grade_appeals` & `SUBMIT_GRADE_APPEAL`/`RESOLVE_GRADE_APPEAL` rows in PostgreSQL).
 ## 2026-11-29 — Publish & TA Review Audit Log Metadata Snapshot (`feat/publish-audit-metadata`)
 
 - **Tool**: Antigravity (Contract First + Live PostgreSQL E2E verification).

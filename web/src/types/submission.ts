@@ -43,7 +43,38 @@ export interface StudentSubmissionSummary {
   isCountedForGrade: boolean; // FAQ-04: latest valid pre-deadline submission
 }
 
+export type GradeAppealStatus = 'PENDING' | 'ACCEPTED' | 'REJECTED';
+
+export interface GradeAppealItem {
+  id: string;
+  labId: string;
+  submissionId: string;
+  findingId: string;
+  studentId: string;
+  studentName?: string;
+  constraintCode: string;
+  constraintText: string;
+  deduction: number;
+  evidence: Array<{ line: number; text: string }>;
+  studentReason: string;
+  status: GradeAppealStatus;
+  taDecisionReason: string | null;
+  resolvedBy: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface LabAppealsResponse {
+  labId: string;
+  labTitle: string;
+  isPublished: boolean;
+  publishedAt: string | null;
+  pendingCount: number;
+  appeals: GradeAppealItem[];
+}
+
 export interface PublishedDeductionItem {
+  findingId?: string;
   constraintCode: string;
   description: string;
   deduction: number;
@@ -58,6 +89,7 @@ export interface PublishedGradeView {
   finalScore: number;
   publishedAt: string;
   confirmedDeductions: PublishedDeductionItem[];
+  appeals?: GradeAppealItem[];
 }
 
 /**

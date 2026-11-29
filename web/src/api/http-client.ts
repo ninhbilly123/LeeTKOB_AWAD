@@ -32,7 +32,10 @@ import type {
 } from '../types/review';
 import type {
   CreateSubmissionInput,
+  GradeAppealItem,
+  GradeAppealStatus,
   JudgeVerdict,
+  LabAppealsResponse,
   StudentSubmissionSummary,
   StudentSubmissionView,
   SubmissionAcceptedDto,
@@ -114,12 +117,14 @@ interface GatewayStudentSubmissionDto extends GatewaySubmissionSummaryDto {
   testVerdicts?: Array<{ ordinal: number; verdict: JudgeVerdict; timeMs?: number | null }>;
   finalScore?: number;
   deductions?: Array<{
+    findingId?: string;
     constraintCode: string;
     constraintText: string;
     deduction: number;
     evidence: Array<{ line: number; text: string }>;
     reason: string | null;
   }>;
+  appeals?: GradeAppealItem[];
 }
 
 interface GatewayReviewFindingDto {
@@ -620,6 +625,7 @@ export class HttpApiClient implements LeeTkobApiClient {
             finalScore: dto.finalScore,
             publishedAt: dto.publishedAt ?? dto.submittedAt,
             confirmedDeductions: (dto.deductions ?? []).map((d) => ({
+              findingId: d.findingId,
               constraintCode: d.constraintCode,
               description: d.constraintText,
               deduction: d.deduction,
@@ -627,6 +633,7 @@ export class HttpApiClient implements LeeTkobApiClient {
               evidence: d.evidence.map((e) => ({ line: e.line, text: e.text })),
               taNote: d.reason ?? undefined,
             })),
+            appeals: dto.appeals ?? [],
           }
         : null;
 
@@ -850,5 +857,50 @@ export class HttpApiClient implements LeeTkobApiClient {
       method: 'POST',
       token,
     });
+  }
+
+  submitGradeAppeal(
+    token: string,
+    labId: string,
+    submissionId: string,
+    findingId: string,
+    reason: string,
+  ): Promise<GradeAppealItem> {
+    return this.request<GradeAppealItem>(
+      `/labs/${encodeURIComponent(labId)}/submissions/${encodeURIComponent(submissionId)}/findings/${encodeURIComponent(findingId)}/appeals`,
+      {
+        method: 'POST',
+        token,
+        body: { reason },
+      },
+    );
+  }
+
+  listLabAppeals(
+    token: string,
+    labId: string,
+    status?: GradeAppealStatus | 'ALL',
+  ): Promise<LabAppealsResponse> {
+    const query = status && status !== 'ALL' ? `?status=${encodeURIComponent(status)}` : '';
+    return this.request<LabAppealsResponse>(`/labs/${encodeURIComponent(labId)}/appeals${query}`, {
+      token,
+    });
+  }
+
+  resolveGradeAppeal(
+    token: string,
+    labId: string,
+    appealId: string,
+    decision: 'ACCEPTED' | 'REJECTED',
+    reason: string,
+  ): Promise<GradeAppealItem> {
+    return this.request<GradeAppealItem>(
+      `/labs/${encodeURIComponent(labId)}/appeals/${encodeURIComponent(appealId)}`,
+      {
+        method: 'PATCH',
+        token,
+        body: { decision, reason },
+      },
+    );
   }
 }

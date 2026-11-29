@@ -11,6 +11,8 @@ import { LabsStore } from '../labs/labs.store';
 import {
   ConstraintFindingRecord,
   EvidenceLine,
+  GradeAppealRecord,
+  GradeAppealStatus,
   JudgeVerdict,
   Lab,
   Submission,
@@ -37,6 +39,7 @@ export interface SubmissionSummaryItem {
 }
 
 export interface StudentDeductionItem {
+  findingId: string;
   constraintCode: string;
   constraintText: string;
   deduction: number;
@@ -44,10 +47,38 @@ export interface StudentDeductionItem {
   reason: string | null;
 }
 
+export interface GradeAppealView {
+  id: string;
+  labId: string;
+  submissionId: string;
+  findingId: string;
+  studentId: string;
+  studentName?: string;
+  constraintCode: string;
+  constraintText: string;
+  deduction: number;
+  evidence: EvidenceLine[];
+  studentReason: string;
+  status: GradeAppealStatus;
+  taDecisionReason: string | null;
+  resolvedBy: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface TaLabAppealsResponse {
+  labId: string;
+  labTitle: string;
+  isPublished: boolean;
+  publishedAt: string | null;
+  pendingCount: number;
+  appeals: GradeAppealView[];
+}
+
 /**
  * Student-safe submission result view enforcing PA#3 Syllabus Rule, FAQ-02, FAQ-04, FAQ-08, FAQ-11.
  * Before Publish: only status, overallVerdict, and testVerdicts[] (no test I/O, no checker data).
- * After Publish: adds finalScore and TA-approved deductions[] only.
+ * After Publish: adds finalScore, TA-approved deductions[], and student's own appeals[].
  */
 export interface StudentSubmissionResultView {
   id: string;
@@ -66,6 +97,7 @@ export interface StudentSubmissionResultView {
   testVerdicts: SubmissionTestResult[];
   finalScore?: number;
   deductions?: StudentDeductionItem[];
+  appeals?: GradeAppealView[];
 }
 
 /**
@@ -296,6 +328,7 @@ export class SubmissionsService {
       const deductionAmount = f.taDeduction ?? constraintDef?.deduction ?? 0;
       totalDeduction += deductionAmount;
       deductions.push({
+        findingId: f.id,
         constraintCode: f.constraintCode,
         constraintText: constraintDef?.text ?? f.constraintCode,
         deduction: deductionAmount,
@@ -305,6 +338,12 @@ export class SubmissionsService {
         reason: f.taReason ?? f.reason ?? null,
       });
     }
+
+    const findingById = new Map(findings.map((f) => [f.id, f]));
+    const rawAppeals = await this.store.listGradeAppealsForSubmissionAsync(submission.id);
+    const appeals = rawAppeals.map((appeal) =>
+      this.toGradeAppealView(lab, appeal, findingById.get(appeal.findingId)),
+    );
 
     const finalScore =
       submission.manualScore !== null && submission.manualScore !== undefined
@@ -318,6 +357,7 @@ export class SubmissionsService {
       publishedAt: lab.publishedAt ?? undefined,
       finalScore,
       deductions,
+      appeals,
     };
   }
 
@@ -564,6 +604,140 @@ export class SubmissionsService {
       labId,
       isPublished: true,
       publishedAt,
+    };
+  }
+
+  async submitGradeAppealForStudent(
+    labId: string,
+    submissionId: string,
+    findingId: string,
+    userId: string,
+    role: UserRole,
+    reason: string,
+    nowMs: number = Date.now(),
+  ): Promise<GradeAppealView> {
+    if (role !== 'STUDENT') {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Only enrolled students may submit grade appeals (FAQ-13).',
+      );
+    }
+    const lab = await this.requireLabAccess(labId, userId, role);
+    const appeal = await this.store.createGradeAppealAsync({
+      labId,
+      submissionId,
+      findingId,
+      studentId: userId,
+      reason,
+      nowMs,
+    });
+    const findings = await this.store.getSubmissionFindingsAsync(submissionId);
+    const finding = findings.find((f) => f.id === findingId);
+    const studentName = await this.resolveStudentDisplayName(userId);
+    return this.toGradeAppealView(lab, appeal, finding, studentName);
+  }
+
+  async listGradeAppealsForTa(
+    labId: string,
+    userId: string,
+    role: UserRole,
+    statusFilter?: GradeAppealStatus,
+  ): Promise<TaLabAppealsResponse> {
+    const lab = await this.requireTaOrAdminLabAccess(labId, userId, role);
+    const allAppeals = await this.store.listGradeAppealsForLabAsync(labId);
+    const pendingCount = allAppeals.filter((a) => a.status === 'PENDING').length;
+    const filtered = statusFilter
+      ? allAppeals.filter((a) => a.status === statusFilter)
+      : allAppeals;
+
+    const studentNameCache = new Map<string, string>();
+    const findingsCache = new Map<string, ConstraintFindingRecord[]>();
+
+    const appeals = await Promise.all(
+      filtered.map(async (appeal) => {
+        if (!findingsCache.has(appeal.submissionId)) {
+          findingsCache.set(
+            appeal.submissionId,
+            await this.store.getSubmissionFindingsAsync(appeal.submissionId),
+          );
+        }
+        const finding = findingsCache
+          .get(appeal.submissionId)
+          ?.find((f) => f.id === appeal.findingId);
+        const studentName = await this.resolveStudentDisplayName(
+          appeal.studentId,
+          studentNameCache,
+        );
+        return this.toGradeAppealView(lab, appeal, finding, studentName);
+      }),
+    );
+
+    return {
+      labId: lab.id,
+      labTitle: lab.title,
+      isPublished: Boolean(lab.isPublished),
+      publishedAt: lab.publishedAt ?? null,
+      pendingCount,
+      appeals,
+    };
+  }
+
+  async resolveGradeAppealForTa(
+    labId: string,
+    appealId: string,
+    userId: string,
+    role: UserRole,
+    decision: 'ACCEPTED' | 'REJECTED',
+    reason: string,
+  ): Promise<GradeAppealView> {
+    const lab = await this.requireTaOrAdminLabAccess(labId, userId, role);
+    const resolved = await this.store.resolveGradeAppealAsync({
+      labId,
+      appealId,
+      actorId: userId,
+      decision,
+      reason,
+    });
+    const findings = await this.store.getSubmissionFindingsAsync(resolved.submissionId);
+    const finding = findings.find((f) => f.id === resolved.findingId);
+    const studentName = await this.resolveStudentDisplayName(resolved.studentId);
+    return this.toGradeAppealView(lab, resolved, finding, studentName);
+  }
+
+  private toGradeAppealView(
+    lab: Lab,
+    appeal: GradeAppealRecord,
+    finding?: ConstraintFindingRecord,
+    studentName?: string,
+  ): GradeAppealView {
+    const constraintCode = finding?.constraintCode ?? appeal.findingId;
+    const constraintDef = (lab.constraints ?? []).find((c) => (c.code ?? c.id) === constraintCode);
+    const evidenceSource =
+      finding && finding.taEvidence && finding.taEvidence.length > 0
+        ? finding.taEvidence
+        : (finding?.evidence ?? []);
+    const deduction =
+      finding && finding.taDeduction != null && finding.taDeduction > 0
+        ? finding.taDeduction
+        : (constraintDef?.deduction ?? 0);
+
+    return {
+      id: appeal.id,
+      labId: appeal.labId,
+      submissionId: appeal.submissionId,
+      findingId: appeal.findingId,
+      studentId: appeal.studentId,
+      ...(studentName ? { studentName } : {}),
+      constraintCode,
+      constraintText: constraintDef?.text ?? constraintCode,
+      deduction,
+      evidence: evidenceSource.map((e) => ({ line: e.line, text: e.text })),
+      studentReason: appeal.studentReason,
+      status: appeal.status,
+      taDecisionReason: appeal.taDecisionReason,
+      resolvedBy: appeal.resolvedBy,
+      createdAt: appeal.createdAt,
+      resolvedAt: appeal.resolvedAt,
     };
   }
 

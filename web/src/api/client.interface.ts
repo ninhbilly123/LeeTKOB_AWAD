@@ -22,6 +22,9 @@ import type {
 } from '../types/review';
 import type {
   CreateSubmissionInput,
+  GradeAppealItem,
+  GradeAppealStatus,
+  LabAppealsResponse,
   StudentSubmissionSummary,
   StudentSubmissionView,
   SubmissionAcceptedDto,
@@ -97,4 +100,25 @@ export interface LeeTkobApiClient {
     input?: BulkApproveHardRuleInput,
   ): Promise<BulkApproveHardRuleResult>;
   publishLab(token: string, labId: string): Promise<PublishLabResult>;
+
+  // Grade Appeals (FAQ-13, FAQ-14)
+  submitGradeAppeal?(
+    token: string,
+    labId: string,
+    submissionId: string,
+    findingId: string,
+    reason: string,
+  ): Promise<GradeAppealItem>;
+  listLabAppeals?(
+    token: string,
+    labId: string,
+    status?: GradeAppealStatus | 'ALL',
+  ): Promise<LabAppealsResponse>;
+  resolveGradeAppeal?(
+    token: string,
+    labId: string,
+    appealId: string,
+    decision: 'ACCEPTED' | 'REJECTED',
+    reason: string,
+  ): Promise<GradeAppealItem>;
 }
