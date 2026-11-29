@@ -35,6 +35,7 @@ import type {
   StudentSubmissionSummary,
   StudentSubmissionView,
   SubmissionAcceptedDto,
+  SubmissionSourceView,
 } from '../types/submission';
 import { isValidUuidV4 } from '../utils/idempotency';
 import { utf8ByteLength } from '../utils/utf8';
@@ -1035,6 +1036,39 @@ export class MockApiClient implements LeeTkobApiClient {
         timeMs: t.timeMs,
       })),
       publishedGrade,
+    };
+  }
+
+  async getSubmissionSource(token: string, submissionId: string): Promise<SubmissionSourceView> {
+    const instance = `/submissions/${submissionId}/source`;
+    const user = this.authenticate(token, instance);
+    const sub = this.submissions.find((s) => s.id === submissionId);
+    if (!sub) {
+      throw problemError(
+        404,
+        'not-found',
+        'Not Found',
+        `Không tìm thấy bài nộp '${submissionId}'.`,
+        instance,
+      );
+    }
+    const lab = this.getLabOrThrow(sub.labId, instance);
+    this.ensureClassAccess(user, lab.classId, instance);
+    if (user.role === 'STUDENT' && sub.studentId !== user.id) {
+      throw problemError(
+        403,
+        'forbidden',
+        'Forbidden',
+        'Bạn không thể xem mã nguồn bài nộp của sinh viên khác.',
+        instance,
+      );
+    }
+    return {
+      submissionId: sub.id,
+      labId: sub.labId,
+      studentId: sub.studentId,
+      code: sub.code,
+      submittedAt: sub.submittedAt,
     };
   }
 

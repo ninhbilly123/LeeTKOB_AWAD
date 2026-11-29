@@ -25,6 +25,7 @@ import type {
   StudentSubmissionSummary,
   StudentSubmissionView,
   SubmissionAcceptedDto,
+  SubmissionSourceView,
 } from '../types/submission';
 
 export type ApiMode = 'mock' | 'http';
@@ -70,6 +71,7 @@ export interface LeeTkobApiClient {
     cursor?: string,
   ): Promise<PaginatedResponse<StudentSubmissionSummary>>;
   getStudentSubmission(token: string, submissionId: string): Promise<StudentSubmissionView>;
+  getSubmissionSource?(token: string, submissionId: string): Promise<SubmissionSourceView>;
 
   // TA Review Queue, Submission Lookup & Grade Publish (Task D2)
   listLabSubmissions(

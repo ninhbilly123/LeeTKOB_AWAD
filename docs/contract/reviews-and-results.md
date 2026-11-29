@@ -3,7 +3,9 @@
 - **Endpoints (Baseline & `/v1` Alias):**
   - `GET /labs/{labId}/submissions` (`GET /v1/labs/{labId}/submissions`) — Keyset cursor-paginated list of submissions in a lab (role-scoped summary).
   - `GET /labs/{labId}/submissions/{submissionId}` (`GET /v1/labs/{labId}/submissions/{submissionId}`) — Student-safe submission result (Syllabus Rule sanitized).
+  - `GET /labs/{labId}/submissions/{submissionId}/source` (`GET /v1/labs/{labId}/submissions/{submissionId}/source`) — Lazy-loaded C++17 source code for a student's own submission (or owning-class TA/Admin).
   - `GET /submissions/{submissionId}` (`GET /v1/submissions/{submissionId}`) — Direct role-dispatched submission lookup (`STUDENT` → sanitized result; `TA`/`ADMIN` → full review view).
+  - `GET /submissions/{submissionId}/source` (`GET /v1/submissions/{submissionId}/source`) — Direct alias for lazy-loaded submission source code (same ownership & privacy guards).
   - `GET /labs/{labId}/review-queue` (`GET /v1/labs/{labId}/review-queue`) — Keyset cursor-paginated TA constraint review queue (`scope=counted` default | `scope=all`).
   - `GET /labs/{labId}/submissions/{submissionId}/review` (`GET /v1/labs/{labId}/submissions/{submissionId}/review`) — TA single-submission inspection (full C++ source, test verdicts, all findings).
   - `PATCH /labs/{labId}/submissions/{submissionId}/findings/{findingId}` (`PATCH /v1/labs/{labId}/submissions/{submissionId}/findings/{findingId}`) — TA review decision (`PASS` / `VIOLATION`) with evidence and audit logging.
@@ -35,7 +37,9 @@ All endpoints in this contract require a signed `HS256` Bearer JWT (`Authorizati
 |---|:---:|:---:|:---:|:---:|:---:|
 | `GET /labs/{labId}/submissions` | Own submissions only (`200`) | `403 Forbidden` | All lab submissions (`200`) | `403 Forbidden` | All (`200`) |
 | `GET /labs/{labId}/submissions/{submissionId}` | Own submission (`200`); other student's → `403` | `403 Forbidden` | `200` (sanitized view) | `403 Forbidden` | `200` |
+| `GET /labs/{labId}/submissions/{submissionId}/source` | Own submission (`200`); other student's → `403` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
 | `GET /submissions/{submissionId}` | Own submission sanitized (`200`); other → `403` | `403 Forbidden` | Full TA review (`200`) | `403 Forbidden` | Full TA review (`200`) |
+| `GET /submissions/{submissionId}/source` | Own submission (`200`); other student's → `403` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
 | `GET /labs/{labId}/review-queue` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
 | `GET /labs/{labId}/submissions/{submissionId}/review` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
 | `PATCH /labs/{labId}/submissions/{submissionId}/findings/{findingId}` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
@@ -204,6 +208,18 @@ Used inside `GET /labs/{labId}/submissions`:
 }
 ```
 
+### 3.2b `SubmissionSourceView`
+Returned by `GET /labs/{labId}/submissions/{submissionId}/source` and `GET /submissions/{submissionId}/source` when a student opens "Xem lại mã nguồn đã nộp" (or a TA/Admin requests raw source directly). Strictly contains only the submitted source metadata and never exposes hidden test I/O, checker findings, or unpublished grades:
+```json
+{
+  "submissionId": "sub_9f8c1b82-412e-4b68-8a8b-18a7c6f0923e",
+  "labId": "lab_018f2d5e-7a91-7f3c-b26a-98124d63e001",
+  "studentId": "std_23120244",
+  "code": "#include <iostream>\nint main() { return 0; }\n",
+  "submittedAt": "2026-11-21T07:30:00.000Z"
+}
+```
+
 ### 3.3 `TaReviewFindingView`
 Used in `GET /labs/{labId}/review-queue` (`items[]`) and `GET /labs/{labId}/submissions/{submissionId}/review` (`findings[]`):
 ```json
@@ -300,6 +316,11 @@ For `STUDENT`, contains only caller's own submissions; for `TA`/`ADMIN`, contain
 - **Behavior:** Direct lookup alias used by the Web UI (`web/src/api/http-client.ts`):
   - If caller role is `STUDENT` → delegates to `GET /labs/{labId}/submissions/{submissionId}` (`StudentSubmissionResultView`, enforcing IDOR `403` and Syllabus Rule redaction).
   - If caller role is `TA` or `ADMIN` → delegates to `GET /labs/{labId}/submissions/{submissionId}/review` (`TaSubmissionReviewResponse`, enforcing cross-class TA `403`).
+
+### 4.3b `GET /labs/{labId}/submissions/{submissionId}/source` & `GET /submissions/{submissionId}/source`
+- **Auth:** `STUDENT` (own submission in enrolled class; other student's or unenrolled class → `403`), `TA` (owning class; other class → `403`), `ADMIN`.
+- **Behavior:** Lazy-loaded source code lookup so students can review their own submitted C++17 code (and cross-check deducted evidence lines after Publish) without bloating status polling payloads or altering `StudentSubmissionResultView` redaction invariants.
+- **Response (`200 OK`):** `SubmissionSourceView` (Section 3.2b). Missing `labId` or `submissionId` (or mismatch between `labId` and `submissionId`) returns `404 Not Found` (`application/problem+json`).
 
 ### 4.4 `GET /labs/{labId}/review-queue`
 - **Auth:** `TA` (owning class) or `ADMIN` (`STUDENT` and other-class `TA` → `403`).

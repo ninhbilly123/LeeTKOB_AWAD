@@ -229,6 +229,8 @@ dialog.app-dialog {
 
 dialog.app-dialog::backdrop {
   background: rgb(15 23 42 / 0.55);
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 @media (prefers-reduced-motion: reduce) {

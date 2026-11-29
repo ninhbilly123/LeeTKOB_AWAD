@@ -849,3 +849,23 @@ Team Members:
   - **Live Docker Compose Full-Stack E2E on PR #41 Stack (Real Gemini API `modelOff: false`):** `verify-n1-worker.mjs` (durability + redelivery PASS with `locked_by` fencing: `test_results=2, findings=1, duplicate_call_logs=0`), `e2e-live-attacks.mjs` (**11/11 PASS**, `00=AC`, `02/03=TLE`, `04=MLE`, `01/05/06/07/08/09a=RE`, `09b=CE`, Gateway healthy), `e2e-pa3-flow.mjs` (`s01` `AC`/`pass`/`pass`, `s04` `AC`/`violation`/`violation`, `s09` injection `AC`/`pass`/`violation`, `TA2`/`Student2` `403`, Publish `409 -> 200` idempotent PASS; `0` lingering `leetkob-run-*`/`leetkob-cmp-*` containers; all Compose services `healthy`).
   - **Live Browser UI E2E (Playwright on `http://127.0.0.1:8080`):** All 4 journeys PASS (TA1 3-column review + line 10 highlight + `0` overflow at `1440px` & `390px`, Student1 `FAQ-06` + `0` pre-publish leaks, TA2 `HTTP 403` + `0` code leaks, Admin classes + invite codes).
   - **UAT-2/3/4:** Dev-set SHA-256 verified (`c836edd8713521bb`, `262cda7b0ef5612e`, `0` diff); Docker `leetkob-checker` (`--network none --memory 512m --pids-limit 64 -e MODEL_OFF=1`) scored `exit 1`, `0` wrongful, `15/15` ban-list; committed real run re-scored `PASS (exit 0)` (`38/38 OK` real `requestId`, `0` comment leaks).
+
+---
+
+## 2026-11-29 — Student Submitted Source Code Viewer (`feat/student-view-submitted-code`)
+
+- **Tool**: Antigravity (Contract First + Modern Web Guidance + Playwright MCP verification).
+- **Asked for**: Allow students to view their own submitted C++17 source code in HTTP/Docker mode without breaking `StudentSubmissionResultView` polling or pre-publish Syllabus Rule redaction invariants.
+- **Kept**: Zero edits to existing test files (`reviews-and-results.contract.spec.ts` `code === undefined` assertion preserved 100%), zero new dependencies, zero database migrations, and zero leakage of hidden test I/O, checker findings, or unpublished grades.
+- **Changed**:
+  - **Contract (`docs/contract/reviews-and-results.md`):** Documented `GET /labs/{labId}/submissions/{submissionId}/source` & `GET /submissions/{submissionId}/source` (and `/v1` aliases) returning `SubmissionSourceView` (`{ submissionId, labId, studentId, code, submittedAt }`) with strict ownership/IDOR (`403`) rules.
+  - **Gateway (`gateway/src/submissions/submissions.service.ts`, `submissions.controller.ts`):** Implemented `getSubmissionSourceForUser` enforcing class membership (`requireLabAccess`) and student ownership (`submission.studentId === userId`, `403` RFC 9457 otherwise) on both `/labs/:labId/submissions/:submissionId/source` and `/submissions/:submissionId/source`.
+  - **Web (`web/src/types/submission.ts`, `api/client.interface.ts`, `api/http-client.ts`, `api/mock-client.ts`, `styles/base.css`, `pages/student/StudentLabSolvePage.tsx`):**
+    - Added `getSubmissionSource(token, submissionId)` to both `HttpApiClient` and `MockApiClient`.
+    - Updated `StudentLabSolvePage` to always show **"Xem lại mã nguồn đã nộp"** for any submission, lazy-loading and caching source per `submissionId`, and made post-Publish deduction evidence chips clickable to jump directly to the highlighted 1-based line in `CodeViewer`.
+    - Hardened `<dialog>` per `modern-web-guidance` (`dialog`, `light-dismiss-a-dialog`): added `overflow: hidden; overscroll-behavior: contain` on `dialog.app-dialog::backdrop`, `closedby="any"` with pointer-down/pointer-up bounding-rect fallback for browsers without `closedBy` (e.g., Safari), and `autoFocus` on the close button.
+  - **New Tests:** Added `gateway/test/student-submission-source.contract.spec.ts` and `web/src/api/student-submission-source.spec.tsx`.
+- **Rejected**: Adding `code` directly into `GET /submissions/{submissionId}` (would break existing contract tests and bloat 1.2s status polling payloads by up to 64 KB per poll).
+- **Validation**:
+  - **4 Offline Quality Gates + Builds:** `npm run lint` (PASSED), `npm run format:check` (PASSED), `npm run typecheck` (PASSED), `npm run test` (**218/218 passed**: Gateway 17 suites / 119 tests, Web 6 files / 26 tests, Judge 6 suites / 26 tests, Checker 47 tests), `npm run build` for `gateway` & `web` (PASSED).
+  - **Live Docker Compose + Playwright (`http://127.0.0.1:8080`):** Rebuilt `gateway` & `web` containers, logged in as `student1`, opened `PA#3 E2E Sort-Merge`, clicked **"Xem lại mã nguồn đã nộp"**, and verified live `<dialog open closedby="any">` rendered all 15 C++17 lines from PostgreSQL (`0` horizontal overflow) and closed cleanly.

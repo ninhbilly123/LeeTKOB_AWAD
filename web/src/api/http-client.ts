@@ -37,6 +37,7 @@ import type {
   StudentSubmissionView,
   SubmissionAcceptedDto,
   SubmissionPipelineStatus,
+  SubmissionSourceView,
 } from '../types/submission';
 import { generateIdempotencyKey } from '../utils/idempotency';
 import type { LeeTkobApiClient } from './client.interface';
@@ -650,6 +651,13 @@ export class HttpApiClient implements LeeTkobApiClient {
       })),
       publishedGrade,
     };
+  }
+
+  getSubmissionSource(token: string, submissionId: string): Promise<SubmissionSourceView> {
+    return this.request<SubmissionSourceView>(
+      `/submissions/${encodeURIComponent(submissionId)}/source`,
+      { token },
+    );
   }
 
   async listLabSubmissions(

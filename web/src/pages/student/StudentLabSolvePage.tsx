@@ -41,7 +41,15 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
   const [submitProblem, setSubmitProblem] = useState<Rfc9457ProblemDetails | null>(null);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
 
+  const [sourceCache, setSourceCache] = useState<{ submissionId: string; code: string } | null>(
+    null,
+  );
+  const [sourceLoading, setSourceLoading] = useState(false);
+  const [sourceProblem, setSourceProblem] = useState<Rfc9457ProblemDetails | null>(null);
+  const [activeCodeLine, setActiveCodeLine] = useState<number | null>(null);
+
   const codeDialogRef = useRef<HTMLDialogElement | null>(null);
+  const sourceRequestSeqRef = useRef(0);
 
   const handleAuthError = useCallback(
     (status: number) => {
@@ -189,12 +197,129 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
     try {
       const detail = await api.getStudentSubmission(session.accessToken, submissionId);
       setActiveSub(detail);
+      setSourceProblem(null);
+      setActiveCodeLine(null);
     } catch (err) {
       if (isApiError(err)) {
         if (handleAuthError(err.status)) return;
         setSubmitProblem(err.problem);
       }
     }
+  };
+
+  // Light-dismiss fallback for browsers without native <dialog closedby="any"> (e.g., Safari)
+  useEffect(() => {
+    const dialog = codeDialogRef.current;
+    if (!dialog || typeof HTMLDialogElement === 'undefined') return;
+    if ('closedBy' in HTMLDialogElement.prototype) return;
+
+    const isOutside = (event: PointerEvent) => {
+      const rect = dialog.getBoundingClientRect();
+      return (
+        event.clientX < rect.left ||
+        event.clientX > rect.right ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom
+      );
+    };
+
+    let pressedOutside = false;
+    const handlePointerDown = (event: PointerEvent) => {
+      pressedOutside = isOutside(event);
+    };
+    const handlePointerUp = (event: PointerEvent) => {
+      if (pressedOutside && isOutside(event) && dialog.open) {
+        dialog.close();
+      }
+      pressedOutside = false;
+    };
+
+    dialog.addEventListener('pointerdown', handlePointerDown);
+    dialog.addEventListener('pointerup', handlePointerUp);
+    return () => {
+      dialog.removeEventListener('pointerdown', handlePointerDown);
+      dialog.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, [loading, lab]);
+
+  const displayedSubmittedCode =
+    activeSub && activeSub.code.trim().length > 0
+      ? activeSub.code
+      : activeSub && sourceCache?.submissionId === activeSub.id
+        ? sourceCache.code
+        : null;
+
+  const canViewSubmittedCode = Boolean(
+    activeSub && (activeSub.code.trim().length > 0 || api.getSubmissionSource),
+  );
+
+  const publishedEvidenceLines = activeSub?.publishedGrade
+    ? Array.from(
+        new Set(
+          activeSub.publishedGrade.confirmedDeductions.flatMap((ded) =>
+            ded.evidence && ded.evidence.length > 0
+              ? ded.evidence.map((ev) => ev.line)
+              : ded.evidenceLines,
+          ),
+        ),
+      )
+    : [];
+
+  const openSubmittedCodeModal = async (focusLine: number | null = null) => {
+    if (!session || !activeSub) return;
+    setActiveCodeLine(focusLine);
+    setSourceProblem(null);
+
+    const dialog = codeDialogRef.current;
+    if (dialog && !dialog.open) {
+      if (typeof dialog.showModal === 'function') {
+        dialog.showModal();
+      } else {
+        dialog.setAttribute('open', '');
+      }
+    }
+
+    if (
+      activeSub.code.trim().length > 0 ||
+      (sourceCache && sourceCache.submissionId === activeSub.id)
+    ) {
+      return;
+    }
+
+    if (!api.getSubmissionSource) {
+      return;
+    }
+
+    const requestSeq = ++sourceRequestSeqRef.current;
+    const targetSubId = activeSub.id;
+    setSourceLoading(true);
+    try {
+      const res = await api.getSubmissionSource(session.accessToken, targetSubId);
+      if (sourceRequestSeqRef.current !== requestSeq) return;
+      setSourceCache({ submissionId: res.submissionId, code: res.code });
+    } catch (err) {
+      if (sourceRequestSeqRef.current !== requestSeq) return;
+      if (isApiError(err)) {
+        if (handleAuthError(err.status)) return;
+        setSourceProblem(err.problem);
+      }
+    } finally {
+      if (sourceRequestSeqRef.current === requestSeq) {
+        setSourceLoading(false);
+      }
+    }
+  };
+
+  const closeSubmittedCodeModal = () => {
+    const dialog = codeDialogRef.current;
+    if (dialog) {
+      if (typeof dialog.close === 'function') {
+        dialog.close();
+      } else {
+        dialog.removeAttribute('open');
+      }
+    }
+    setActiveCodeLine(null);
   };
 
   if (loading) {
@@ -745,11 +870,31 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                                 </div>
                                 <div>{ded.description}</div>
                                 {ded.evidence && ded.evidence.length > 0 ? (
-                                  <div className="mono" style={{ fontSize: '0.8rem' }}>
-                                    Bằng chứng:{' '}
-                                    {ded.evidence
-                                      .map((ev) => `Dòng ${ev.line}: ${ev.text}`)
-                                      .join(' | ')}
+                                  <div
+                                    style={{
+                                      display: 'flex',
+                                      flexWrap: 'wrap',
+                                      gap: '0.35rem',
+                                      alignItems: 'center',
+                                    }}
+                                  >
+                                    <span className="mono" style={{ fontSize: '0.8rem' }}>
+                                      Bằng chứng:
+                                    </span>
+                                    {ded.evidence.map((ev, evIdx) => (
+                                      <button
+                                        key={`${ded.constraintCode}-${ev.line}-${evIdx}`}
+                                        type="button"
+                                        className="btn mono"
+                                        style={{
+                                          padding: '0.15rem 0.45rem',
+                                          fontSize: '0.78rem',
+                                        }}
+                                        onClick={() => void openSubmittedCodeModal(ev.line)}
+                                      >
+                                        Dòng {ev.line}: {ev.text}
+                                      </button>
+                                    ))}
                                   </div>
                                 ) : ded.evidenceLines.length > 0 ? (
                                   <div className="mono" style={{ fontSize: '0.8rem' }}>
@@ -767,17 +912,19 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                         )}
                       </div>
                     )}
-
-                    {activeSub.code.trim().length > 0 && (
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => codeDialogRef.current?.showModal()}
-                      >
-                        Xem lại mã nguồn đã nộp
-                      </button>
-                    )}
                   </>
+                )}
+
+                {canViewSubmittedCode && (
+                  <div style={{ marginTop: '0.75rem' }}>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => void openSubmittedCodeModal(null)}
+                    >
+                      Xem lại mã nguồn đã nộp
+                    </button>
+                  </div>
                 )}
               </div>
             )}
@@ -785,23 +932,49 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
         </div>
       </div>
 
-      <dialog ref={codeDialogRef} className="app-dialog" aria-labelledby="submitted-code-title">
+      <dialog
+        ref={codeDialogRef}
+        className="app-dialog"
+        style={{ maxWidth: 'min(840px, 94vw)' }}
+        aria-labelledby="submitted-code-title"
+        onClose={() => setActiveCodeLine(null)}
+        {...({ closedby: 'any' } as Record<string, string>)}
+      >
         <div
           style={{
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
+            gap: '0.75rem',
             marginBottom: '0.75rem',
           }}
         >
           <h2 id="submitted-code-title" style={{ margin: 0, fontSize: '1.1rem' }}>
             Mã nguồn bài nộp {activeSub?.id}
           </h2>
-          <button type="button" className="btn" onClick={() => codeDialogRef.current?.close()}>
+          <button type="button" className="btn" autoFocus onClick={closeSubmittedCodeModal}>
             Đóng
           </button>
         </div>
-        {activeSub && <CodeViewer code={activeSub.code} caption={`Mã nguồn ${activeSub.id}`} />}
+        {sourceLoading ? (
+          <LoadingPanel message="Đang tải mã nguồn đã nộp..." />
+        ) : sourceProblem ? (
+          <ProblemBanner
+            problem={sourceProblem}
+            onRetry={() => void openSubmittedCodeModal(activeCodeLine)}
+          />
+        ) : activeSub && displayedSubmittedCode !== null ? (
+          <CodeViewer
+            code={displayedSubmittedCode}
+            highlightedLines={publishedEvidenceLines}
+            activeLine={activeCodeLine}
+            caption={`Mã nguồn ${activeSub.id}`}
+          />
+        ) : (
+          <p className="field-hint" style={{ margin: 0 }}>
+            Không có mã nguồn để hiển thị.
+          </p>
+        )}
       </dialog>
     </div>
   );

@@ -68,6 +68,18 @@ export interface StudentSubmissionResultView {
   deductions?: StudentDeductionItem[];
 }
 
+/**
+ * Lazy-loaded raw C++17 source code view for a submission (`GET .../source`).
+ * Strictly omits hidden test I/O, checker findings, and unpublished grades.
+ */
+export interface SubmissionSourceView {
+  submissionId: string;
+  labId: string;
+  studentId: string;
+  code: string;
+  submittedAt: string;
+}
+
 export interface TaReviewFindingView {
   findingId: string;
   submissionId: string;
@@ -306,6 +318,37 @@ export class SubmissionsService {
       publishedAt: lab.publishedAt ?? undefined,
       finalScore,
       deductions,
+    };
+  }
+
+  async getSubmissionSourceForUser(
+    labId: string,
+    submissionId: string,
+    userId: string,
+    role: UserRole,
+  ): Promise<SubmissionSourceView> {
+    await this.requireLabAccess(labId, userId, role);
+    const submission = await this.store.getSubmissionAsync(submissionId);
+    if (!submission || submission.labId !== labId) {
+      throw problemException(
+        HttpStatus.NOT_FOUND,
+        `Submission '${submissionId}' was not found in lab '${labId}'.`,
+      );
+    }
+
+    if (role === 'STUDENT' && submission.studentId !== userId) {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Students may only view their own submitted source code.',
+      );
+    }
+
+    return {
+      submissionId: submission.id,
+      labId: submission.labId,
+      studentId: submission.studentId,
+      code: submission.code,
+      submittedAt: submission.submittedAt,
     };
   }
 
