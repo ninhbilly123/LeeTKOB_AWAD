@@ -93,6 +93,7 @@ export function verifyBearerClaims(
       algorithms: ['HS256'],
     });
     if (
+      claims.typ === 'refresh' ||
       typeof claims.sub !== 'string' ||
       !claims.sub.trim() ||
       typeof claims.exp !== 'number' ||

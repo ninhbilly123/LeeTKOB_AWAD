@@ -1,4 +1,4 @@
-import type { AuthSession, LoginInput, SessionUser, UserRole } from '../types/auth';
+import type { AuthSession, LoginInput, RegisterInput, SessionUser, UserRole } from '../types/auth';
 import type {
   ClassSummary,
   CreateClassInput,
@@ -341,12 +341,47 @@ function mapToTaLab(dto: GatewayLabDto): TaLabDetail {
   };
 }
 
+interface GatewayAuthResponseDto {
+  accessToken: string;
+  refreshToken?: string;
+  expiresIn?: number;
+  expiresAt?: string;
+  user: GatewayUserDto;
+}
+
+function resolveSessionExpiresAt(res: GatewayAuthResponseDto): string {
+  if (res.expiresAt) return res.expiresAt;
+  if (typeof res.expiresIn === 'number' && Number.isFinite(res.expiresIn) && res.expiresIn > 0) {
+    return new Date(Date.now() + res.expiresIn * 1000).toISOString();
+  }
+  return decodeJwtExpiryIso(res.accessToken);
+}
+
+function isAuthEndpointPath(path: string): boolean {
+  const normalized = path.split('?')[0];
+  return (
+    normalized === '/auth/login' ||
+    normalized === '/auth/register' ||
+    normalized === '/auth/refresh' ||
+    normalized === '/auth/logout' ||
+    normalized === '/v1/auth/login' ||
+    normalized === '/v1/auth/register' ||
+    normalized === '/v1/auth/refresh' ||
+    normalized === '/v1/auth/logout'
+  );
+}
+
 export class HttpApiClient implements LeeTkobApiClient {
   public readonly mode = 'http' as const;
   private readonly baseUrl: string;
+  private tokenRefreshHandler: ((failedToken?: string) => Promise<string | null>) | null = null;
 
   constructor(baseUrl = '/api') {
     this.baseUrl = baseUrl.replace(/\/+$/, '');
+  }
+
+  setTokenRefreshHandler(handler: ((failedToken?: string) => Promise<string | null>) | null): void {
+    this.tokenRefreshHandler = handler;
   }
 
   private async request<T>(
@@ -356,6 +391,7 @@ export class HttpApiClient implements LeeTkobApiClient {
       token?: string;
       body?: unknown;
       extraHeaders?: Record<string, string>;
+      _retried?: boolean;
     } = {},
   ): Promise<T> {
     const url = `${this.baseUrl}${path}`;
@@ -389,6 +425,23 @@ export class HttpApiClient implements LeeTkobApiClient {
       });
     }
 
+    if (
+      response.status === 401 &&
+      options.token &&
+      !options._retried &&
+      !isAuthEndpointPath(path) &&
+      this.tokenRefreshHandler
+    ) {
+      const refreshedToken = await this.tokenRefreshHandler(options.token);
+      if (refreshedToken) {
+        return this.request<T>(path, {
+          ...options,
+          token: refreshedToken,
+          _retried: true,
+        });
+      }
+    }
+
     if (!response.ok) {
       let problem: Rfc9457ProblemDetails = {
         type: 'https://leetkob.edu.vn/errors/http-error',
@@ -416,12 +469,26 @@ export class HttpApiClient implements LeeTkobApiClient {
     return (await response.json()) as T;
   }
 
+  private async toAuthSession(res: GatewayAuthResponseDto): Promise<AuthSession> {
+    let profile = mapGatewayUser(res.user);
+    if (!res.user.email || !res.user.displayName) {
+      try {
+        profile = await this.getCurrentUser(res.accessToken);
+      } catch {
+        // Keep mapped profile from auth response
+      }
+    }
+
+    return {
+      accessToken: res.accessToken,
+      refreshToken: res.refreshToken,
+      expiresAt: resolveSessionExpiresAt(res),
+      user: profile,
+    };
+  }
+
   async login(input: LoginInput): Promise<AuthSession> {
-    const res = await this.request<{
-      accessToken: string;
-      expiresAt?: string;
-      user: GatewayUserDto;
-    }>('/auth/login', {
+    const res = await this.request<GatewayAuthResponseDto>('/auth/login', {
       method: 'POST',
       body: {
         email: input.email.trim(),
@@ -429,21 +496,38 @@ export class HttpApiClient implements LeeTkobApiClient {
         password: input.password,
       },
     });
+    return this.toAuthSession(res);
+  }
 
-    let profile = mapGatewayUser(res.user);
-    if (!res.user.email || !res.user.displayName) {
-      try {
-        profile = await this.getCurrentUser(res.accessToken);
-      } catch {
-        // Keep mapped profile from login response
-      }
-    }
-
-    return {
-      accessToken: res.accessToken,
-      expiresAt: res.expiresAt ?? decodeJwtExpiryIso(res.accessToken),
-      user: profile,
+  async register(input: RegisterInput): Promise<AuthSession> {
+    const body: Record<string, string> = {
+      displayName: input.displayName.trim(),
+      email: input.email.trim(),
+      password: input.password,
     };
+    if (input.username?.trim()) {
+      body.username = input.username.trim();
+    }
+    const res = await this.request<GatewayAuthResponseDto>('/auth/register', {
+      method: 'POST',
+      body,
+    });
+    return this.toAuthSession(res);
+  }
+
+  async refreshSession(refreshToken: string): Promise<AuthSession> {
+    const res = await this.request<GatewayAuthResponseDto>('/auth/refresh', {
+      method: 'POST',
+      body: { refreshToken },
+    });
+    return this.toAuthSession(res);
+  }
+
+  async logoutSession(refreshToken: string): Promise<void> {
+    await this.request<{ revoked: boolean }>('/auth/logout', {
+      method: 'POST',
+      body: { refreshToken },
+    });
   }
 
   async getCurrentUser(token: string): Promise<SessionUser> {

@@ -1,4 +1,4 @@
-import type { AuthSession, LoginInput, SessionUser, UserRole } from '../types/auth';
+import type { AuthSession, LoginInput, RegisterInput, SessionUser, UserRole } from '../types/auth';
 import {
   MAX_CPP_CODE_BYTES,
   type ClassSummary,
@@ -192,11 +192,13 @@ export class MockApiClient implements LeeTkobApiClient {
   private readonly submissions: MockInternalSubmission[];
   private readonly appeals: GradeAppealItem[] = [];
   private readonly tokens = new Map<string, MockUserRecord>();
+  private readonly refreshTokens = new Map<string, { userId: string; revoked: boolean }>();
   private readonly idempotencyStore = new Map<string, IdempotencyEntry>();
   private readonly judgeStepDelayMs: number;
   private failNextSubmitCount: number;
   private readonly nowProvider: () => number;
   private nextIdSeq = 100;
+  private tokenSeq = 1;
 
   constructor(options: MockApiClientOptions = {}) {
     const seed = createInitialSeed();
@@ -274,6 +276,26 @@ export class MockApiClient implements LeeTkobApiClient {
     }
   }
 
+  private issueMockSession(user: MockUserRecord, rotated = false): AuthSession {
+    const seq = ++this.tokenSeq;
+    const accessToken = rotated ? `mock-jwt-${user.id}-r${seq}` : `mock-jwt-${user.id}`;
+    const refreshToken = `mock-rt-${user.id}-${seq}`;
+    this.tokens.set(accessToken, user);
+    this.refreshTokens.set(refreshToken, { userId: user.id, revoked: false });
+    return {
+      accessToken,
+      refreshToken,
+      expiresAt: new Date(this.nowProvider() + 8 * 60 * 60 * 1000).toISOString(),
+      user: {
+        id: user.id,
+        email: user.email,
+        displayName: user.displayName,
+        role: user.role,
+        classIds: [...user.classIds],
+      },
+    };
+  }
+
   async login(input: LoginInput): Promise<AuthSession> {
     const email = input.email.trim().toLowerCase();
     const user = this.users.find(
@@ -288,19 +310,102 @@ export class MockApiClient implements LeeTkobApiClient {
         '/auth/login',
       );
     }
-    const accessToken = `mock-jwt-${user.id}`;
-    this.tokens.set(accessToken, user);
-    return {
-      accessToken,
-      expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString(),
-      user: {
-        id: user.id,
-        email: user.email,
-        displayName: user.displayName,
-        role: user.role,
-        classIds: [...user.classIds],
-      },
+    return this.issueMockSession(user, false);
+  }
+
+  async register(input: RegisterInput): Promise<AuthSession> {
+    const displayName = input.displayName.trim();
+    const email = input.email.trim().toLowerCase();
+    const password = input.password;
+    const errors: FieldValidationError[] = [];
+
+    if (displayName.length < 2 || displayName.length > 100) {
+      errors.push({ field: 'displayName', message: 'Họ và tên phải có từ 2 đến 100 ký tự.' });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      errors.push({ field: 'email', message: 'Email không đúng định dạng.' });
+    }
+    if (password.length < 8 || password.length > 128) {
+      errors.push({ field: 'password', message: 'Mật khẩu phải có từ 8 đến 128 ký tự.' });
+    }
+    if (errors.length > 0) {
+      throw problemError(
+        400,
+        'validation-error',
+        'Validation Error',
+        'Thông tin đăng ký chưa hợp lệ.',
+        '/auth/register',
+        errors,
+      );
+    }
+
+    if (this.users.some((u) => u.email.toLowerCase() === email)) {
+      throw problemError(
+        409,
+        'account-already-exists',
+        'Conflict',
+        'Email hoặc tên đăng nhập này đã được sử dụng.',
+        '/auth/register',
+      );
+    }
+
+    const created: MockUserRecord = {
+      id: `std_${++this.nextIdSeq}`,
+      email,
+      password,
+      displayName,
+      role: 'STUDENT',
+      classIds: [],
     };
+    this.users.push(created);
+    return this.issueMockSession(created, false);
+  }
+
+  async refreshSession(refreshToken: string): Promise<AuthSession> {
+    const trimmed = refreshToken.trim();
+    const record = this.refreshTokens.get(trimmed);
+    if (!record) {
+      throw problemError(
+        401,
+        'invalid-refresh-token',
+        'Unauthorized',
+        'Refresh token không hợp lệ hoặc đã hết hạn.',
+        '/auth/refresh',
+      );
+    }
+    if (record.revoked) {
+      for (const entry of this.refreshTokens.values()) {
+        if (entry.userId === record.userId) {
+          entry.revoked = true;
+        }
+      }
+      throw problemError(
+        401,
+        'refresh-token-reused',
+        'Unauthorized',
+        'Refresh token đã bị thu hồi hoặc tái sử dụng. Vui lòng đăng nhập lại.',
+        '/auth/refresh',
+      );
+    }
+    record.revoked = true;
+    const user = this.users.find((u) => u.id === record.userId);
+    if (!user) {
+      throw problemError(
+        401,
+        'invalid-refresh-token',
+        'Unauthorized',
+        'Tài khoản không còn tồn tại.',
+        '/auth/refresh',
+      );
+    }
+    return this.issueMockSession(user, true);
+  }
+
+  async logoutSession(refreshToken: string): Promise<void> {
+    const record = this.refreshTokens.get(refreshToken.trim());
+    if (record) {
+      record.revoked = true;
+    }
   }
 
   async getCurrentUser(token: string): Promise<SessionUser> {

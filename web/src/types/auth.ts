@@ -10,6 +10,7 @@ export interface SessionUser {
 
 export interface AuthSession {
   accessToken: string;
+  refreshToken?: string;
   expiresAt: string;
   user: SessionUser;
 }
@@ -17,6 +18,13 @@ export interface AuthSession {
 export interface LoginInput {
   email: string;
   password: string;
+}
+
+export interface RegisterInput {
+  displayName: string;
+  email: string;
+  password: string;
+  username?: string;
 }
 
 export interface DemoAccount {

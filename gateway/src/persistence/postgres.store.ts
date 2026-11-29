@@ -10,6 +10,7 @@ import {
   ClassRecord,
   ConstraintFindingRecord,
   CreateGradeAppealInput,
+  CreateStudentUserInput,
   DEFAULT_SUBMISSION_LIMITS,
   GradeAppealRecord,
   GradeAppealStatus,
@@ -18,6 +19,8 @@ import {
   Lab,
   LabConstraint,
   LabTestCase,
+  RefreshRotationResult,
+  RefreshTokenRecord,
   ResolveGradeAppealInput,
   StoredUser,
   Submission,
@@ -2525,5 +2528,133 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
     } finally {
       client.release();
     }
+  }
+
+  // --- Self-Registration & Hashed Refresh Tokens (Proposal A1) ---
+
+  async createStudentUser(input: CreateStudentUserInput): Promise<StoredUser> {
+    try {
+      const res = await this.requirePool().query(
+        `INSERT INTO users (id, username, email, display_name, password_hash, role, is_active)
+         VALUES ($1, $2, $3, $4, $5, 'STUDENT', TRUE)
+         RETURNING id, username, email, display_name, password_hash, role`,
+        [
+          input.id,
+          input.username.trim(),
+          input.email.trim().toLowerCase(),
+          input.displayName.trim(),
+          input.passwordHash,
+        ],
+      );
+      return mapUserRow(res.rows[0], []);
+    } catch (err) {
+      const pgErr = err as { code?: string };
+      if (pgErr?.code === '23505') {
+        throw problemException(
+          HttpStatus.CONFLICT,
+          'An account with this email or username already exists.',
+          'account-already-exists',
+        );
+      }
+      throw err;
+    }
+  }
+
+  async saveRefreshToken(record: RefreshTokenRecord): Promise<void> {
+    await this.requirePool().query(
+      `INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, revoked_at, replaced_by, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [
+        record.id,
+        record.userId,
+        record.tokenHash,
+        record.expiresAt,
+        record.revokedAt,
+        record.replacedBy,
+        record.createdAt,
+      ],
+    );
+  }
+
+  async rotateRefreshToken(
+    oldTokenHash: string,
+    next: RefreshTokenRecord,
+    nowIso: string = new Date().toISOString(),
+  ): Promise<RefreshRotationResult> {
+    const client = await this.requirePool().connect();
+    try {
+      await client.query('BEGIN');
+      const res = await client.query<{
+        id: string;
+        user_id: string;
+        expires_at: Date | string;
+        revoked_at: Date | string | null;
+      }>(
+        `SELECT id, user_id, expires_at, revoked_at
+         FROM refresh_tokens
+         WHERE token_hash = $1
+         FOR UPDATE`,
+        [oldTokenHash],
+      );
+      const existing = res.rows[0];
+      if (!existing) {
+        await client.query('COMMIT');
+        return { status: 'INVALID' };
+      }
+
+      const userId = String(existing.user_id);
+      if (existing.revoked_at) {
+        // Reuse of a rotated/revoked token: revoke all active sessions for this user
+        await client.query(
+          `UPDATE refresh_tokens
+           SET revoked_at = $2
+           WHERE user_id = $1 AND revoked_at IS NULL`,
+          [userId, nowIso],
+        );
+        await client.query('COMMIT');
+        return { status: 'REUSED', userId };
+      }
+
+      if (Date.parse(toIsoString(existing.expires_at)) <= Date.parse(nowIso)) {
+        await client.query('COMMIT');
+        return { status: 'INVALID' };
+      }
+
+      await client.query(
+        `UPDATE refresh_tokens
+         SET revoked_at = $2, replaced_by = $3
+         WHERE id = $1`,
+        [String(existing.id), nowIso, next.id],
+      );
+      await client.query(
+        `INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, revoked_at, replaced_by, created_at)
+         VALUES ($1, $2, $3, $4, NULL, NULL, $5)`,
+        [next.id, userId, next.tokenHash, next.expiresAt, next.createdAt],
+      );
+
+      await client.query('COMMIT');
+      return { status: 'ROTATED', userId };
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Ignore rollback failure
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async revokeRefreshTokenByHash(
+    tokenHash: string,
+    nowIso: string = new Date().toISOString(),
+  ): Promise<void> {
+    await this.requirePool().query(
+      `UPDATE refresh_tokens
+       SET revoked_at = COALESCE(revoked_at, $2)
+       WHERE token_hash = $1`,
+      [tokenHash, nowIso],
+    );
   }
 }
