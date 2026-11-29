@@ -1,5 +1,5 @@
 import { HttpStatus, Injectable, Optional } from '@nestjs/common';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AuthStore } from '../auth/auth.store';
 import { problemException } from '../common/http-problems';
 import { encodeKeysetCursor, parseKeysetPagination } from '../common/pagination';
@@ -21,6 +21,14 @@ export interface CreateClassPayload {
   name: string;
   term: string;
   taIds: string[];
+  inviteCode?: string | null;
+}
+
+export interface EnrollStudentsResult {
+  classId: string;
+  enrolledCount: number;
+  enrolledStudentIds: string[];
+  unknownIdentifiers: string[];
 }
 
 const DEFAULT_LAB_CREATED_AT = '2026-11-01T00:00:00.000Z';
@@ -46,7 +54,17 @@ export class ClassesService {
     const { cursor, limit } = parseKeysetPagination(rawCursor, rawLimit, scope, {
       defaultLimit: 20,
     });
-    const rows = await this.classesStore.listClassesPageForUserAsync(userId, role, cursor, limit);
+    const enrolledClassIds =
+      role === 'STUDENT' && !this.postgres?.isEnabled()
+        ? this.authStore.activeClasses(userId)
+        : undefined;
+    const rows = await this.classesStore.listClassesPageForUserAsync(
+      userId,
+      role,
+      cursor,
+      limit,
+      enrolledClassIds,
+    );
     const hasMore = rows.length > limit;
     const pageRows = hasMore ? rows.slice(0, limit) : rows;
 
@@ -59,6 +77,7 @@ export class ClassesService {
       }
       enriched = pageRows.map((cls) => ({
         ...cls,
+        studentCount: this.authStore.countClassStudents(cls.id),
         labCount: labCountByClass.get(cls.id) ?? cls.labCount,
       }));
     }
@@ -114,12 +133,17 @@ export class ClassesService {
       }
     }
 
+    const generatedInviteCode =
+      input.inviteCode && input.inviteCode.trim().length > 0
+        ? input.inviteCode.trim().toUpperCase()
+        : `LK-${randomBytes(3).toString('hex').toUpperCase()}`;
+
     const record: ClassSummaryRecord = {
       id: `class_${randomUUID()}`,
       code: input.code,
       name: input.name,
       term: input.term,
-      inviteCode: null,
+      inviteCode: generatedInviteCode,
       createdBy: actorId,
       taIds: input.taIds,
       studentCount: 0,
@@ -154,6 +178,86 @@ export class ClassesService {
     }
 
     return created;
+  }
+
+  /** FAQ-01: Student joins a class using its case-insensitive inviteCode. */
+  async joinClassByInviteCode(
+    studentId: string,
+    role: UserRole,
+    inviteCode: string,
+  ): Promise<ClassSummaryRecord> {
+    if (role !== 'STUDENT') {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Only STUDENT accounts may join a class via invite code (FAQ-01).',
+      );
+    }
+    const cls = await this.classesStore.getClassByInviteCodeAsync(inviteCode);
+    if (!cls) {
+      throw problemException(
+        HttpStatus.NOT_FOUND,
+        `No class was found for invite code '${inviteCode}'.`,
+      );
+    }
+    await this.classesStore.enrollStudentAsync(cls.id, studentId);
+    if (!this.postgres?.isEnabled()) {
+      this.authStore.enrollStudent(cls.id, studentId);
+    }
+    const updated = await this.classesStore.getClassByIdAsync(cls.id);
+    if (!updated) {
+      return cls;
+    }
+    return !this.postgres?.isEnabled()
+      ? { ...updated, studentCount: this.authStore.countClassStudents(cls.id) }
+      : updated;
+  }
+
+  /** FAQ-01: ADMIN or assigned TA enrolls students into a class by email or username list (single or CSV). */
+  async enrollStudentsInClass(
+    classId: string,
+    actorId: string,
+    actorRole: UserRole,
+    identifiers: ReadonlyArray<string>,
+  ): Promise<EnrollStudentsResult> {
+    if (actorRole === 'STUDENT') {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Only ADMIN or assigned TA accounts may enroll students into a class (FAQ-01).',
+      );
+    }
+    await this.assertClassReadable(classId, actorId, actorRole);
+
+    const enrolledStudentIds: string[] = [];
+    const unknownIdentifiers: string[] = [];
+    const seenIds = new Set<string>();
+
+    for (const rawIdentifier of identifiers) {
+      const identifier = rawIdentifier.trim();
+      if (!identifier) {
+        continue;
+      }
+      const user = await this.authStore.findUserByIdentifierAsync(identifier);
+      if (!user || user.role !== 'STUDENT') {
+        unknownIdentifiers.push(identifier);
+        continue;
+      }
+      if (seenIds.has(user.id)) {
+        continue;
+      }
+      seenIds.add(user.id);
+      await this.classesStore.enrollStudentAsync(classId, user.id);
+      if (!this.postgres?.isEnabled()) {
+        this.authStore.enrollStudent(classId, user.id);
+      }
+      enrolledStudentIds.push(user.id);
+    }
+
+    return {
+      classId,
+      enrolledCount: enrolledStudentIds.length,
+      enrolledStudentIds,
+      unknownIdentifiers,
+    };
   }
 
   async listClassLabs(

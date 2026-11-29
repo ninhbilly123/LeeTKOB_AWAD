@@ -528,6 +528,71 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
     }));
   }
 
+  async getClassSummaryByInviteCode(inviteCode: string): Promise<
+    | (ClassRecord & {
+        taIds: string[];
+        studentCount: number;
+        labCount: number;
+        createdAt: string;
+      })
+    | undefined
+  > {
+    const res = await this.requirePool().query(
+      `SELECT
+         c.id,
+         c.code,
+         c.name,
+         c.term,
+         c.invite_code,
+         c.created_by,
+         c.created_at,
+         COALESCE(
+           (SELECT array_agg(cs2.ta_id ORDER BY cs2.ta_id ASC)
+            FROM class_staff cs2
+            WHERE cs2.class_id = c.id),
+           ARRAY[]::text[]
+         ) AS ta_ids,
+         (SELECT COUNT(*)::int
+          FROM class_enrollments ce2
+          WHERE ce2.class_id = c.id AND ce2.status = 'ACTIVE') AS student_count,
+         (SELECT COUNT(*)::int
+          FROM labs l2
+          WHERE l2.class_id = c.id) AS lab_count
+       FROM classes c
+       WHERE c.invite_code IS NOT NULL AND LOWER(c.invite_code) = LOWER($1)
+       LIMIT 1`,
+      [inviteCode.trim()],
+    );
+    const row = res.rows[0];
+    if (!row) {
+      return undefined;
+    }
+    return {
+      id: String(row.id),
+      code: String(row.code),
+      name: String(row.name),
+      term: String(row.term),
+      inviteCode: row.invite_code ? String(row.invite_code) : null,
+      createdBy: row.created_by ? String(row.created_by) : null,
+      taIds: Array.isArray(row.ta_ids) ? row.ta_ids.map((id) => String(id)) : [],
+      studentCount: Number(row.student_count ?? 0),
+      labCount: Number(row.lab_count ?? 0),
+      createdAt:
+        row.created_at instanceof Date
+          ? row.created_at.toISOString()
+          : String(row.created_at ?? new Date().toISOString()),
+    };
+  }
+
+  async enrollStudentInClass(classId: string, studentId: string): Promise<void> {
+    await this.requirePool().query(
+      `INSERT INTO class_enrollments (id, class_id, student_id, status)
+       VALUES ($1, $2, $3, 'ACTIVE')
+       ON CONFLICT (class_id, student_id) DO UPDATE SET status = 'ACTIVE'`,
+      [`mem_${randomUUID()}`, classId, studentId],
+    );
+  }
+
   async createClass<TResponse extends ClassRecord = ClassRecord>(
     cls: TResponse,
     taIds: ReadonlyArray<string> = [],
@@ -1120,6 +1185,14 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
       }
       const { testCases, constraints } = await this.loadLabChildren(params.labId, true, client);
       const lab = mapLabRow(labRow, testCases, constraints);
+
+      if (lab.openedAt && params.receivedAt < Date.parse(lab.openedAt)) {
+        throw problemException(
+          HttpStatus.CONFLICT,
+          'This lab is not open for submissions yet (FAQ-03).',
+          'lab-not-open',
+        );
+      }
 
       if (Date.parse(lab.deadline) <= params.receivedAt) {
         throw problemException(
@@ -1751,6 +1824,118 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
 
       await client.query('COMMIT');
       return mapConstraintFindingRow(updatedRow);
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Ignore rollback failure
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Bulk-approves ONLY PENDING_REVIEW HARD_RULE violations on counted AC submissions (Proposal §2.5).
+   * Strictly NEVER touches LLM or unsure findings (Syllabus Rule).
+   */
+  async bulkApproveHardRuleViolations(
+    labId: string,
+    actorId: string,
+    constraintCode?: string,
+    reason?: string | null,
+  ): Promise<{ labId: string; approvedCount: number; findingIds: string[] }> {
+    const client = await this.requirePool().connect();
+    try {
+      await client.query('BEGIN');
+      const params: unknown[] = [labId];
+      let codeClause = '';
+      if (constraintCode && constraintCode.trim().length > 0) {
+        params.push(constraintCode.trim());
+        codeClause = `AND cf.constraint_code = $${params.length}`;
+      }
+
+      const rowsRes = await client.query<{
+        id: string;
+        submission_id: string;
+        constraint_code: string;
+        evidence: unknown;
+        reason: string | null;
+        deduction_centipoints: number | string;
+      }>(
+        `SELECT cf.id, cf.submission_id, cf.constraint_code, cf.evidence, cf.reason, lc.deduction_centipoints
+         FROM constraint_findings cf
+         INNER JOIN submissions s ON s.id = cf.submission_id
+         INNER JOIN lab_constraints lc ON lc.id = cf.constraint_id
+         WHERE s.lab_id = $1
+           AND s.is_counting = TRUE
+           AND s.overall_verdict = 'AC'
+           AND cf.source = 'HARD_RULE'
+           AND cf.verdict = 'violation'
+           AND cf.review_status = 'PENDING_REVIEW'
+           AND jsonb_typeof(cf.evidence) = 'array'
+           AND jsonb_array_length(cf.evidence) >= 1
+           ${codeClause}
+         ORDER BY cf.created_at ASC, cf.id ASC
+         FOR UPDATE OF cf`,
+        params,
+      );
+
+      const findingIds: string[] = [];
+      for (const row of rowsRes.rows) {
+        const findingId = String(row.id);
+        const submissionId = String(row.submission_id);
+        const deductionCp = Number(row.deduction_centipoints ?? 0);
+        const effectiveReason =
+          reason && reason.trim().length > 0
+            ? reason.trim()
+            : row.reason
+              ? String(row.reason)
+              : 'Bulk-approved HARD_RULE AST violation (Proposal §2.5).';
+
+        await client.query(
+          `UPDATE constraint_findings
+           SET review_status = 'APPROVED_VIOLATION',
+               ta_decision = 'VIOLATION',
+               ta_deduction_centipoints = $2,
+               ta_evidence = evidence,
+               ta_reason = $3,
+               reviewed_by = $4,
+               reviewed_at = NOW()
+           WHERE id = $1`,
+          [findingId, deductionCp, effectiveReason, actorId],
+        );
+
+        await client.query(
+          `INSERT INTO audit_logs (id, lab_id, submission_id, actor_id, action, before_state, after_state, reason)
+           VALUES ($1, $2, $3, $4, 'TA_REVIEW_FINDING', $5::jsonb, $6::jsonb, $7)`,
+          [
+            `aud_${randomUUID()}`,
+            labId,
+            submissionId,
+            actorId,
+            JSON.stringify({
+              reviewStatus: 'PENDING_REVIEW',
+              taDecision: null,
+              taDeduction: null,
+              taReason: null,
+            }),
+            JSON.stringify({
+              findingId,
+              reviewStatus: 'APPROVED_VIOLATION',
+              decision: 'VIOLATION',
+              deduction: deductionCp / 100,
+              bulkHardRule: true,
+            }),
+            effectiveReason,
+          ],
+        );
+        findingIds.push(findingId);
+      }
+
+      await client.query('COMMIT');
+      return { labId, approvedCount: findingIds.length, findingIds };
     } catch (err) {
       try {
         await client.query('ROLLBACK');

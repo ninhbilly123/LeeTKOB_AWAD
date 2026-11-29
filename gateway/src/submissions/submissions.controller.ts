@@ -296,6 +296,31 @@ export class SubmissionsController {
     );
   }
 
+  @Post(':labId/review-queue/bulk-approve-hard-rule')
+  @HttpCode(200)
+  @UseGuards(JwtAuthGuard)
+  async bulkApproveHardRule(
+    @Param('labId') labId: string,
+    @Body() body: Record<string, unknown> | undefined,
+    @Req() req: JwtAuthenticatedRequest,
+  ) {
+    const constraintCode =
+      body && typeof body.constraintCode === 'string' && body.constraintCode.trim().length > 0
+        ? body.constraintCode.trim()
+        : undefined;
+    const reason =
+      body && typeof body.reason === 'string' && body.reason.trim().length > 0
+        ? body.reason.trim()
+        : null;
+    return this.submissionsService.bulkApproveHardRuleForTa(
+      labId,
+      req.user.id,
+      req.user.role,
+      constraintCode,
+      reason,
+    );
+  }
+
   @Post(':labId/publish')
   @HttpCode(200)
   @UseGuards(JwtAuthGuard)

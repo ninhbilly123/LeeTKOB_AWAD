@@ -160,6 +160,35 @@ export class AuthStore {
       .map((m) => m.classId);
   }
 
+  /** Keeps in-memory student enrollments synchronized after POST /classes/join or /enrollments (FAQ-01). */
+  enrollStudent(classId: string, studentId: string): void {
+    if (this.usePostgres) {
+      return;
+    }
+    const existing = this.memberships.find(
+      (m) => m.classId === classId && m.studentId === studentId,
+    );
+    if (existing) {
+      existing.status = 'ACTIVE';
+    } else {
+      this.memberships.push({
+        id: `mem_${classId}_${studentId}`,
+        classId,
+        studentId,
+        status: 'ACTIVE',
+      });
+    }
+    for (const entry of this.users.values()) {
+      if (entry.user.id === studentId && !entry.user.classIds.includes(classId)) {
+        entry.user.classIds.push(classId);
+      }
+    }
+  }
+
+  countClassStudents(classId: string): number {
+    return this.memberships.filter((m) => m.classId === classId && m.status === 'ACTIVE').length;
+  }
+
   async activeClassesAsync(studentId: string): Promise<string[]> {
     if (this.usePostgres) {
       return this.postgres!.activeClasses(studentId);

@@ -102,6 +102,86 @@ export class ClassesController {
     return created;
   }
 
+  @Post('join')
+  @HttpCode(200)
+  async joinClass(
+    @Body() body: Record<string, unknown>,
+    @Headers('content-type') contentType: string | undefined,
+    @Req() req: JwtAuthenticatedRequest,
+  ) {
+    if (req.user.role !== 'STUDENT') {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Only STUDENT accounts may join a class via invite code (FAQ-01).',
+      );
+    }
+    assertJsonContentType(contentType);
+    if (!body || typeof body.inviteCode !== 'string' || body.inviteCode.trim().length === 0) {
+      throw problemException(
+        HttpStatus.BAD_REQUEST,
+        "Field 'inviteCode' must be a non-empty string.",
+        undefined,
+        [{ field: 'inviteCode', message: "Field 'inviteCode' must be a non-empty string." }],
+      );
+    }
+    return this.classesService.joinClassByInviteCode(
+      req.user.id,
+      req.user.role,
+      body.inviteCode.trim(),
+    );
+  }
+
+  @Post(':classId/enrollments')
+  @HttpCode(200)
+  async enrollStudents(
+    @Param('classId') classId: string,
+    @Body() body: Record<string, unknown>,
+    @Headers('content-type') contentType: string | undefined,
+    @Req() req: JwtAuthenticatedRequest,
+  ) {
+    if (req.user.role === 'STUDENT') {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Only ADMIN or assigned TA accounts may enroll students into a class (FAQ-01).',
+      );
+    }
+    assertJsonContentType(contentType);
+    const rawList = body?.identifiers;
+    if (
+      !Array.isArray(rawList) ||
+      rawList.length === 0 ||
+      !rawList.every((item) => typeof item === 'string')
+    ) {
+      throw problemException(
+        HttpStatus.BAD_REQUEST,
+        "Field 'identifiers' must be a non-empty array of student emails or usernames.",
+        undefined,
+        [
+          {
+            field: 'identifiers',
+            message:
+              "Field 'identifiers' must be a non-empty array of student emails or usernames.",
+          },
+        ],
+      );
+    }
+    const cleaned = rawList.map((s) => s.trim()).filter((s) => s.length > 0);
+    if (cleaned.length === 0) {
+      throw problemException(
+        HttpStatus.BAD_REQUEST,
+        "Field 'identifiers' must contain at least one non-empty student identifier.",
+        undefined,
+        [
+          {
+            field: 'identifiers',
+            message: "Field 'identifiers' must contain at least one non-empty student identifier.",
+          },
+        ],
+      );
+    }
+    return this.classesService.enrollStudentsInClass(classId, req.user.id, req.user.role, cleaned);
+  }
+
   @Get(':classId/labs')
   async listClassLabs(
     @Param('classId') classId: string,

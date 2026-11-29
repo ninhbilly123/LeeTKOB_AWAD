@@ -232,7 +232,12 @@ export class LabsService {
       publishedAt: lab.publishedAt ?? null,
       isPublished: lab.isPublished ?? lab.publishedAt != null,
       createdAt: lab.createdAt,
-      constraints: lab.constraints ?? [],
+      constraints: (lab.constraints ?? []).map((c) => ({
+        id: c.id,
+        ...(c.code ? { code: c.code } : {}),
+        text: c.text,
+        deduction: c.deduction,
+      })),
       testCases: (lab.testCases ?? []).filter((tc) => !tc.isHidden),
       reviewNotice: REVIEW_NOTICE,
     };

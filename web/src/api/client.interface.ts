@@ -3,12 +3,15 @@ import type {
   ClassSummary,
   CreateClassInput,
   CreateLabInput,
+  EnrollStudentsResult,
   LabSummary,
   StudentLabDetail,
   TaLabDetail,
 } from '../types/lab';
 import type { PaginatedResponse } from '../types/problem-details';
 import type {
+  BulkApproveHardRuleInput,
+  BulkApproveHardRuleResult,
   ConstraintVerdictDetail,
   LabSubmissionLookupItem,
   PublishLabResult,
@@ -34,9 +37,15 @@ export interface LeeTkobApiClient {
   getCurrentUser(token: string): Promise<SessionUser>;
   listUsers(token: string, role?: UserRole): Promise<SessionUser[]>;
 
-  // Classes
+  // Classes & Enrollment (FAQ-01)
   listClasses(token: string, cursor?: string): Promise<PaginatedResponse<ClassSummary>>;
   createClass(token: string, input: CreateClassInput): Promise<ClassSummary>;
+  joinClassByInviteCode?(token: string, inviteCode: string): Promise<ClassSummary>;
+  enrollStudents?(
+    token: string,
+    classId: string,
+    identifiers: string[],
+  ): Promise<EnrollStudentsResult>;
 
   // Labs
   listClassLabs(
@@ -80,5 +89,10 @@ export interface LeeTkobApiClient {
     findingId: string,
     input: TaReviewDecisionInput,
   ): Promise<ConstraintVerdictDetail>;
+  bulkApproveHardRuleViolations?(
+    token: string,
+    labId: string,
+    input?: BulkApproveHardRuleInput,
+  ): Promise<BulkApproveHardRuleResult>;
   publishLab(token: string, labId: string): Promise<PublishLabResult>;
 }

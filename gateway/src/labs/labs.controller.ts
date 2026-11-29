@@ -19,7 +19,11 @@ import {
   problemException,
   ValidationFieldError,
 } from '../common/http-problems';
-import { LabConstraint, LabTestCase } from '../submissions/submissions.types';
+import {
+  LabConstraint,
+  LabConstraintCheckType,
+  LabTestCase,
+} from '../submissions/submissions.types';
 import { CreateLabInput } from './dto/create-lab.dto';
 import { LabsService } from './labs.service';
 
@@ -76,12 +80,21 @@ export function parseCreateLabPayload(
           message: 'Each testCase must include id, input, and expectedOutput strings.',
         });
       } else {
-        testCases.push({
+        const tcRecord: LabTestCase = {
           id: tc.id.trim(),
           input: tc.input,
           expectedOutput: tc.expectedOutput,
           isHidden: Boolean(tc.isHidden),
-        });
+        };
+        if (
+          tc.ordinal !== undefined &&
+          typeof tc.ordinal === 'number' &&
+          Number.isInteger(tc.ordinal) &&
+          tc.ordinal >= 1
+        ) {
+          tcRecord.ordinal = tc.ordinal;
+        }
+        testCases.push(tcRecord);
       }
     });
   }
@@ -109,11 +122,30 @@ export function parseCreateLabPayload(
           message: 'Each constraint must include id, text, and deduction in [0, 10].',
         });
       } else {
-        constraints.push({
+        const constraint: LabConstraint = {
           id: item.id.trim(),
           text: item.text.trim(),
           deduction: item.deduction,
-        });
+        };
+        if (isNonEmptyString(item.code)) {
+          constraint.code = item.code.trim();
+        }
+        if (
+          item.checkType === 'HARD_RULE' ||
+          item.checkType === 'LLM' ||
+          item.checkType === 'SEMANTIC_LLM'
+        ) {
+          constraint.checkType = item.checkType as LabConstraintCheckType;
+        }
+        if (
+          Array.isArray(item.banPatterns) &&
+          item.banPatterns.every((p) => typeof p === 'string')
+        ) {
+          constraint.banPatterns = item.banPatterns
+            .map((p) => p.trim())
+            .filter((p) => p.length > 0);
+        }
+        constraints.push(constraint);
       }
     });
   }

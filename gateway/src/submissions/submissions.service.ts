@@ -461,8 +461,30 @@ export class SubmissionsService {
     const constraintDef = (lab.constraints ?? []).find(
       (c) => (c.code ?? c.id) === targetFinding.constraintCode,
     );
+    const configuredDeduction = constraintDef?.deduction ?? 0;
     const deduction =
-      payload.decision === 'VIOLATION' ? (payload.deduction ?? constraintDef?.deduction ?? 0) : 0;
+      payload.decision === 'VIOLATION' ? (payload.deduction ?? configuredDeduction) : 0;
+
+    if (
+      payload.decision === 'VIOLATION' &&
+      constraintDef &&
+      payload.deduction !== undefined &&
+      Math.abs(payload.deduction - configuredDeduction) > 1e-9 &&
+      (!payload.reason || payload.reason.trim().length === 0)
+    ) {
+      throw problemException(
+        HttpStatus.BAD_REQUEST,
+        'Overriding the constraint deduction requires a non-empty reason (FAQ-11, FAQ-12).',
+        undefined,
+        [
+          {
+            field: 'reason',
+            message:
+              'Overriding the constraint deduction requires a non-empty reason (FAQ-11, FAQ-12).',
+          },
+        ],
+      );
+    }
 
     return this.store.reviewConstraintFindingAsync({
       findingId,
@@ -474,6 +496,17 @@ export class SubmissionsService {
       evidence: payload.evidence,
       reason: payload.reason ?? null,
     });
+  }
+
+  async bulkApproveHardRuleForTa(
+    labId: string,
+    actorId: string,
+    role: UserRole,
+    constraintCode?: string,
+    reason?: string | null,
+  ): Promise<{ labId: string; approvedCount: number; findingIds: string[] }> {
+    await this.requireTaOrAdminLabAccess(labId, actorId, role);
+    return this.store.bulkApproveHardRuleViolationsAsync(labId, actorId, constraintCode, reason);
   }
 
   async publishLabForTa(

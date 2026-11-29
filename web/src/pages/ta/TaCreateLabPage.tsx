@@ -26,6 +26,40 @@ const STEP_LABELS = [
   '4. Giới hạn & Xác nhận',
 ];
 
+const HARD_RULE_PRESETS: Array<{ label: string; template: Omit<ConstraintInput, 'code'> }> = [
+  {
+    label: '+ Mẫu: Cấm std::sort / qsort',
+    template: {
+      type: 'BAN_LIST',
+      description:
+        'Do not call a library sort function: `std::sort`, `std::stable_sort`, `std::partial_sort`, `qsort`.',
+      patterns: ['std::sort', 'std::stable_sort', 'std::partial_sort', 'qsort'],
+      deduction: 3,
+    },
+  },
+  {
+    label: '+ Mẫu: Cấm vòng lặp for / while / do',
+    template: {
+      type: 'BAN_LIST',
+      description: 'Do not use loop statements: `for`, `while`, `do`.',
+      patterns: ['for', 'while', 'do'],
+      deduction: 4,
+    },
+  },
+  {
+    label: '+ Mẫu: Cấm cấp phát động new / delete / malloc',
+    template: {
+      type: 'BAN_LIST',
+      description: 'Do not use dynamic memory operators: `new`, `delete`, `malloc`, `free`.',
+      patterns: ['new', 'delete', 'malloc', 'free'],
+      deduction: 3,
+    },
+  },
+];
+
+const HARD_RULE_PREFIX_RE = /^do\s+not\s+(use|call)\b/i;
+const BACKTICK_SYMBOL_RE = /`[^`]+`/;
+
 function defaultDateTimeLocal(daysFromNow: number): string {
   const date = new Date(Date.now() + daysFromNow * 24 * 60 * 60 * 1000);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -128,9 +162,16 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
     }
     if (targetStep === 2) {
       constraints.forEach((c, idx) => {
-        if (!c.description.trim()) {
+        const trimmedDesc = c.description.trim();
+        if (!trimmedDesc) {
           errors[`con.${idx}.description`] =
             `Ràng buộc #${idx + 1} cần mô tả công khai cho sinh viên.`;
+        } else if (
+          c.type === 'BAN_LIST' &&
+          (!HARD_RULE_PREFIX_RE.test(trimmedDesc) || !BACKTICK_SYMBOL_RE.test(trimmedDesc))
+        ) {
+          errors[`con.${idx}.description`] =
+            'Quy tắc cứng (BAN_LIST) cần bắt đầu bằng "Do not use" hoặc "Do not call" và đặt tên ký hiệu/hàm bị cấm trong dấu backtick (ví dụ: `std::sort`).';
         }
         if (Number.isNaN(c.deduction) || c.deduction <= 0 || c.deduction > 10) {
           errors[`con.${idx}.deduction`] = `Mức trừ phải lớn hơn 0 và nhỏ hơn hoặc bằng 10 điểm.`;
@@ -507,6 +548,40 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
               </button>
             </div>
 
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '0.45rem',
+                marginBottom: '0.85rem',
+                alignItems: 'center',
+              }}
+            >
+              <span className="field-hint" style={{ marginRight: '0.25rem' }}>
+                Mẫu quy tắc cứng chuẩn Checker (C7):
+              </span>
+              {HARD_RULE_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  className="btn"
+                  style={{ fontSize: '0.82rem', padding: '0.3rem 0.6rem' }}
+                  onClick={() =>
+                    setConstraints((prev) => [
+                      ...prev,
+                      {
+                        code: `C${prev.length + 1}`,
+                        ...preset.template,
+                        patterns: [...preset.template.patterns],
+                      },
+                    ])
+                  }
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+
             <div style={{ display: 'grid', gap: '1rem', marginBottom: '1rem' }}>
               {constraints.map((c, idx) => (
                 <fieldset
@@ -653,10 +728,11 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
             </div>
 
             <div className="notice-box">
-              <strong>Xem trước thông báo minh bạch phía Sinh viên (FAQ-06):</strong> Bài nộp có thể
-              được công cụ phân tích tự động hỗ trợ kiểm tra các ràng buộc kỹ thuật nêu trên. Mọi
-              kết luận vi phạm và khoản trừ điểm đều do Trợ giảng trực tiếp xem xét và xác nhận
-              trước khi công bố.
+              <strong>Xem trước thông báo minh bạch phía Sinh viên (FAQ-06):</strong> Bài nộp đạt AC
+              sẽ được kiểm tra ràng buộc bằng quy tắc cứng (AST) và mô hình ngôn ngữ (LLM). Mô hình
+              chỉ nhận đề bài, danh sách ràng buộc và mã nguồn đã lược bỏ toàn bộ comment, tên sinh
+              viên và MSSV; mô hình không tự quyết định điểm số — mọi khoản trừ đều do Trợ giảng
+              trực tiếp xem xét và xác nhận trước khi công bố.
             </div>
           </section>
         )}

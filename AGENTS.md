@@ -6,9 +6,10 @@ This document specifies the operating constraints, coding conventions, and permi
 
 ## 1. Stack
 - **Gateway / Core API**: Node.js 22 LTS, NestJS 11, TypeScript 5.7, Jest, Supertest.
+- **Judge Worker**: Node.js 22 LTS, TypeScript 5.7, Docker hardened C++17 sandbox (`g++ -std=c++17 -O2`, `--network none`, non-root).
 - **Frontend**: React 18, Vite 5, TypeScript 5.6, Vitest.
 - **Constraint Checker**: Python 3.12, tree-sitter C++ AST parser, Ruff (linter/formatter), mypy, pytest.
-- **Data & Infrastructure**: PostgreSQL 16, Redis 7, RabbitMQ 3, Docker, GitHub Actions.
+- **Data & Infrastructure**: PostgreSQL 16 (normalized schema & durable outbox queue), Docker Compose, GitHub Actions.
 
 ---
 

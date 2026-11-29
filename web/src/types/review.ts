@@ -57,6 +57,17 @@ export interface PublishLabResult {
   publishedAt: string;
 }
 
+export interface BulkApproveHardRuleInput {
+  constraintCode?: string;
+  reason?: string;
+}
+
+export interface BulkApproveHardRuleResult {
+  labId: string;
+  approvedCount: number;
+  findingIds: string[];
+}
+
 export interface LabSubmissionLookupItem {
   id: string;
   labId: string;
@@ -123,6 +134,7 @@ export interface ReviewQueuePageResult extends PaginatedResponse<ReviewQueueItem
   isPublished?: boolean;
   publishedAt?: string | null;
   pendingReviewCount?: number;
+  pendingHardRuleCount?: number;
 }
 
 /**

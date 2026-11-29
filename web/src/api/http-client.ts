@@ -3,6 +3,7 @@ import type {
   ClassSummary,
   CreateClassInput,
   CreateLabInput,
+  EnrollStudentsResult,
   LabSummary,
   StudentLabDetail,
   TaLabDetail,
@@ -13,6 +14,8 @@ import {
   type Rfc9457ProblemDetails,
 } from '../types/problem-details';
 import type {
+  BulkApproveHardRuleInput,
+  BulkApproveHardRuleResult,
   ConstraintVerdictDetail,
   FindingReviewStatus,
   LabSubmissionLookupItem,
@@ -60,6 +63,7 @@ interface GatewayLabDto {
   maxPayloadSize?: number;
   maxCodeBytes?: number;
   publishedAt?: string | null;
+  reviewNotice?: string;
   submissionCount?: number;
   pendingReviewCount?: number;
   latestStudentVerdict?: JudgeVerdict | null;
@@ -289,6 +293,7 @@ function mapToStudentLab(dto: GatewayLabDto): StudentLabDetail {
     memoryLimitMb: dto.memoryLimitMb ?? 256,
     maxCodeBytes: dto.maxCodeBytes ?? dto.maxPayloadSize ?? 65536,
     publishedAt: dto.publishedAt ?? null,
+    reviewNotice: dto.reviewNotice,
     sampleTests,
     constraints: (dto.constraints ?? []).map((c) => ({
       id: c.id,
@@ -460,6 +465,29 @@ export class HttpApiClient implements LeeTkobApiClient {
     });
   }
 
+  joinClassByInviteCode(token: string, inviteCode: string): Promise<ClassSummary> {
+    return this.request<ClassSummary>('/classes/join', {
+      method: 'POST',
+      token,
+      body: { inviteCode: inviteCode.trim() },
+    });
+  }
+
+  enrollStudents(
+    token: string,
+    classId: string,
+    identifiers: string[],
+  ): Promise<EnrollStudentsResult> {
+    return this.request<EnrollStudentsResult>(
+      `/classes/${encodeURIComponent(classId)}/enrollments`,
+      {
+        method: 'POST',
+        token,
+        body: { identifiers },
+      },
+    );
+  }
+
   async listClassLabs(
     token: string,
     classId: string,
@@ -498,6 +526,7 @@ export class HttpApiClient implements LeeTkobApiClient {
       memoryLimitMb: input.memoryLimitMb,
       testCases: input.testCases.map((tc, idx) => ({
         id: `tc_${tc.ordinal ?? idx + 1}`,
+        ordinal: tc.ordinal ?? idx + 1,
         input: tc.input,
         expectedOutput: tc.expectedOutput,
         isHidden: !tc.isSample,
@@ -714,6 +743,14 @@ export class HttpApiClient implements LeeTkobApiClient {
         ? grouped.filter((g) => g.queueBucket === query.bucket)
         : grouped;
 
+    const pendingHardRuleCount = (res.items ?? []).filter(
+      (item) =>
+        item.source === 'HARD_RULE' &&
+        item.verdict === 'violation' &&
+        item.reviewStatus === 'PENDING_REVIEW' &&
+        (item.isCounting === undefined || item.isCounting),
+    ).length;
+
     return {
       items: filtered,
       nextCursor: res.nextCursor ?? null,
@@ -721,6 +758,7 @@ export class HttpApiClient implements LeeTkobApiClient {
       isPublished: res.isPublished,
       publishedAt: res.publishedAt ?? null,
       pendingReviewCount: res.pendingReviewCount,
+      pendingHardRuleCount,
     };
   }
 
@@ -782,6 +820,21 @@ export class HttpApiClient implements LeeTkobApiClient {
       },
     );
     return mapGatewayFindingToDetail(updated);
+  }
+
+  bulkApproveHardRuleViolations(
+    token: string,
+    labId: string,
+    input: BulkApproveHardRuleInput = {},
+  ): Promise<BulkApproveHardRuleResult> {
+    return this.request<BulkApproveHardRuleResult>(
+      `/labs/${encodeURIComponent(labId)}/review-queue/bulk-approve-hard-rule`,
+      {
+        method: 'POST',
+        token,
+        body: input,
+      },
+    );
   }
 
   publishLab(token: string, labId: string): Promise<PublishLabResult> {

@@ -24,6 +24,7 @@ export function AdminClassesPage() {
   const [name, setName] = useState('');
   const [term, setTerm] = useState('HK1 2026-2027');
   const [taId, setTaId] = useState('');
+  const [extraTaIds, setExtraTaIds] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<Rfc9457ProblemDetails | null>(null);
 
@@ -72,21 +73,29 @@ export function AdminClassesPage() {
     dialogRef.current?.close();
   };
 
+  const toggleExtraTa = (id: string) => {
+    setExtraTaIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!session) return;
     setCreating(true);
     setFormError(null);
     try {
+      const mergedTaIds = Array.from(new Set([taId, ...extraTaIds].filter(Boolean)));
       const created = await api.createClass(session.accessToken, {
         code,
         name,
         term,
-        taIds: taId ? [taId] : [],
+        taIds: mergedTaIds,
       });
       setClasses((prev) => [...prev, created]);
       setCode('');
       setName('');
+      setExtraTaIds([]);
       closeCreateDialog();
     } catch (err) {
       if (isApiError(err)) {
@@ -156,6 +165,7 @@ export function AdminClassesPage() {
                 <th scope="col">Mã lớp</th>
                 <th scope="col">Tên môn học</th>
                 <th scope="col">Học kỳ</th>
+                <th scope="col">Mã mời</th>
                 <th scope="col">TA phụ trách</th>
                 <th scope="col">Số bài Lab</th>
                 <th scope="col">Thao tác</th>
@@ -169,6 +179,9 @@ export function AdminClassesPage() {
                   </th>
                   <td data-label="Tên môn học">{cls.name}</td>
                   <td data-label="Học kỳ">{cls.term}</td>
+                  <td data-label="Mã mời" className="mono">
+                    {cls.inviteCode ?? '—'}
+                  </td>
                   <td data-label="TA phụ trách" className="mono">
                     {cls.taIds.join(', ') || 'Chưa gán'}
                   </td>
@@ -234,7 +247,16 @@ export function AdminClassesPage() {
           </div>
           <div className="field">
             <label htmlFor="cls-ta">Trợ giảng phụ trách</label>
-            <select id="cls-ta" name="taId" value={taId} onChange={(e) => setTaId(e.target.value)}>
+            <select
+              id="cls-ta"
+              name="taId"
+              value={taId}
+              onChange={(e) => {
+                const nextPrimary = e.target.value;
+                setTaId(nextPrimary);
+                setExtraTaIds((prev) => prev.filter((id) => id !== nextPrimary));
+              }}
+            >
               {tas.length === 0 ? (
                 <option value="">-- Chưa có Trợ giảng khả dụng --</option>
               ) : (
@@ -246,6 +268,40 @@ export function AdminClassesPage() {
               )}
             </select>
           </div>
+          {tas.length > 1 && (
+            <fieldset
+              style={{
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-sm)',
+                padding: '0.65rem 0.85rem',
+                marginBottom: '1rem',
+              }}
+            >
+              <legend style={{ fontWeight: 600, fontSize: '0.9rem', padding: '0 0.35rem' }}>
+                Trợ giảng đồng phụ trách (tuỳ chọn — nhiều TA, FAQ-01)
+              </legend>
+              <div style={{ display: 'grid', gap: '0.35rem' }}>
+                {tas
+                  .filter((ta) => ta.id !== taId)
+                  .map((ta) => (
+                    <div
+                      key={ta.id}
+                      style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}
+                    >
+                      <input
+                        id={`cls-extra-ta-${ta.id}`}
+                        type="checkbox"
+                        checked={extraTaIds.includes(ta.id)}
+                        onChange={() => toggleExtraTa(ta.id)}
+                      />
+                      <label htmlFor={`cls-extra-ta-${ta.id}`} style={{ margin: 0 }}>
+                        {ta.displayName} (<span className="mono">{ta.id}</span>)
+                      </label>
+                    </div>
+                  ))}
+              </div>
+            </fieldset>
+          )}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
             <button type="button" className="btn" onClick={closeCreateDialog}>
               Hủy

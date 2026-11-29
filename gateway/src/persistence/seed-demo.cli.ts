@@ -30,10 +30,11 @@ export async function seedDemoDatabase(pool: PgPoolLike): Promise<void> {
 
     for (const cls of DEMO_CLASSES) {
       await client.query(
-        `INSERT INTO classes (id, code, name, term, created_by)
-         VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (id) DO NOTHING`,
-        [cls.id, cls.code, cls.name, cls.term, cls.createdBy],
+        `INSERT INTO classes (id, code, name, term, invite_code, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (id) DO UPDATE SET
+           invite_code = COALESCE(classes.invite_code, EXCLUDED.invite_code)`,
+        [cls.id, cls.code, cls.name, cls.term, cls.inviteCode ?? null, cls.createdBy],
       );
     }
 
