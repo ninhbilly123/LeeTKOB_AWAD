@@ -54,7 +54,7 @@ npm run db:migrate:down --workspace=gateway
 npm run dev --workspace=web
 ```
 
-With Docker Compose (`docker compose up --build`), `postgres` starts first, `gateway-migrate` runs `0001_init_pa3_schema.up.sql`, `gateway-seed` optionally seeds the 5 PA#3 demo accounts when `ALLOW_DEMO_SEED=true` (otherwise exits `0`), `gateway` serves the REST API, `judge-worker` + `checker` process async C++17 judging and constraint checking, and `web` serves the React SPA at `http://localhost:8080` (`${WEB_PORT:-8080}`) with a same-origin Nginx reverse proxy (`/api/* -> http://gateway:3000/*`). Set `VITE_SHOW_DEMO_ACCOUNTS=true` when building the `web` container if you want the 5 PA#3 quick-login demo buttons on `/login`. See [docs/database-plan.md](docs/database-plan.md) for the full normalized PostgreSQL 16 schema and index design.
+With Docker Compose (`docker compose up --build`), `postgres` starts first, `gateway-migrate` runs the SQL migrations (`0001`–`0004`), `gateway-seed` optionally seeds the 5 PA#3 demo accounts when `ALLOW_DEMO_SEED=true` (otherwise exits `0`), `gateway` serves the REST API (including SSE realtime submission updates), `judge-worker` + `checker` process async C++17 judging and constraint checking, and `web` serves the React SPA at `http://localhost:8080` (`${WEB_PORT:-8080}`) with a same-origin Nginx reverse proxy (`/api/* -> http://gateway:3000/*`). Set `VITE_SHOW_DEMO_ACCOUNTS=true` when building the `web` container if you want the 5 PA#3 quick-login demo buttons on `/login`. See [docs/database-plan.md](docs/database-plan.md) for the full normalized PostgreSQL 16 schema and index design.
 
 For local development with Vite connected directly to a running Gateway:
 
@@ -110,22 +110,18 @@ npm run format:check
 
 ---
 
-## 5. Security & Spending Cap Policy (Criterion 2)
+## 5. Security & Spending Policy
 
-- **Secrets:** Credentials belong in environment variables. `.env.example` contains variable names with empty values. The history scan and its limits are recorded in [PA2.md](PA2.md); a scan does not prove the absence of every possible credential.
-- **Current plan (confirmed by the team on 2026-11-11): Gemini API free tier.** The team will reconsider the plan in the future if its needs change. Moving to a paid plan is not part of this PA#2 update.
-- **Model and costs:** Gemini 3.1 Flash-Lite remains the planned model, subject to availability in the selected plan when integration is implemented. The PA#2 checker is a placeholder and the test suites make no real model calls, so their model cost is **$0**. This test cost is not a measured production cost per lab; that figure will be recorded when the pipeline is implemented.
-- **Current cost controls:** use the free plan within its provider-enforced quotas; record the account's actual plan, quota and billing restrictions as evidence without exposing credentials. The supplied screenshot verifies the displayed Free tier and Set up billing labels; numerical quotas and monetary-cap settings are not shown. A free-tier quota is not itself a configured monetary spending cap, and no $10 cap is claimed.
-- **Account evidence:** the [reviewed Google AI Studio screenshot](docs/evidence/free-tier.md) shows project LeeTKOB, a created key entry, Free tier and Set up billing. The complete API key is not visible. The evidence page states the image's limits.
-- **Future paid usage:** if the team decides to enable paid usage, first agree on an appropriate spending limit, configure the provider's actual control, and update README/AI-LOG with evidence. The class brief allows free tiers, and neither it nor the PA#2 rubric fixes a $10 amount or monthly period. See [Gemini billing](https://ai.google.dev/gemini-api/docs/billing); an alerts-only [Cloud Billing budget](https://docs.cloud.google.com/billing/docs/how-to/budgets) does not automatically cap spending.
+- **Secrets:** Credentials belong in environment variables. `.env.example` contains variable names with empty values. The Gitleaks history scan and its limits are recorded in [docs/evidence/secret-scan.md](docs/evidence/secret-scan.md); a scan does not prove the absence of every possible credential. `GEMINI_API_KEY` is scoped strictly to the internal `checker` service and is never exposed to the browser, `judge-worker`, or C++ sandbox containers.
+- **Current plan:** **Gemini API free tier** (Google AI Studio, project LeeTKOB; see [docs/evidence/free-tier.md](docs/evidence/free-tier.md)). Offline test suites (`npm run test`) use fake transports and make zero real model calls (`$0.00`).
+- **Model and measured PA#3 cost:** `gemini-3.1-flash-lite` (invoked via `gemini-3.1-flash-lite-preview`). Actual spend on Free tier is **$0.00**; estimated paid-tier equivalent measured from the committed real dev-set run is **`~$0.011 USD` per 80-submission lab** (full arithmetic in Section 7 below and [AI-LOG.md](AI-LOG.md)).
+- **Cost controls:** Application-level per-lab call cap (`CHECKER_LAB_MAX_LLM_CALLS`) and per-call timeout (`CHECKER_LLM_TIMEOUT_SEC`) safely route excess/timed-out checks to `unsure`, alongside provider Free-tier quotas. No paid billing account or configured provider monetary cap is claimed; any future switch to paid usage requires setting a deliberate spending control first. See [Gemini billing](https://ai.google.dev/gemini-api/docs/billing).
 
-## 6. PA#2 runtime boundaries
+## 6. Runtime & Security Architecture (PA#3)
 
-The submission endpoint verifies HS256 JWT signatures and expiration using `@nestjs/jwt`. Set `JWT_SECRET` to a private random value of at least 32 bytes before starting the Gateway; startup refuses a missing or short secret. Tokens must carry a nonempty `sub`, a `role` (`STUDENT`, `TA`, or `ADMIN`), and an `exp` claim. Token issuance and account management are later checkpoint work.
-
-Contract tests generate an ephemeral signing secret and signed JWTs. They inject seeded repositories through Nest's testing module; the application starts with an empty in-memory repository and imports no test fixtures. No API key is needed to run the checks.
-
-Persistence, RabbitMQ delivery, sandbox execution, and the LLM pipeline remain PA#3 work. `QUEUED` is currently the accepted submission state, not evidence of a message delivered to RabbitMQ. Idempotency is atomic for this single-process repository; deployment across processes requires durable storage and a transaction/unique constraint.
+- **Authentication & RBAC:** Gateway verifies HS256 JWT signatures and expiration via `@nestjs/jwt` (`JWT_SECRET` >= 32 bytes required at startup, no default fallback), supports student registration + refresh token rotation + logout revocation (`0003_add_refresh_tokens`), and strictly enforces `ADMIN` / `TA` / `STUDENT` class-ownership boundaries with RFC 9457 `application/problem+json` error responses.
+- **Durable persistence & async pipeline:** PostgreSQL 16 migrations (`0001`–`0004`) back users, classes, labs, FAQ-07 constraint revisions, submissions, idempotency keys, `submission_jobs` queue (`FOR UPDATE SKIP LOCKED` + `LISTEN/NOTIFY`), constraint findings, grade appeals, and audit logs. Standalone `judge-worker` executes C++17 compile+run inside ephemeral hardened Docker sandboxes and delegates Accepted submissions to `checker`. Gateway streams realtime judging updates over SSE (`GET /submissions/:id/events`).
+- **Offline test isolation:** All four canonical quality gates (`npm run lint`, `format:check`, `typecheck`, `test`) run 100% offline with zero external API keys, ephemeral JWT signing secrets, and fake LLM transports. See [PA2.md](PA2.md) for historical PA#2 milestone evidence and [PA3.md](PA3.md) for the PA#3 submission handover.
 
 ---
 
