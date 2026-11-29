@@ -395,7 +395,7 @@ For `STUDENT`, contains only caller's own submissions; for `TA`/`ADMIN`, contain
      - `evidence`: array of `{ line: int >= 1, text: non-empty string }`; required non-empty (`length >= 1`) when `decision === "VIOLATION"` (`FAQ-09`).
      - `reason`: optional string or `null` before Publish when using `configuredDeduction`; **required non-empty string** whenever overriding `configuredDeduction` (`FAQ-11`) or modifying a finding after Publish (`lab.isPublished === true`, else `400`, `FAQ-12`).
   3. Authorization (`TA` owning class or `ADMIN` → `403`) → existence of `labId` / `submissionId` / `findingId` (`404`).
-- **Persistence & Audit:** Atomically updates `constraint_findings` (`reviewStatus` → `"APPROVED_VIOLATION"` or `"DISMISSED_PASS"`) and inserts a `TA_REVIEW_FINDING` row into `audit_logs` capturing both `before_state` and `after_state` (`FAQ-10`, `FAQ-12`). On any `4xx`/`5xx` refusal, zero rows change.
+- **Persistence & Audit:** Atomically updates `constraint_findings` (`reviewStatus` → `"APPROVED_VIOLATION"` or `"DISMISSED_PASS"`) and inserts a `TA_REVIEW_FINDING` row into `audit_logs` capturing `actor_id`, timestamp, `before_state`, `after_state` (including `reviewedBy`, `reviewedAt`, `checkerModel`, and `promptVersion`), and `reason` (`FAQ-10`, `FAQ-12`). On any `4xx`/`5xx` refusal, zero rows change.
 - **Response (`200 OK`):** Updated `ConstraintFindingRecord` (Section 3.4).
 
 ### 4.6b `POST /labs/{labId}/review-queue/bulk-approve-hard-rule`
@@ -421,7 +421,7 @@ For `STUDENT`, contains only caller's own submissions; for `TA`/`ADMIN`, contain
   4. If any counted `AC` submission has `checkerStatus !== 'COMPLETED'` → `409 Conflict` (`ROLLBACK`, no mutation).
   5. Rebalance the `FAQ-10` 10% `pass` sample across counted `AC` submissions.
   6. If any finding on a counted submission has `reviewStatus === 'PENDING_REVIEW'` → `409 Conflict` (`ROLLBACK`, no mutation).
-  7. Set `labs.published_at = NOW()`, insert `PUBLISH_LAB_GRADES` into `audit_logs`, commit, and return `200 OK` (`PublishLabResponse`, Section 3.5).
+  7. Set `labs.published_at = NOW()`, insert `PUBLISH_LAB_GRADES` into `audit_logs` with `before_state` (`{ isPublished: false, publishedAt: null }`) and `after_state` snapshotting `{ isPublished: true, publishedAt, publishedBy, reviewers[], models[], promptVersions[] }` across all counted submissions in the lab, commit, and return `200 OK` (`PublishLabResponse`, Section 3.5).
 
 ---
 
