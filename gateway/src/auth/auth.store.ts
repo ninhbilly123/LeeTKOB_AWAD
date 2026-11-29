@@ -43,8 +43,17 @@ export class AuthStore {
   // --- User Lookups ---
 
   findUserByUsername(username: string): StoredUser | undefined {
-    const entry = this.users.get(username);
-    return entry ? { ...entry.user, classIds: [...entry.user.classIds] } : undefined;
+    const exact = this.users.get(username);
+    if (exact) {
+      return { ...exact.user, classIds: [...exact.user.classIds] };
+    }
+    const normalized = username.trim().toLowerCase();
+    for (const entry of this.users.values()) {
+      if (entry.user.username.toLowerCase() === normalized) {
+        return { ...entry.user, classIds: [...entry.user.classIds] };
+      }
+    }
+    return undefined;
   }
 
   findUserByEmail(email: string): StoredUser | undefined {

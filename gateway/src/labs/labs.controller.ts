@@ -135,7 +135,9 @@ export function parseCreateLabPayload(
           item.checkType === 'LLM' ||
           item.checkType === 'SEMANTIC_LLM'
         ) {
-          constraint.checkType = item.checkType as LabConstraintCheckType;
+          constraint.checkType = (
+            item.checkType === 'SEMANTIC_LLM' ? 'LLM' : item.checkType
+          ) as LabConstraintCheckType;
         }
         if (
           Array.isArray(item.banPatterns) &&

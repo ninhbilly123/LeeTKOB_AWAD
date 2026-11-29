@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { DbPoolSettings } from '../common/config';
 import { problemException } from '../common/http-problems';
 import type { KeysetCursor } from '../common/pagination';
+import { deriveConstraintMetadataFromText } from '../labs/constraint-metadata.util';
 import {
   CheckerCompletionInput,
   ClassRecord,
@@ -112,14 +113,13 @@ export function buildSubmissionJob(
   };
 }
 
-function inferConstraintCheckType(c: LabConstraint): 'HARD_RULE' | 'LLM' | 'SEMANTIC_LLM' {
-  if (c.checkType) {
-    return c.checkType;
-  }
-  if (/^\s*do\s+not\s+(?:use|call)\b/i.test(c.text)) {
-    return 'HARD_RULE';
-  }
-  return 'LLM';
+function resolveConstraintPersistenceMeta(c: LabConstraint): {
+  checkType: 'HARD_RULE' | 'LLM';
+  banPatterns: string[];
+} {
+  // Proposal §2.1 single source of truth: derive HARD_RULE & banPatterns directly from constraint_text
+  // so DB metadata always matches Python Checker (checker/src/hard_rules.py).
+  return deriveConstraintMetadataFromText(c.text);
 }
 
 @Injectable()
@@ -206,8 +206,8 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
 
   async findUserByUsername(username: string): Promise<StoredUser | undefined> {
     const res = await this.requirePool().query(
-      'SELECT * FROM users WHERE username = $1 AND is_active = TRUE',
-      [username],
+      'SELECT * FROM users WHERE LOWER(username) = LOWER($1) AND is_active = TRUE',
+      [username.trim()],
     );
     const row = res.rows[0];
     if (!row) {
@@ -559,7 +559,7 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
           FROM labs l2
           WHERE l2.class_id = c.id) AS lab_count
        FROM classes c
-       WHERE c.invite_code IS NOT NULL AND LOWER(c.invite_code) = LOWER($1)
+       WHERE c.invite_code IS NOT NULL AND UPPER(c.invite_code) = UPPER($1)
        LIMIT 1`,
       [inviteCode.trim()],
     );
@@ -642,7 +642,14 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
       await client.query(
         `INSERT INTO classes (id, code, name, term, invite_code, created_by)
          VALUES ($1, $2, $3, $4, $5, $6)`,
-        [cls.id, cls.code, cls.name, cls.term, cls.inviteCode ?? null, cls.createdBy],
+        [
+          cls.id,
+          cls.code.trim(),
+          cls.name.trim(),
+          cls.term.trim(),
+          cls.inviteCode ? cls.inviteCode.trim().toUpperCase() : null,
+          cls.createdBy,
+        ],
       );
       for (const taId of taIds) {
         await client.query(
@@ -774,9 +781,12 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
 
       if (lab.testCases) {
         const retainedTcIds: string[] = [];
+        const tcPrefix = `tc_${lab.id}_`;
         for (let idx = 0; idx < lab.testCases.length; idx += 1) {
           const tc = lab.testCases[idx];
-          const tcId = tc.id || `tc_${lab.id}_${idx + 1}`;
+          const rawTcId = (tc.id ?? '').trim() || String(idx + 1);
+          // Scope primary key by lab.id so two labs submitting 'tc_1' never overwrite each other
+          const tcId = rawTcId.startsWith(tcPrefix) ? rawTcId : `${tcPrefix}${rawTcId}`;
           retainedTcIds.push(tcId);
           await client.query(
             `INSERT INTO lab_test_cases (id, lab_id, ordinal, is_hidden, input, expected_output)
@@ -812,6 +822,7 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
           const c = lab.constraints[idx];
           const code = (c.code ?? c.id).trim();
           const rowId = `con_${lab.id}_${code}`;
+          const derivedMeta = resolveConstraintPersistenceMeta(c);
           retainedConIds.push(rowId);
           await client.query(
             `INSERT INTO lab_constraints (
@@ -829,9 +840,9 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
               rowId,
               lab.id,
               code,
-              inferConstraintCheckType(c),
+              derivedMeta.checkType,
               c.text,
-              JSON.stringify(c.banPatterns ?? []),
+              JSON.stringify(derivedMeta.banPatterns),
               pointsToCentipoints(c.deduction),
               idx + 1,
             ],
@@ -1376,18 +1387,30 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
   }
 
   async requeueStaleJobs(staleAfterSeconds = 120): Promise<number> {
-    const res = await this.requirePool().query(
-      `UPDATE submission_jobs
-       SET status = CASE WHEN attempts >= max_attempts THEN 'FAILED' ELSE 'PENDING' END,
-           locked_by = NULL,
-           locked_at = NULL,
-           last_error = COALESCE(last_error, 'Worker lease expired before completion'),
-           updated_at = NOW()
-       WHERE status = 'PROCESSING'
-         AND locked_at < NOW() - ($1 * INTERVAL '1 second')`,
+    const res = await this.requirePool().query<{ affected_count: string | number }>(
+      `WITH updated_jobs AS (
+         UPDATE submission_jobs
+         SET status = CASE WHEN attempts >= max_attempts THEN 'FAILED' ELSE 'PENDING' END,
+             locked_by = NULL,
+             locked_at = NULL,
+             last_error = COALESCE(last_error, 'Worker lease expired before completion'),
+             updated_at = NOW()
+         WHERE status = 'PROCESSING'
+           AND locked_at < NOW() - ($1 * INTERVAL '1 second')
+         RETURNING id, submission_id, stage, status
+       ),
+       failed_subs AS (
+         UPDATE submissions
+         SET pipeline_status = 'JUDGE_ERROR'
+         WHERE id IN (
+           SELECT submission_id FROM updated_jobs WHERE status = 'FAILED' AND stage = 'JUDGE'
+         )
+           AND pipeline_status <> 'COMPLETED'
+       )
+       SELECT COUNT(*)::int AS affected_count FROM updated_jobs`,
       [staleAfterSeconds],
     );
-    return res.rowCount ?? 0;
+    return Number(res.rows[0]?.affected_count ?? res.rowCount ?? 0);
   }
 
   async recordJobFailure(
@@ -1530,8 +1553,8 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
       if (input.overallVerdict === 'AC') {
         await client.query(
           `UPDATE submission_jobs
-           SET stage = 'CHECK', status = 'PENDING', locked_by = NULL, locked_at = NULL,
-               available_at = NOW(), updated_at = NOW()
+           SET stage = 'CHECK', status = 'PENDING', attempts = 0, locked_by = NULL, locked_at = NULL,
+               last_error = NULL, available_at = NOW(), updated_at = NOW()
            WHERE submission_id = $1`,
           [input.submissionId],
         );
@@ -1596,8 +1619,14 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
              unsure_reason = EXCLUDED.unsure_reason,
              evidence = EXCLUDED.evidence,
              reason = EXCLUDED.reason,
-             is_sampled_pass = EXCLUDED.is_sampled_pass,
-             review_status = EXCLUDED.review_status`,
+             is_sampled_pass = CASE
+               WHEN constraint_findings.ta_decision IS NOT NULL THEN constraint_findings.is_sampled_pass
+               ELSE EXCLUDED.is_sampled_pass
+             END,
+             review_status = CASE
+               WHEN constraint_findings.ta_decision IS NOT NULL THEN constraint_findings.review_status
+               ELSE EXCLUDED.review_status
+             END`,
           [
             `fnd_${randomUUID()}`,
             input.submissionId,

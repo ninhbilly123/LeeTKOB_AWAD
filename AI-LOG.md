@@ -740,3 +740,27 @@ Team Members:
 - **Changed**: Constrained the review grids and form controls to the available width, wrapped long evidence, stacked decision inputs on narrow screens, and kept mobile navigation controls at their intended breakpoints.
 - **Rejected**: Hiding overflow at the page level, which would also hide review controls.
 - **Validation**: Chrome verified TA and Admin review with demo data at widths from 320px to 1907px, including long evidence and source lines. The production Web build and all four quality gates passed, including 186 tests.
+
+---
+
+## 2026-11-29 — Full 16-Table PostgreSQL Audit, Real Bug Fixes, Migration 0002 & `.env.example` Cleanup
+
+- **Tool**: Antigravity.
+- **Asked for**: Audit all 16 PostgreSQL tables against live source code (`gateway/`, `judge/`, `checker/`, `web/`), confirm Proposal §2.1 constraint ownership (`constraint_text` single source of truth), and execute the approved remediation plan (Đợt 1 + Đợt 2 + Đợt 3) on a new branch from `main`.
+- **Kept**: Python Checker strictly unchanged (`{ id, text }` only per Proposal §2.1, zero bytes changed in `checker/`, `leetkob-eval/`, or `leetkob-eval-team/`), `0001_init_pa3_schema` untouched (expand-migrate-contract), and non-breaking PA#3 columns/tables preserved.
+- **Changed**:
+  - **Gateway & Judge Bug Fixes (`gateway/`, `judge/`):**
+    - Scoped `lab_test_cases.id` with `lab.id` prefix in `PostgresPersistence.saveLab` (`tc_<labId>_<tcId>`) so two labs submitting `tc_1`/`tc_2` never overwrite each other on PostgreSQL.
+    - Added `gateway/src/labs/constraint-metadata.util.ts` to derive `check_type` (`HARD_RULE` | `LLM`) and `ban_patterns` directly from `constraint_text` (`Do not use/call ... \`...\``) on Postgres save (matching `checker/src/hard_rules.py` per Proposal §2.1) and canonicalize `'SEMANTIC_LLM' -> 'LLM'`.
+    - Normalized case-insensitive `username` and `invite_code` lookups (`LOWER(username)` / `UPPER(invite_code)`).
+    - Fixed `submission_jobs` lifecycle in both `gateway/src/persistence/postgres.store.ts` and `judge/src/queue/job-store.ts`: reset `attempts = 0` & `last_error = NULL` on `JUDGE -> CHECK` transition, and atomically mark `submissions.pipeline_status = 'JUDGE_ERROR'` when stale `JUDGE` jobs exhaust `max_attempts` in `requeueStaleJobs`.
+    - Fixed `PostgresPersistence.recordCheckerResult` `ON CONFLICT` clause to preserve `review_status`/`is_sampled_pass` whenever `ta_decision IS NOT NULL`.
+  - **Migration `0002_harden_schema_and_indexes` (`gateway/migrations/`):**
+    - Added `0002_harden_schema_and_indexes.up.sql` and `.down.sql` (`SET lock_timeout = '2s';`) with case-insensitive unique indexes (`uniq_users_username_lower`, `uniq_users_email_lower`, `uniq_classes_invite_code_upper`), 8 missing hot/query indexes (`idx_users_role_cursor`, `idx_enrollments_class_active`, `idx_constraint_revisions_lab`, `idx_submissions_lab_submitted`, `idx_jobs_stale_processing`, `idx_model_call_logs_lab`, `idx_audit_logs_lab_created`, `idx_audit_logs_submission`), `class_enrollments.dropped_at` + `DEFAULT 'ACTIVE'`, composite `ON DELETE RESTRICT` audit FK on `lab_constraint_revisions`, and stricter `CHECK` invariants; updated `assertMigrationsApplied` in `migrations.ts` to verify both `0001` and `0002` sequentially.
+  - **Environment Template & Tests:**
+    - Cleaned `.env.example` to remove unused Redis, RabbitMQ, and Garage S3 variables so it matches `docker-compose.yml` 100%.
+    - Updated the user-approved 2-migration lifecycle check in `gateway/test/database-hardening.spec.ts` and added 6 new tests in `gateway/test/db-hardening-migration-0002.spec.ts` and `judge/test/job-store-hardening.spec.ts`.
+- **Rejected**: Modifying `checker/src/` to pass `banPatterns` (would diverge from Proposal §2.1 single-source-of-truth & eval CLI), editing `0001_init_pa3_schema.up.sql` in place, or dropping backward-compatible PA#3 columns.
+- **Validation**:
+  - Verified live PostgreSQL 16 migration lifecycle (`0001 → 0002 → db:seed:demo → db:migrate:down (0002) → db:migrate (0002)`) in an isolated temporary database (`0` SQL errors).
+  - `npm run lint` (PASSED), `npm run format:check` (PASSED), `npm run typecheck` (PASSED — TS + `mypy` 17 files), `npm run test` (**192/192 passed**: Gateway Jest 14 suites / 114 tests, Web Vitest 4 files / 20 tests, Judge Jest 5 suites / 21 tests, Checker Pytest 37 tests), `npm run test:e2e --workspace=gateway` (1/1 passed), `npm run build` for `gateway`, `web`, and `judge` (all PASSED), and `docker compose config --quiet` (OK).
