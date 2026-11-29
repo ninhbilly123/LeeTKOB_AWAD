@@ -869,3 +869,21 @@ Team Members:
 - **Validation**:
   - **4 Offline Quality Gates + Builds:** `npm run lint` (PASSED), `npm run format:check` (PASSED), `npm run typecheck` (PASSED), `npm run test` (**218/218 passed**: Gateway 17 suites / 119 tests, Web 6 files / 26 tests, Judge 6 suites / 26 tests, Checker 47 tests), `npm run build` for `gateway` & `web` (PASSED).
   - **Live Docker Compose + Playwright (`http://127.0.0.1:8080`):** Rebuilt `gateway` & `web` containers, logged in as `student1`, opened `PA#3 E2E Sort-Merge`, clicked **"Xem lại mã nguồn đã nộp"**, and verified live `<dialog open closedby="any">` rendered all 15 C++17 lines from PostgreSQL (`0` horizontal overflow) and closed cleanly.
+
+---
+
+## 2026-11-29 — Publish & TA Review Audit Log Metadata Snapshot (`feat/publish-audit-metadata`)
+
+- **Tool**: Antigravity (Contract First + Live PostgreSQL E2E verification).
+- **Asked for**: Snapshot reviewer identity, timestamp, checker model(s), and prompt version(s) directly inside `audit_logs.after_state` for `PUBLISH_LAB_GRADES` and `TA_REVIEW_FINDING` without requiring joins or schema migrations.
+- **Kept**: Zero edits to existing test files, zero database migrations (reusing existing `audit_logs.before_state`/`after_state` `JSONB` columns), and strict single-transaction + state-idempotent Publish behavior.
+- **Changed**:
+  - **Contract (`docs/contract/reviews-and-results.md`):** Documented `PUBLISH_LAB_GRADES` audit snapshot (`{ isPublished: true, publishedAt, publishedBy, reviewers[], models[], promptVersions[] }`) and `TA_REVIEW_FINDING` audit metadata (`reviewedBy`, `reviewedAt`, `checkerModel`, `promptVersion`).
+  - **Gateway Persistence (`gateway/src/persistence/postgres.store.ts`, `gateway/src/submissions/submissions.store.ts`):**
+    - In `publishLabAtomic` (PostgreSQL transaction under `FOR UPDATE`) and `publishLabAsync` (in-memory), aggregated distinct sorted `reviewers`, `models`, and `promptVersions` across counted submissions and `model_call_logs`, recording both `before_state` and enriched `after_state` on `PUBLISH_LAB_GRADES`.
+    - In single finding review and bulk `HARD_RULE` approval, recorded `reviewedBy`, `reviewedAt`, `checkerModel`, and `promptVersion` in `TA_REVIEW_FINDING` `after_state`.
+  - **New Test:** Added `gateway/test/publish-audit-metadata.spec.ts` verifying single review, bulk `HARD_RULE` review, Publish metadata snapshot, and idempotent replay (`0` duplicate audit rows).
+- **Rejected**: Adding new SQL columns/migrations when existing `audit_logs.after_state` (`JSONB`) cleanly stores versioned metadata snapshots.
+- **Validation**:
+  - **4 Offline Quality Gates + Build:** `npm run lint` (PASSED), `npm run format:check` (PASSED), `npm run typecheck` (PASSED), `npm run test` (**219/219 passed**: Gateway 18 suites / 120 tests, Web 6 files / 26 tests, Judge 6 suites / 26 tests, Checker 47 tests), `npm run build --workspace=gateway` (PASSED).
+  - **Live Docker Compose + PostgreSQL (`e2e-pa3-flow.mjs` with real Gemini API):** Verified `ALL PA#3 FULL-STACK E2E CHECKS PASSED!` and confirmed live `audit_logs` rows directly in PostgreSQL (`PUBLISH_LAB_GRADES` contains `{"models":["gemini-3.1-flash-lite"],"reviewers":["usr_ta_01"],"isPublished":true,"publishedAt":"...","publishedBy":"usr_ta_01","promptVersions":["v1"]}` and `TA_REVIEW_FINDING` contains `checkerModel`, `promptVersion`, `reviewedBy`, `reviewedAt`).
