@@ -200,6 +200,23 @@ export class SubmissionStore {
       );
     }
 
+    const reviewerSet = new Set<string>();
+    const modelSet = new Set<string>();
+    const promptVersionSet = new Set<string>();
+    for (const sub of countingSubs) {
+      if (sub.checkerModel && sub.checkerModel.trim().length > 0) {
+        modelSet.add(sub.checkerModel.trim());
+      }
+      if (sub.promptVersion && sub.promptVersion.trim().length > 0) {
+        promptVersionSet.add(sub.promptVersion.trim());
+      }
+      for (const f of this.findings.get(sub.id) ?? []) {
+        if (f.reviewedBy && f.reviewedBy.trim().length > 0) {
+          reviewerSet.add(f.reviewedBy.trim());
+        }
+      }
+    }
+
     const publishedAt = new Date(nowMs).toISOString();
     this.labsStore.saveLab({
       ...lab,
@@ -213,7 +230,14 @@ export class SubmissionStore {
       actorId,
       action: 'PUBLISH_LAB_GRADES',
       beforeState: { isPublished: false, publishedAt: null },
-      afterState: { isPublished: true, publishedAt },
+      afterState: {
+        isPublished: true,
+        publishedAt,
+        publishedBy: actorId,
+        reviewers: [...reviewerSet].sort(),
+        models: [...modelSet].sort(),
+        promptVersions: [...promptVersionSet].sort(),
+      },
       reason: null,
       createdAt: publishedAt,
     });
@@ -393,9 +417,10 @@ export class SubmissionStore {
 
     const sub = this.submissions.get(input.submissionId);
     if (sub) {
+      const firstCall = input.callLogs?.[0];
       sub.checkerStatus = 'COMPLETED';
-      sub.checkerModel = input.model ?? null;
-      sub.promptVersion = input.promptVersion ?? null;
+      sub.checkerModel = input.model ?? firstCall?.model ?? null;
+      sub.promptVersion = input.promptVersion ?? firstCall?.promptVersion ?? null;
       sub.checkedAt = input.checkedAt ?? new Date().toISOString();
     }
     this.rebalanceLabPassSampleInMemory(input.labId);
@@ -462,6 +487,7 @@ export class SubmissionStore {
     target.reviewedBy = input.actorId;
     target.reviewedAt = reviewedAt;
 
+    const reviewedSub = this.submissions.get(input.submissionId);
     this.auditLogs.push({
       id: `aud_${randomUUID()}`,
       labId: input.labId,
@@ -474,6 +500,10 @@ export class SubmissionStore {
         reviewStatus: target.reviewStatus,
         decision: target.taDecision,
         deduction: target.taDeduction,
+        reviewedBy: input.actorId,
+        reviewedAt,
+        checkerModel: reviewedSub?.checkerModel ?? null,
+        promptVersion: reviewedSub?.promptVersion ?? null,
       },
       reason: target.taReason,
       createdAt: reviewedAt,
@@ -547,6 +577,10 @@ export class SubmissionStore {
             decision: f.taDecision,
             deduction: f.taDeduction,
             bulkHardRule: true,
+            reviewedBy: actorId,
+            reviewedAt,
+            checkerModel: sub.checkerModel ?? null,
+            promptVersion: sub.promptVersion ?? null,
           },
           reason: effectiveReason,
           createdAt: reviewedAt,
