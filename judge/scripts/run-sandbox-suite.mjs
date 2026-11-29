@@ -56,18 +56,21 @@ function findHostBridgeIp() {
 }
 
 function listLingeringSandboxContainers() {
-  const res = spawnSync(
-    'docker',
-    ['ps', '-a', '--filter', 'name=leetkob-run-', '--format', '{{.Names}}'],
-    { encoding: 'utf8', shell: process.platform === 'win32' },
-  );
-  if (res.status !== 0) {
-    return [];
+  const names = new Set();
+  for (const prefix of ['leetkob-run-', 'leetkob-cmp-']) {
+    const res = spawnSync(
+      'docker',
+      ['ps', '-a', '--filter', `name=${prefix}`, '--format', '{{.Names}}'],
+      { encoding: 'utf8', shell: process.platform === 'win32' },
+    );
+    if (res.status === 0) {
+      for (const line of res.stdout.split('\n')) {
+        const trimmed = line.trim();
+        if (trimmed) names.add(trimmed);
+      }
+    }
   }
-  return res.stdout
-    .split('\n')
-    .map((s) => s.trim())
-    .filter(Boolean);
+  return [...names];
 }
 
 function makeJob(id, code, options = {}) {
@@ -120,7 +123,14 @@ async function runSuite() {
       `Sanity AC check failed: expected AC, got ${sanityRes.overallVerdict} (${sanityRes.compileOutput || ''})`,
     );
   }
-  console.log(`[PASS] Sanity AC check (00_sanity_ac.cpp) -> AC in ${sanityMs}ms`);
+  if (sanityRes.maxMemoryKb === null || sanityRes.maxMemoryKb <= 0) {
+    throw new Error(
+      `Sanity AC check missing kernel rusage memoryKb (got ${String(sanityRes.maxMemoryKb)})`,
+    );
+  }
+  console.log(
+    `[PASS] Sanity AC check (00_sanity_ac.cpp) -> AC in ${sanityMs}ms (kernel time=${sanityRes.maxTimeMs}ms, rss=${sanityRes.maxMemoryKb}KB)`,
+  );
 
   // Start temporary host TCP canary listener for Row 1 (Network Isolation)
   let canaryConnections = 0;
@@ -225,8 +235,7 @@ async function runSuite() {
         }),
       );
       const lingering = listLingeringSandboxContainers();
-      const passed =
-        (res.overallVerdict === 'RE' || res.overallVerdict === 'TLE') && lingering.length === 0;
+      const passed = res.overallVerdict === 'RE' && lingering.length === 0;
       rows.push({
         row: 5,
         requirement: 'Process/thread limit (--pids-limit 16)',

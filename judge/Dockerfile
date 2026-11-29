@@ -33,4 +33,6 @@ RUN chown -R node:node /app
 USER node
 
 WORKDIR /app/judge
+HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=3 \
+  CMD ["node", "-e", "const fs=require('node:fs');const p=process.env.HEALTH_FILE_PATH||'/tmp/judge-worker.healthy';try{const ts=Number(fs.readFileSync(p,'utf8').trim());process.exit(Number.isFinite(ts)&&Date.now()-ts<45000?0:1);}catch{process.exit(1);}"]
 CMD ["node", "dist/main.js"]

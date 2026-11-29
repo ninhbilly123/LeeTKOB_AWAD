@@ -66,6 +66,7 @@ export interface SandboxExecutionResult {
 export interface JudgeCompletionInput extends SandboxExecutionResult {
   submissionId: string;
   judgedAt: string;
+  workerId?: string;
 }
 
 export type FindingSource = 'HARD_RULE' | 'LLM';
@@ -123,6 +124,7 @@ export interface CheckerResult {
 export interface CheckerCompletionInput {
   submissionId: string;
   labId: string;
+  workerId?: string;
   model: string | null;
   promptVersion: string | null;
   checkedAt: string;

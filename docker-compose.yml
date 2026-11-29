@@ -187,8 +187,21 @@ services:
       CHECKER_URL: ${CHECKER_URL:-http://checker:8000}
       CHECKER_TIMEOUT_MS: ${CHECKER_TIMEOUT_MS:-35000}
       WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-1000}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
       STALE_JOB_AFTER_SEC: ${STALE_JOB_AFTER_SEC:-120}
       MAX_LLM_CALLS_PER_LAB: ${MAX_LLM_CALLS_PER_LAB:-200}
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "const fs=require('node:fs');const p=process.env.HEALTH_FILE_PATH||'/tmp/judge-worker.healthy';try{const ts=Number(fs.readFileSync(p,'utf8').trim());process.exit(Number.isFinite(ts)&&Date.now()-ts<45000?0:1);}catch{process.exit(1);}",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
 
 networks:
   sandbox_ctrl:

@@ -28,6 +28,7 @@ export interface PgPoolLike {
 
 export interface WorkerJobStore {
   claimNextJob(workerId: string, stage: SubmissionJobStage): Promise<SubmissionJob | null>;
+  renewJobLease?(jobId: string, workerId: string): Promise<boolean>;
   recordJudgeResult(input: JudgeCompletionInput): Promise<void>;
   recordCheckerResult(input: CheckerCompletionInput): Promise<void>;
   recordJobFailure(
@@ -35,9 +36,11 @@ export interface WorkerJobStore {
     submissionId: string,
     errorMessage: string,
     backoffSeconds: number,
+    workerId?: string,
   ): Promise<'RETRYING' | 'FAILED'>;
   requeueStaleJobs(staleAfterSeconds: number): Promise<number>;
   countLabModelCalls(labId: string): Promise<number>;
+  ping?(): Promise<boolean>;
   startListening(onNotify: () => void): Promise<void>;
   close(): Promise<void>;
 }
@@ -164,6 +167,25 @@ export class PostgresJobStore implements WorkerJobStore {
     }
   }
 
+  async ping(): Promise<boolean> {
+    try {
+      await this.pool.query('SELECT 1');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async renewJobLease(jobId: string, workerId: string): Promise<boolean> {
+    const res = await this.pool.query(
+      `UPDATE submission_jobs
+       SET locked_at = NOW(), updated_at = NOW()
+       WHERE id = $1 AND status = 'PROCESSING' AND locked_by = $2`,
+      [jobId, workerId],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
   async claimNextJob(workerId: string, stage: SubmissionJobStage): Promise<SubmissionJob | null> {
     const client = await this.pool.connect();
     try {
@@ -251,10 +273,80 @@ export class PostgresJobStore implements WorkerJobStore {
     );
   }
 
+  private async materializeFailedCheckFindings(
+    client: PgClientLike,
+    submissionId: string,
+    reasonMessage: string,
+  ): Promise<void> {
+    const subRes = await client.query<{ lab_id: string }>(
+      'SELECT lab_id FROM submissions WHERE id = $1',
+      [submissionId],
+    );
+    const labId = subRes.rows[0]?.lab_id ? String(subRes.rows[0].lab_id) : null;
+    if (labId) {
+      const conRes = await client.query<{ id: string; constraint_code: string }>(
+        'SELECT id, constraint_code FROM lab_constraints WHERE lab_id = $1',
+        [labId],
+      );
+      for (const row of conRes.rows) {
+        await client.query(
+          `INSERT INTO constraint_findings (
+             id, submission_id, lab_id, constraint_id, constraint_code, source, verdict,
+             unsure_reason, evidence, reason, is_sampled_pass, review_status
+           ) VALUES ($1, $2, $3, $4, $5, 'LLM', 'unsure', 'PROVIDER_ERROR', '[]'::jsonb, $6, FALSE, 'PENDING_REVIEW')
+           ON CONFLICT (submission_id, constraint_id) DO UPDATE SET
+             verdict = CASE WHEN constraint_findings.ta_decision IS NOT NULL THEN constraint_findings.verdict ELSE EXCLUDED.verdict END,
+             unsure_reason = CASE WHEN constraint_findings.ta_decision IS NOT NULL THEN constraint_findings.unsure_reason ELSE EXCLUDED.unsure_reason END,
+             reason = CASE WHEN constraint_findings.ta_decision IS NOT NULL THEN constraint_findings.reason ELSE EXCLUDED.reason END,
+             review_status = CASE WHEN constraint_findings.ta_decision IS NOT NULL THEN constraint_findings.review_status ELSE EXCLUDED.review_status END`,
+          [
+            `fnd_${randomUUID()}`,
+            submissionId,
+            labId,
+            String(row.id),
+            String(row.constraint_code),
+            reasonMessage,
+          ],
+        );
+      }
+    }
+    await client.query(
+      `UPDATE submissions
+       SET checker_status = 'COMPLETED',
+           checked_at = COALESCE(checked_at, NOW())
+       WHERE id = $1 AND checker_status = 'PENDING'`,
+      [submissionId],
+    );
+  }
+
   async recordJudgeResult(input: JudgeCompletionInput): Promise<void> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+
+      // Fencing check when workerId is supplied: refuse stale writes from reclaimed/expired leases
+      if (input.workerId) {
+        const jobUpdateRes =
+          input.overallVerdict === 'AC'
+            ? await client.query(
+                `UPDATE submission_jobs
+                 SET stage = 'CHECK', status = 'PENDING', attempts = 0, locked_by = NULL, locked_at = NULL,
+                     last_error = NULL, available_at = NOW(), updated_at = NOW()
+                 WHERE submission_id = $1 AND stage = 'JUDGE' AND status = 'PROCESSING' AND locked_by = $2`,
+                [input.submissionId, input.workerId],
+              )
+            : await client.query(
+                `UPDATE submission_jobs
+                 SET status = 'DONE', locked_by = NULL, locked_at = NULL, updated_at = NOW()
+                 WHERE submission_id = $1 AND stage = 'JUDGE' AND status = 'PROCESSING' AND locked_by = $2`,
+                [input.submissionId, input.workerId],
+              );
+        if ((jobUpdateRes.rowCount ?? 0) === 0) {
+          await client.query('ROLLBACK');
+          return;
+        }
+      }
+
       const passedTests = input.testResults.filter((t) => t.verdict === 'AC').length;
       const totalTests = input.testResults.length;
       const nextCheckerStatus = input.overallVerdict === 'AC' ? 'PENDING' : 'NOT_APPLICABLE';
@@ -302,21 +394,25 @@ export class PostgresJobStore implements WorkerJobStore {
       );
 
       if (input.overallVerdict === 'AC') {
-        await client.query(
-          `UPDATE submission_jobs
-           SET stage = 'CHECK', status = 'PENDING', attempts = 0, locked_by = NULL, locked_at = NULL,
-               last_error = NULL, available_at = NOW(), updated_at = NOW()
-           WHERE submission_id = $1`,
-          [input.submissionId],
-        );
+        if (!input.workerId) {
+          await client.query(
+            `UPDATE submission_jobs
+             SET stage = 'CHECK', status = 'PENDING', attempts = 0, locked_by = NULL, locked_at = NULL,
+                 last_error = NULL, available_at = NOW(), updated_at = NOW()
+             WHERE submission_id = $1 AND stage = 'JUDGE' AND status <> 'DONE'`,
+            [input.submissionId],
+          );
+        }
         await client.query("SELECT pg_notify('submission_jobs_ready', $1)", [input.submissionId]);
       } else {
-        await client.query(
-          `UPDATE submission_jobs
-           SET status = 'DONE', locked_by = NULL, locked_at = NULL, updated_at = NOW()
-           WHERE submission_id = $1`,
-          [input.submissionId],
-        );
+        if (!input.workerId) {
+          await client.query(
+            `UPDATE submission_jobs
+             SET status = 'DONE', locked_by = NULL, locked_at = NULL, updated_at = NOW()
+             WHERE submission_id = $1 AND stage = 'JUDGE'`,
+            [input.submissionId],
+          );
+        }
         const labId = subRes.rows[0]?.lab_id ? String(subRes.rows[0].lab_id) : null;
         if (labId) {
           await this.rebalanceLabPassSample(client, labId);
@@ -340,6 +436,20 @@ export class PostgresJobStore implements WorkerJobStore {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+
+      if (input.workerId) {
+        const jobDoneRes = await client.query(
+          `UPDATE submission_jobs
+           SET status = 'DONE', locked_by = NULL, locked_at = NULL, updated_at = NOW()
+           WHERE submission_id = $1 AND stage = 'CHECK' AND status = 'PROCESSING' AND locked_by = $2`,
+          [input.submissionId, input.workerId],
+        );
+        if ((jobDoneRes.rowCount ?? 0) === 0) {
+          await client.query('ROLLBACK');
+          return;
+        }
+      }
+
       const conRes = await client.query<{ id: string; constraint_code: string }>(
         'SELECT id, constraint_code FROM lab_constraints WHERE lab_id = $1',
         [input.labId],
@@ -440,10 +550,12 @@ export class PostgresJobStore implements WorkerJobStore {
          WHERE id = $1`,
         [input.submissionId, input.model, input.promptVersion, input.checkedAt],
       );
-      await client.query(
-        "UPDATE submission_jobs SET status = 'DONE', locked_by = NULL, locked_at = NULL, updated_at = NOW() WHERE submission_id = $1",
-        [input.submissionId],
-      );
+      if (!input.workerId) {
+        await client.query(
+          "UPDATE submission_jobs SET status = 'DONE', locked_by = NULL, locked_at = NULL, updated_at = NOW() WHERE submission_id = $1",
+          [input.submissionId],
+        );
+      }
 
       await client.query('COMMIT');
     } catch (err) {
@@ -463,31 +575,61 @@ export class PostgresJobStore implements WorkerJobStore {
     submissionId: string,
     errorMessage: string,
     backoffSeconds: number,
+    workerId?: string,
   ): Promise<'RETRYING' | 'FAILED'> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      const res = await client.query<{ status: string }>(
-        `UPDATE submission_jobs
-         SET status = CASE WHEN attempts >= max_attempts THEN 'FAILED' ELSE 'PENDING' END,
-             available_at = CASE
-               WHEN attempts >= max_attempts THEN available_at
-               ELSE NOW() + ($3 * INTERVAL '1 second')
-             END,
-             locked_by = NULL,
-             locked_at = NULL,
-             last_error = $2,
-             updated_at = NOW()
-         WHERE id = $1
-         RETURNING status`,
-        [jobId, errorMessage, backoffSeconds],
-      );
-      const nextStatus = res.rows[0]?.status === 'FAILED' ? 'FAILED' : 'RETRYING';
+      const res = workerId
+        ? await client.query<{ status: string; stage?: string }>(
+            `UPDATE submission_jobs
+             SET status = CASE WHEN attempts >= max_attempts THEN 'FAILED' ELSE 'PENDING' END,
+                 available_at = CASE
+                   WHEN attempts >= max_attempts THEN available_at
+                   ELSE NOW() + ($3 * INTERVAL '1 second')
+                 END,
+                 locked_by = NULL,
+                 locked_at = NULL,
+                 last_error = $2,
+                 updated_at = NOW()
+             WHERE id = $1 AND status = 'PROCESSING' AND locked_by = $4
+             RETURNING status, stage`,
+            [jobId, errorMessage, backoffSeconds, workerId],
+          )
+        : await client.query<{ status: string; stage?: string }>(
+            `UPDATE submission_jobs
+             SET status = CASE WHEN attempts >= max_attempts THEN 'FAILED' ELSE 'PENDING' END,
+                 available_at = CASE
+                   WHEN attempts >= max_attempts THEN available_at
+                   ELSE NOW() + ($3 * INTERVAL '1 second')
+                 END,
+                 locked_by = NULL,
+                 locked_at = NULL,
+                 last_error = $2,
+                 updated_at = NOW()
+             WHERE id = $1
+             RETURNING status, stage`,
+            [jobId, errorMessage, backoffSeconds],
+          );
+      if (workerId && res.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return 'RETRYING';
+      }
+      const row = res.rows[0];
+      const nextStatus = row?.status === 'FAILED' ? 'FAILED' : 'RETRYING';
       if (nextStatus === 'FAILED') {
-        await client.query(
-          "UPDATE submissions SET pipeline_status = 'JUDGE_ERROR' WHERE id = $1 AND pipeline_status <> 'COMPLETED'",
-          [submissionId],
-        );
+        if (row?.stage === 'CHECK') {
+          await this.materializeFailedCheckFindings(
+            client,
+            submissionId,
+            `Checker stage failed after retries (${errorMessage}); routed to TA manual review.`,
+          );
+        } else {
+          await client.query(
+            "UPDATE submissions SET pipeline_status = 'JUDGE_ERROR' WHERE id = $1 AND pipeline_status <> 'COMPLETED'",
+            [submissionId],
+          );
+        }
       }
       await client.query('COMMIT');
       return nextStatus;
@@ -514,7 +656,7 @@ export class PostgresJobStore implements WorkerJobStore {
              updated_at = NOW()
          WHERE status = 'PROCESSING'
            AND locked_at < NOW() - ($1 * INTERVAL '1 second')
-         RETURNING id, submission_id, stage, status
+         RETURNING id, submission_id, lab_id, stage, status
        ),
        failed_subs AS (
          UPDATE submissions
@@ -523,6 +665,42 @@ export class PostgresJobStore implements WorkerJobStore {
            SELECT submission_id FROM updated_jobs WHERE status = 'FAILED' AND stage = 'JUDGE'
          )
            AND pipeline_status <> 'COMPLETED'
+       ),
+       failed_check_findings AS (
+         INSERT INTO constraint_findings (
+           id, submission_id, lab_id, constraint_id, constraint_code, source, verdict,
+           unsure_reason, evidence, reason, is_sampled_pass, review_status
+         )
+         SELECT
+           'fnd_' || md5(uj.submission_id || ':' || lc.id),
+           uj.submission_id,
+           uj.lab_id,
+           lc.id,
+           lc.constraint_code,
+           'LLM',
+           'unsure',
+           'PROVIDER_ERROR',
+           '[]'::jsonb,
+           'Checker job exceeded maximum worker attempts; routed to TA manual review.',
+           FALSE,
+           'PENDING_REVIEW'
+         FROM updated_jobs uj
+         INNER JOIN lab_constraints lc ON lc.lab_id = uj.lab_id
+         WHERE uj.status = 'FAILED' AND uj.stage = 'CHECK'
+         ON CONFLICT (submission_id, constraint_id) DO UPDATE SET
+           verdict = CASE WHEN constraint_findings.ta_decision IS NOT NULL THEN constraint_findings.verdict ELSE EXCLUDED.verdict END,
+           unsure_reason = CASE WHEN constraint_findings.ta_decision IS NOT NULL THEN constraint_findings.unsure_reason ELSE EXCLUDED.unsure_reason END,
+           reason = CASE WHEN constraint_findings.ta_decision IS NOT NULL THEN constraint_findings.reason ELSE EXCLUDED.reason END,
+           review_status = CASE WHEN constraint_findings.ta_decision IS NOT NULL THEN constraint_findings.review_status ELSE EXCLUDED.review_status END
+       ),
+       failed_check_subs AS (
+         UPDATE submissions
+         SET checker_status = 'COMPLETED',
+             checked_at = COALESCE(checked_at, NOW())
+         WHERE id IN (
+           SELECT submission_id FROM updated_jobs WHERE status = 'FAILED' AND stage = 'CHECK'
+         )
+           AND checker_status = 'PENDING'
        )
        SELECT COUNT(*)::int AS affected_count FROM updated_jobs`,
       [staleAfterSeconds],
@@ -563,7 +741,45 @@ export class InMemoryJobStore implements WorkerJobStore {
   readonly testResults = new Map<string, SubmissionTestResult[]>();
   readonly findings = new Map<string, Map<string, CheckerCompletionInput['findings'][number]>>();
   readonly callLogs = new Map<string, Map<number, ModelCallLog>>();
+  readonly jobLocks = new Map<string, string | null>();
+  readonly leaseRenewals = new Map<string, number>();
   private listeners: Array<() => void> = [];
+
+  async ping(): Promise<boolean> {
+    return true;
+  }
+
+  async renewJobLease(jobId: string, workerId: string): Promise<boolean> {
+    const job = this.jobs.get(jobId);
+    if (!job || job.status !== 'PROCESSING' || this.jobLocks.get(jobId) !== workerId) {
+      return false;
+    }
+    this.leaseRenewals.set(jobId, (this.leaseRenewals.get(jobId) ?? 0) + 1);
+    return true;
+  }
+
+  private materializeFailedCheckInMemory(job: SubmissionJob, reason: string): void {
+    const map = this.findings.get(job.submissionId) ?? new Map();
+    for (const c of job.constraints ?? []) {
+      const code = (c.code ?? c.id).trim();
+      if (!map.has(code)) {
+        map.set(code, {
+          constraintCode: code,
+          source: 'LLM',
+          verdict: 'unsure',
+          unsureReason: 'PROVIDER_ERROR',
+          evidence: [],
+          reason,
+        });
+      }
+    }
+    this.findings.set(job.submissionId, map);
+    const sub = this.submissions.get(job.submissionId);
+    if (sub && sub.checkerStatus === 'PENDING') {
+      sub.checkerStatus = 'COMPLETED';
+      sub.checkedAt = sub.checkedAt ?? new Date().toISOString();
+    }
+  }
 
   enqueue(job: SubmissionJob): void {
     const copy: SubmissionJob = {
@@ -606,7 +822,7 @@ export class InMemoryJobStore implements WorkerJobStore {
     }
   }
 
-  async claimNextJob(_workerId: string, stage: SubmissionJobStage): Promise<SubmissionJob | null> {
+  async claimNextJob(workerId: string, stage: SubmissionJobStage): Promise<SubmissionJob | null> {
     const next = [...this.jobs.values()]
       .filter((j) => (j.stage ?? 'JUDGE') === stage && j.status === 'PENDING')
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
@@ -615,6 +831,7 @@ export class InMemoryJobStore implements WorkerJobStore {
     }
     next.status = 'PROCESSING';
     next.attempts = (next.attempts ?? 0) + 1;
+    this.jobLocks.set(next.id, workerId);
     const sub = this.submissions.get(next.submissionId);
     if (stage === 'JUDGE' && sub && sub.pipelineStatus === 'QUEUED') {
       sub.pipelineStatus = 'JUDGING';
@@ -623,6 +840,17 @@ export class InMemoryJobStore implements WorkerJobStore {
   }
 
   async recordJudgeResult(input: JudgeCompletionInput): Promise<void> {
+    const job = [...this.jobs.values()].find((j) => j.submissionId === input.submissionId);
+    if (input.workerId && job) {
+      if (
+        (job.stage ?? 'JUDGE') !== 'JUDGE' ||
+        job.status !== 'PROCESSING' ||
+        this.jobLocks.get(job.id) !== input.workerId
+      ) {
+        return;
+      }
+    }
+
     const sub = this.submissions.get(input.submissionId);
     if (sub) {
       sub.pipelineStatus = 'COMPLETED';
@@ -644,8 +872,8 @@ export class InMemoryJobStore implements WorkerJobStore {
       [...byOrdinal.values()].sort((a, b) => a.ordinal - b.ordinal),
     );
 
-    const job = [...this.jobs.values()].find((j) => j.submissionId === input.submissionId);
     if (job) {
+      this.jobLocks.set(job.id, null);
       if (input.overallVerdict === 'AC') {
         job.stage = 'CHECK';
         job.status = 'PENDING';
@@ -661,6 +889,17 @@ export class InMemoryJobStore implements WorkerJobStore {
   }
 
   async recordCheckerResult(input: CheckerCompletionInput): Promise<void> {
+    const job = [...this.jobs.values()].find((j) => j.submissionId === input.submissionId);
+    if (input.workerId && job) {
+      if (
+        job.stage !== 'CHECK' ||
+        job.status !== 'PROCESSING' ||
+        this.jobLocks.get(job.id) !== input.workerId
+      ) {
+        return;
+      }
+    }
+
     const map = this.findings.get(input.submissionId) ?? new Map();
     for (const f of input.findings) {
       map.set(f.constraintCode, { ...f, evidence: f.evidence.map((e) => ({ ...e })) });
@@ -683,8 +922,8 @@ export class InMemoryJobStore implements WorkerJobStore {
       sub.checkedAt = input.checkedAt;
     }
 
-    const job = [...this.jobs.values()].find((j) => j.submissionId === input.submissionId);
     if (job) {
+      this.jobLocks.set(job.id, null);
       job.status = 'DONE';
     }
   }
@@ -693,17 +932,30 @@ export class InMemoryJobStore implements WorkerJobStore {
     jobId: string,
     submissionId: string,
     errorMessage: string,
+    _backoffSeconds = 5,
+    workerId?: string,
   ): Promise<'RETRYING' | 'FAILED'> {
     const job = this.jobs.get(jobId);
     if (!job) {
       return 'FAILED';
     }
+    if (workerId && (job.status !== 'PROCESSING' || this.jobLocks.get(jobId) !== workerId)) {
+      return 'RETRYING';
+    }
+    this.jobLocks.set(jobId, null);
     job.lastError = errorMessage;
     if ((job.attempts ?? 1) >= 3) {
       job.status = 'FAILED';
-      const sub = this.submissions.get(submissionId);
-      if (sub && sub.pipelineStatus !== 'COMPLETED') {
-        sub.pipelineStatus = 'JUDGE_ERROR';
+      if (job.stage === 'CHECK') {
+        this.materializeFailedCheckInMemory(
+          job,
+          `Checker stage failed after retries (${errorMessage}); routed to TA manual review.`,
+        );
+      } else {
+        const sub = this.submissions.get(submissionId);
+        if (sub && sub.pipelineStatus !== 'COMPLETED') {
+          sub.pipelineStatus = 'JUDGE_ERROR';
+        }
       }
       return 'FAILED';
     }
@@ -717,10 +969,18 @@ export class InMemoryJobStore implements WorkerJobStore {
       if (job.status === 'PROCESSING') {
         const failed = (job.attempts ?? 1) >= 3;
         job.status = failed ? 'FAILED' : 'PENDING';
-        if (failed && (job.stage ?? 'JUDGE') === 'JUDGE') {
-          const sub = this.submissions.get(job.submissionId);
-          if (sub && sub.pipelineStatus !== 'COMPLETED') {
-            sub.pipelineStatus = 'JUDGE_ERROR';
+        this.jobLocks.set(job.id, null);
+        if (failed) {
+          if (job.stage === 'CHECK') {
+            this.materializeFailedCheckInMemory(
+              job,
+              'Checker job exceeded maximum worker attempts; routed to TA manual review.',
+            );
+          } else {
+            const sub = this.submissions.get(job.submissionId);
+            if (sub && sub.pipelineStatus !== 'COMPLETED') {
+              sub.pipelineStatus = 'JUDGE_ERROR';
+            }
           }
         }
         count += 1;
