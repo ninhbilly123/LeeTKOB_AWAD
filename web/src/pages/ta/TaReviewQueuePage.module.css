@@ -70,6 +70,76 @@
   background: var(--brand-soft);
 }
 
+.shortcutBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.65rem;
+  align-items: center;
+  padding: 0.45rem 0.6rem;
+  margin-bottom: 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.kbd {
+  display: inline-block;
+  padding: 0.05rem 0.35rem;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.constraintGroup {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.55rem;
+  display: grid;
+  gap: 0.45rem;
+  background: var(--bg-subtle);
+}
+
+.constraintGroupHeader {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.inlineSnippet {
+  font-size: 0.78rem;
+  padding: 0.25rem 0.45rem;
+  border-radius: 4px;
+  background: var(--status-warn-bg);
+  color: var(--status-warn-text);
+  border: 1px solid var(--status-warn-border);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.inlineRationale {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.findingActive {
+  border-color: var(--brand-600) !important;
+  box-shadow: 0 0 0 2px var(--brand-soft);
+}
+
+.manualScoreCard {
+  margin-top: 0.9rem;
+  padding-top: 0.85rem;
+  border-top: 2px solid var(--border-subtle);
+  display: grid;
+  gap: 0.55rem;
+}
+
 .evidenceBtn {
   max-inline-size: 100%;
   text-align: start;

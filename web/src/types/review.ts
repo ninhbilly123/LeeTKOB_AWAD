@@ -68,6 +68,39 @@ export interface BulkApproveHardRuleResult {
   findingIds: string[];
 }
 
+export interface SetManualScoreResult {
+  submissionId: string;
+  labId: string;
+  manualScore: number | null;
+  manualScoreReason: string | null;
+  manualScoredBy: string | null;
+  manualScoredAt: string | null;
+  finalScore: number;
+}
+
+export interface ReviewQueueFindingItem {
+  findingId: string;
+  submissionId: string;
+  studentId: string;
+  studentName: string;
+  submittedAt: string;
+  isCountedForGrade: boolean;
+  constraintId: string;
+  constraintCode: string;
+  constraintText: string;
+  configuredDeduction: number;
+  proposedDeduction: number;
+  source: ConstraintCheckSource;
+  verdict: ConstraintCheckVerdict;
+  unsureReason: UnsureReason | null;
+  evidence: ReviewEvidenceLine[];
+  reason: string | null;
+  isSampledPass: boolean;
+  reviewStatus: FindingReviewStatus;
+  taDecision: TaDecision | null;
+  taDeduction: number | null;
+}
+
 export interface LabSubmissionLookupItem {
   id: string;
   labId: string;
@@ -135,6 +168,8 @@ export interface ReviewQueuePageResult extends PaginatedResponse<ReviewQueueItem
   publishedAt?: string | null;
   pendingReviewCount?: number;
   pendingHardRuleCount?: number;
+  /** Per-finding rows preserved for Proposal §2.5 grouped LLM review (F2). */
+  findings?: ReviewQueueFindingItem[];
 }
 
 /**
@@ -156,6 +191,10 @@ export interface TaSubmissionReviewView {
   maxMemoryKb: number | null;
   code: string;
   compileOutput?: string | null;
+  manualScore?: number | null;
+  manualScoreReason?: string | null;
+  manualScoredBy?: string | null;
+  manualScoredAt?: string | null;
   testVerdicts: StudentTestVerdict[];
   checkerStatus: 'NOT_APPLICABLE' | 'PENDING' | 'COMPLETED';
   queueBucket: ReviewQueueBucket;

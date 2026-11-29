@@ -9,6 +9,7 @@
   - `GET /labs/{labId}/review-queue` (`GET /v1/labs/{labId}/review-queue`) — Keyset cursor-paginated TA constraint review queue (`scope=counted` default | `scope=all`).
   - `GET /labs/{labId}/submissions/{submissionId}/review` (`GET /v1/labs/{labId}/submissions/{submissionId}/review`) — TA single-submission inspection (full C++ source, test verdicts, all findings).
   - `PATCH /labs/{labId}/submissions/{submissionId}/findings/{findingId}` (`PATCH /v1/labs/{labId}/submissions/{submissionId}/findings/{findingId}`) — TA review decision (`PASS` / `VIOLATION`) with evidence and audit logging.
+  - `PATCH /labs/{labId}/submissions/{submissionId}/manual-score` (`PATCH /v1/labs/{labId}/submissions/{submissionId}/manual-score`) — TA single-submission manual score override (or clear back to formula) with mandatory reason and audit log (`FAQ-04`, `FAQ-12`, `G3`/`F8`).
   - `POST /labs/{labId}/review-queue/bulk-approve-hard-rule` (`POST /v1/labs/{labId}/review-queue/bulk-approve-hard-rule`) — TA bulk approval strictly limited to `HARD_RULE` violations (`Proposal §2.5`, never `LLM` or `unsure`).
   - `POST /labs/{labId}/publish` (`POST /v1/labs/{labId}/publish`) — Atomic, state-idempotent lab grade publishing gated by deadline, judge/checker completion, and zero pending reviews.
   - `POST /labs/{labId}/submissions/{submissionId}/findings/{findingId}/appeals` (`POST /v1/...`) — Student submits one appeal per confirmed deduction within 7 days of Publish (`FAQ-13`, `FAQ-14`).
@@ -46,6 +47,7 @@ All endpoints in this contract require a signed `HS256` Bearer JWT (`Authorizati
 | `GET /labs/{labId}/review-queue` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
 | `GET /labs/{labId}/submissions/{submissionId}/review` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
 | `PATCH /labs/{labId}/submissions/{submissionId}/findings/{findingId}` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
+| `PATCH /labs/{labId}/submissions/{submissionId}/manual-score` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
 | `POST /labs/{labId}/review-queue/bulk-approve-hard-rule` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
 | `POST /labs/{labId}/publish` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
 | `POST /labs/{labId}/submissions/{submissionId}/findings/{findingId}/appeals` | Own counted AC deduction within 7d (`201`); other student's → `403` | `403 Forbidden` | `403 Forbidden` | `403 Forbidden` | `403 Forbidden` |
@@ -55,10 +57,10 @@ All endpoints in this contract require a signed `HS256` Bearer JWT (`Authorizati
 ### 1.3 Privacy, Grading Visibility & Keyset Pagination Conventions
 1. **Student Before Publish (`isPublished === false`, `FAQ-02`, `FAQ-08`):**
    - Student responses return **only** pipeline status, `overallVerdict`, `passedTests`, `totalTests`, `maxTimeMs`, `maxMemoryKb`, `isCounting`, `submittedAt`, and `testVerdicts[]` (`ordinal`, `verdict`, `timeMs`, `memoryKb`).
-   - Student responses **strictly omit** `code`, test `input`, `expectedOutput`, `actualOutput`, compiler/runtime internals, and **all** checker/review fields (`findings`, `verdict`, `source`, `evidence`, `unsureReason`, `reason`, `proposedDeduction`, `deductions`, `finalScore`, `isSampledPass`).
-2. **Student After Publish (`isPublished === true`, `FAQ-04`, `FAQ-08`, `FAQ-11`, `FAQ-13`):**
-   - Adds `publishedAt`, `finalScore`, `deductions[]` (including `findingId` to target per-deduction appeals), and `appeals[]` (student's own submitted appeals and TA resolutions for that submission).
-   - `finalScore`: if `manualScore` was explicitly set by a TA (`FAQ-04`), returns `manualScore`; otherwise for `overallVerdict === 'AC'`, $\max(0, 10 - \sum \text{taDeduction})$ across distinct `constraintCode` entries with `reviewStatus === 'APPROVED_VIOLATION' && taDecision === 'VIOLATION'` (each constraint deducted at most once); for non-`AC`, `0`.
+   - Student responses **strictly omit** `code`, test `input`, `expectedOutput`, `actualOutput`, compiler/runtime internals, and **all** checker/review/manual-grade fields (`findings`, `verdict`, `source`, `evidence`, `unsureReason`, `reason`, `proposedDeduction`, `deductions`, `finalScore`, `manualScore`, `manualScoreReason`, `scoreAdjustments`, `isSampledPass`).
+2. **Student After Publish (`isPublished === true`, `FAQ-04`, `FAQ-08`, `FAQ-11`, `FAQ-12`, `FAQ-13`):**
+   - Adds `publishedAt`, `finalScore`, `manualScore` (`number | null`), `manualScoreReason` (`string | null`), `deductions[]` (including `findingId` to target per-deduction appeals), `appeals[]` (student's own submitted appeals and TA resolutions for that submission), and `scoreAdjustments[]` (post-Publish manual score overrides and direct TA finding adjustments with mandatory TA `reason`).
+   - `finalScore`: if `manualScore` was explicitly set by a TA (`FAQ-04`, `FAQ-12`), returns `manualScore`; otherwise for `overallVerdict === 'AC'`, $\max(0, 10 - \sum \text{taDeduction})$ across distinct `constraintCode` entries with `reviewStatus === 'APPROVED_VIOLATION' && taDecision === 'VIOLATION'` (each constraint deducted at most once); for non-`AC`, `0`.
    - `deductions[]` includes **only** TA-approved violations (`APPROVED_VIOLATION`). Students **never** see `unsure` verdicts, `DISMISSED_PASS` proposals, checker `source`, `unsureReason`, or `isSampledPass`.
 3. **TA Review Queue Sampling (`FAQ-02`, `FAQ-10`):**
    - Default queue (`scope=counted`) evaluates only each student's **counted** (`isCounting === true`) `AC` submission.
@@ -84,7 +86,7 @@ Every error response returns `Content-Type: application/problem+json` with requi
 
 | Status | `type` URI | `title` | Triggering Conditions | Extensions / Headers |
 |:---:|---|---|---|---|
-| `400` | `https://leetkob.edu.vn/errors/bad-request` | `Bad Request` | Malformed JSON; invalid `scope` query param; malformed/out-of-scope `cursor` or `limit` outside `1..100`; invalid `decision` / `deduction` / `evidence` / `reason`; `decision === 'VIOLATION'` without $\ge 1$ evidence line (`FAQ-09`); custom `deduction` differing from the constraint's `configuredDeduction` without a non-empty `reason` (`FAQ-11`); modifying a finding after Publish without a non-empty `reason` (`FAQ-12`). | `errors[]` on `PATCH` body validation errors |
+| `400` | `https://leetkob.edu.vn/errors/bad-request` | `Bad Request` | Malformed JSON; invalid `scope` query param; malformed/out-of-scope `cursor` or `limit` outside `1..100`; invalid `decision` / `deduction` / `evidence` / `score` / `reason`; `decision === 'VIOLATION'` without $\ge 1$ evidence line (`FAQ-09`); custom `deduction` differing from the constraint's `configuredDeduction` without a non-empty `reason` (`FAQ-11`); modifying a finding after Publish without a non-empty `reason` (`FAQ-12`); setting or clearing a manual score with invalid `score` (not `null` and not in `[0, 10]`) or missing/empty `reason` (`FAQ-04`, `FAQ-12`). | `errors[]` on `PATCH` body validation errors |
 | `401` | `https://leetkob.edu.vn/errors/unauthorized` | `Unauthorized` | Missing, malformed, invalid-signature, or expired Bearer JWT. | — |
 | `403` | `https://leetkob.edu.vn/errors/forbidden` | `Forbidden` | Student accessing another student's submission (IDOR) or TA review/publish endpoints; TA accessing a lab outside assigned `class_staff`; unenrolled student accessing class lab. | — |
 | `404` | `https://leetkob.edu.vn/errors/not-found` | `Not Found` | Unknown `labId`, `submissionId` (or not belonging to `labId`), `findingId`, or unknown route. | — |
@@ -181,7 +183,7 @@ Used inside `GET /labs/{labId}/submissions`:
   ]
 }
 ```
-- **After Publish (`isPublished: true`):** Adds `publishedAt`, `finalScore`, and TA-approved `deductions[]`:
+- **After Publish (`isPublished: true`):** Adds `publishedAt`, `finalScore`, `manualScore`, `manualScoreReason`, TA-approved `deductions[]`, `appeals[]`, and post-Publish `scoreAdjustments[]`:
 ```json
 {
   "id": "sub_9f8c1b82-412e-4b68-8a8b-18a7c6f0923e",
@@ -202,15 +204,20 @@ Used inside `GET /labs/{labId}/submissions`:
     { "ordinal": 2, "verdict": "AC", "timeMs": 15, "memoryKb": 3400 }
   ],
   "finalScore": 7,
+  "manualScore": null,
+  "manualScoreReason": null,
   "deductions": [
     {
+      "findingId": "fnd_sub1_C1",
       "constraintCode": "C1",
       "constraintText": "Do not call a library sort function: `std::sort`...",
       "deduction": 3,
       "evidence": [{ "line": 12, "text": "std::sort(a, a + n);" }],
       "reason": "Called std::sort directly instead of implementing merge sort."
     }
-  ]
+  ],
+  "appeals": [],
+  "scoreAdjustments": []
 }
 ```
 
@@ -318,6 +325,35 @@ Returned by `POST .../appeals`, `GET /labs/{labId}/appeals` (`appeals[]`), `PATC
 ```
 - `status`: `"PENDING" | "ACCEPTED" | "REJECTED"`.
 - `taDecisionReason` and `resolvedAt`: `null` when `status === "PENDING"`, required non-empty string / ISO timestamp when `status` is `"ACCEPTED"` or `"REJECTED"`.
+
+### 3.7 `ManualScoreResponse` & `StudentScoreAdjustmentItem` (`G3`, `F8`, `FAQ-04`, `FAQ-12`)
+Returned by `PATCH /labs/{labId}/submissions/{submissionId}/manual-score`:
+```json
+{
+  "submissionId": "sub_9f8c1b82-412e-4b68-8a8b-18a7c6f0923e",
+  "labId": "lab_018f2d5e-7a91-7f3c-b26a-98124d63e001",
+  "manualScore": 8.5,
+  "manualScoreReason": "Đã chấm lại phần cài đặt merge sort sau công bố điểm.",
+  "manualScoredBy": "usr_ta_01",
+  "manualScoredAt": "2026-11-26T10:15:00.000Z",
+  "finalScore": 8.5
+}
+```
+Post-Publish adjustments visible to the student in `StudentSubmissionResultView.scoreAdjustments[]` (newest first, strictly omitted before Publish):
+```json
+{
+  "id": "aud_018f2d5e-7a91-7f3c-b26a-98124d63e111",
+  "type": "MANUAL_SCORE",
+  "constraintCode": null,
+  "previousScore": 7,
+  "newScore": 8.5,
+  "decision": null,
+  "deduction": null,
+  "reason": "Đã chấm lại phần cài đặt merge sort sau công bố điểm.",
+  "adjustedAt": "2026-11-26T10:15:00.000Z"
+}
+```
+- `type`: `"MANUAL_SCORE"` (from `SET_MANUAL_SCORE` after Publish) or `"FINDING_UPDATE"` (from direct post-Publish `TA_REVIEW_FINDING` updates with mandatory `reason`).
 
 ---
 
@@ -443,6 +479,25 @@ For `STUDENT`, contains only caller's own submissions; for `TA`/`ADMIN`, contain
 }
 ```
 
+### 4.6c `PATCH /labs/{labId}/submissions/{submissionId}/manual-score`
+- **Auth:** `TA` (owning class) or `ADMIN` (`STUDENT` and other-class `TA` → `403`).
+- **Headers:** `Content-Type: application/json` (required, else `415`), `Authorization: Bearer <jwt>`.
+- **Request Body:**
+```json
+{
+  "score": 8.5,
+  "reason": "Cộng điểm thủ công cho phần xử lý biên đạt yêu cầu sau phúc tra (FAQ-12)."
+}
+```
+- **Validation Rules (`400 Bad Request` with `errors[]`):**
+  - `score`: required property; must be either `null` (clear manual score and revert to formula `max(0, 10 - sum(approvedDeductions))` for `AC` or `0` for non-`AC`) or a finite number in `[0, 10]` (rounded to 2 decimals / integer centipoints `[0, 1000]`).
+  - `reason`: required non-empty string (`1..2000` chars after trim) for both setting and clearing a manual score (`FAQ-04`, `FAQ-12`).
+- **Behavior & Audit:**
+  - Supports **any** submission in the lab — both non-`AC` submissions (`WA`, `TLE`, `MLE`, `RE`, `CE`, partial credit per `FAQ-04`) and `AC` submissions before or after Publish (`FAQ-12`, `G3`/`F8`).
+  - Atomically locks the submission (`FOR UPDATE`), computes `previousScore` and `newScore`, updates `submissions.manual_score_centipoints`, `manual_score_reason`, `manual_scored_by`, and `manual_scored_at` (setting all four columns to `NULL` when `score === null` to preserve the DB CHECK invariant), and inserts a `SET_MANUAL_SCORE` row into `audit_logs` with `before_state`, `after_state` (including `isPostPublish`, `previousScore`, `newScore`), and `reason`.
+  - Immediately updates `finalScore` returned to the student after Publish along with `manualScore`, `manualScoreReason`, and `scoreAdjustments[]` (strictly hidden while `isPublished === false`).
+- **Response (`200 OK`):** `ManualScoreResponse` (Section 3.7).
+
 ### 4.7 `POST /labs/{labId}/publish`
 - **Auth:** `TA` (owning class) or `ADMIN` (`STUDENT` and other-class `TA` → `403`).
 - **Transactional Gate & State Idempotency (`FAQ-03`, `FAQ-10`, `FAQ-12`):**
@@ -498,6 +553,6 @@ Ordered with `PENDING` appeals first, then `createdAt DESC`.
 ## 5. Versions and the Legacy API
 
 1. **Active Path Versioning (`/v1` & Baseline Alias):** All endpoints in this contract are served identically at `/v1/...` and their unprefixed baseline paths.
-2. **Compatible (Non-Breaking) Additions:** Adding optional query params (`cursor`, `limit`), additive response pagination (`nextCursor`), optional `errors[]` extensions on `400`, `X-Request-Id` header on `500`, or additive metadata fields (`labTitle`, `studentName`, `maxTimeMs`, `maxMemoryKb`, `publishedAt`) without altering existing required keys or pre-publish student redaction invariants. Clients MUST ignore unknown JSON fields.
+2. **Compatible (Non-Breaking) Additions:** Adding optional query params (`cursor`, `limit`), additive response pagination (`nextCursor`), optional `errors[]` extensions on `400`, `X-Request-Id` header on `500`, or additive metadata/post-Publish fields (`labTitle`, `studentName`, `maxTimeMs`, `maxMemoryKb`, `publishedAt`, `manualScore`, `manualScoreReason`, `scoreAdjustments`) without altering existing required keys or pre-publish student redaction invariants. Clients MUST ignore unknown JSON fields.
 3. **Breaking Changes:** Changing RFC 9457 error `type` URIs, weakening pre-publish student redaction, altering `decision` / `verdict` / `unsureReason` enums, or changing `POST /labs/{labId}/publish` idempotency semantics requires path versioning (`/v2/...`) with `Deprecation` (RFC 9745), `Sunset` (RFC 8594), and `Link` headers during migration.
 4. **Legacy Route Compatibility:** Both `GET /labs/{labId}/submissions/{submissionId}` (PA#3 canonical) and `GET /submissions/{submissionId}` (Web UI direct alias) are supported concurrently with identical authorization and Syllabus Rule enforcement.

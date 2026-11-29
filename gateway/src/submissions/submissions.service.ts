@@ -15,6 +15,8 @@ import {
   GradeAppealStatus,
   JudgeVerdict,
   Lab,
+  ManualScoreResult,
+  StudentScoreAdjustmentItem,
   Submission,
   SubmissionResponse,
   SubmissionStatus,
@@ -96,8 +98,11 @@ export interface StudentSubmissionResultView {
   submittedAt: string;
   testVerdicts: SubmissionTestResult[];
   finalScore?: number;
+  manualScore?: number | null;
+  manualScoreReason?: string | null;
   deductions?: StudentDeductionItem[];
   appeals?: GradeAppealView[];
+  scoreAdjustments?: StudentScoreAdjustmentItem[];
 }
 
 /**
@@ -340,24 +345,32 @@ export class SubmissionsService {
     }
 
     const findingById = new Map(findings.map((f) => [f.id, f]));
-    const rawAppeals = await this.store.listGradeAppealsForSubmissionAsync(submission.id);
+    const [rawAppeals, scoreAdjustments] = await Promise.all([
+      this.store.listGradeAppealsForSubmissionAsync(submission.id),
+      lab.publishedAt
+        ? this.store.listPostPublishScoreAdjustmentsAsync(submission.id, lab.publishedAt)
+        : Promise.resolve<StudentScoreAdjustmentItem[]>([]),
+    ]);
     const appeals = rawAppeals.map((appeal) =>
       this.toGradeAppealView(lab, appeal, findingById.get(appeal.findingId)),
     );
 
-    const finalScore =
-      submission.manualScore !== null && submission.manualScore !== undefined
-        ? submission.manualScore
-        : submission.overallVerdict === 'AC'
-          ? Math.max(0, Math.round((10 - totalDeduction) * 100) / 100)
-          : 0;
+    const hasManualScore = submission.manualScore !== null && submission.manualScore !== undefined;
+    const finalScore = hasManualScore
+      ? submission.manualScore!
+      : submission.overallVerdict === 'AC'
+        ? Math.max(0, Math.round((10 - totalDeduction) * 100) / 100)
+        : 0;
 
     return {
       ...baseView,
       publishedAt: lab.publishedAt ?? undefined,
       finalScore,
+      manualScore: hasManualScore ? submission.manualScore! : null,
+      manualScoreReason: hasManualScore ? (submission.manualScoreReason ?? null) : null,
       deductions,
       appeals,
+      scoreAdjustments,
     };
   }
 
@@ -578,6 +591,24 @@ export class SubmissionsService {
       deduction,
       evidence: payload.evidence,
       reason: payload.reason ?? null,
+    });
+  }
+
+  async setManualScoreForTa(
+    labId: string,
+    submissionId: string,
+    actorId: string,
+    role: UserRole,
+    score: number | null,
+    reason: string,
+  ): Promise<ManualScoreResult> {
+    await this.requireTaOrAdminLabAccess(labId, actorId, role);
+    return this.store.setSubmissionManualScoreAtomicAsync({
+      labId,
+      submissionId,
+      actorId,
+      score,
+      reason,
     });
   }
 

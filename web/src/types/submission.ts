@@ -83,13 +83,28 @@ export interface PublishedDeductionItem {
   taNote?: string;
 }
 
+export interface StudentScoreAdjustmentItem {
+  id: string;
+  type: 'MANUAL_SCORE' | 'FINDING_UPDATE';
+  constraintCode: string | null;
+  previousScore: number | null;
+  newScore: number | null;
+  decision: 'PASS' | 'VIOLATION' | null;
+  deduction: number | null;
+  reason: string;
+  adjustedAt: string;
+}
+
 export interface PublishedGradeView {
   rawScore: number;
   totalDeductions: number;
   finalScore: number;
   publishedAt: string;
+  manualScore?: number | null;
+  manualScoreReason?: string | null;
   confirmedDeductions: PublishedDeductionItem[];
   appeals?: GradeAppealItem[];
+  scoreAdjustments?: StudentScoreAdjustmentItem[];
 }
 
 /**

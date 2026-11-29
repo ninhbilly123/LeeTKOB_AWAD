@@ -25,9 +25,11 @@ import type {
   PublishLabResult,
   ReviewEvidenceLine,
   ReviewQueueBucket,
+  ReviewQueueFindingItem,
   ReviewQueueItem,
   ReviewQueuePageResult,
   ReviewQueueQuery,
+  SetManualScoreResult,
   TaDecision,
   TaReviewDecisionInput,
   TaSubmissionReviewView,
@@ -39,6 +41,7 @@ import type {
   GradeAppealStatus,
   JudgeVerdict,
   LabAppealsResponse,
+  StudentScoreAdjustmentItem,
   StudentSubmissionSummary,
   StudentSubmissionView,
   SubmissionAcceptedDto,
@@ -120,6 +123,8 @@ interface GatewayStudentSubmissionDto extends GatewaySubmissionSummaryDto {
   publishedAt?: string;
   testVerdicts?: Array<{ ordinal: number; verdict: JudgeVerdict; timeMs?: number | null }>;
   finalScore?: number;
+  manualScore?: number | null;
+  manualScoreReason?: string | null;
   deductions?: Array<{
     findingId?: string;
     constraintCode: string;
@@ -129,6 +134,7 @@ interface GatewayStudentSubmissionDto extends GatewaySubmissionSummaryDto {
     reason: string | null;
   }>;
   appeals?: GradeAppealItem[];
+  scoreAdjustments?: StudentScoreAdjustmentItem[];
 }
 
 interface GatewayReviewFindingDto {
@@ -177,6 +183,10 @@ interface GatewayTaReviewResponseDto {
     totalTests?: number;
     maxTimeMs?: number | null;
     maxMemoryKb?: number | null;
+    manualScore?: number | null;
+    manualScoreReason?: string | null;
+    manualScoredBy?: string | null;
+    manualScoredAt?: string | null;
     isCounting?: boolean;
     submittedAt: string;
   };
@@ -268,6 +278,22 @@ function deriveQueueBucket(findings: GatewayReviewFindingDto[]): ReviewQueueBuck
     return 'UNSURE';
   }
   return 'PASS_SAMPLE_10PCT';
+}
+
+function findingMatchesBucket(
+  finding: { source: 'HARD_RULE' | 'LLM'; verdict: 'pass' | 'violation' | 'unsure' },
+  bucket: ReviewQueueBucket,
+): boolean {
+  if (bucket === 'HARD_RULE_VIOLATION') {
+    return finding.source === 'HARD_RULE' && finding.verdict === 'violation';
+  }
+  if (bucket === 'LLM_VIOLATION') {
+    return finding.source === 'LLM' && finding.verdict === 'violation';
+  }
+  if (bucket === 'UNSURE') {
+    return finding.verdict === 'unsure';
+  }
+  return finding.verdict === 'pass';
 }
 
 function mapGatewayUser(dto: GatewayUserDto): SessionUser {
@@ -756,6 +782,8 @@ export class HttpApiClient implements LeeTkobApiClient {
             totalDeductions: (dto.deductions ?? []).reduce((sum, d) => sum + d.deduction, 0),
             finalScore: dto.finalScore,
             publishedAt: dto.publishedAt ?? dto.submittedAt,
+            manualScore: dto.manualScore ?? null,
+            manualScoreReason: dto.manualScoreReason ?? null,
             confirmedDeductions: (dto.deductions ?? []).map((d) => ({
               findingId: d.findingId,
               constraintCode: d.constraintCode,
@@ -766,6 +794,7 @@ export class HttpApiClient implements LeeTkobApiClient {
               taNote: d.reason ?? undefined,
             })),
             appeals: dto.appeals ?? [],
+            scoreAdjustments: dto.scoreAdjustments ?? [],
           }
         : null;
 
@@ -885,10 +914,47 @@ export class HttpApiClient implements LeeTkobApiClient {
       };
     });
 
-    const filtered =
-      query.bucket && query.bucket !== 'ALL'
-        ? grouped.filter((g) => g.queueBucket === query.bucket)
-        : grouped;
+    const mappedFindings: ReviewQueueFindingItem[] = (res.items ?? []).map((item) => {
+      const configured = item.configuredDeduction ?? 0;
+      const proposed =
+        item.proposedDeduction !== undefined
+          ? item.proposedDeduction
+          : item.verdict === 'violation'
+            ? configured
+            : 0;
+      return {
+        findingId: item.findingId ?? item.id ?? `${item.submissionId}_${item.constraintCode}`,
+        submissionId: item.submissionId,
+        studentId: item.studentId ?? '',
+        studentName: item.studentName ?? item.studentId ?? item.submissionId,
+        submittedAt: item.submittedAt ?? '',
+        isCountedForGrade: Boolean(item.isCounting),
+        constraintId: item.constraintId,
+        constraintCode: item.constraintCode,
+        constraintText: item.constraintText ?? item.constraintCode,
+        configuredDeduction: configured,
+        proposedDeduction: proposed,
+        source: item.source,
+        verdict: item.verdict,
+        unsureReason: mapUnsureReason(item.unsureReason),
+        evidence: (item.evidence ?? []).map((e) => ({ line: e.line, text: e.text })),
+        reason: item.reason ?? null,
+        isSampledPass: Boolean(item.isSampledPass),
+        reviewStatus: item.reviewStatus ?? 'PENDING_REVIEW',
+        taDecision: item.taDecision ?? null,
+        taDeduction: item.taDeduction ?? null,
+      };
+    });
+
+    const activeBucket = query.bucket && query.bucket !== 'ALL' ? query.bucket : null;
+    const filteredFindings = activeBucket
+      ? mappedFindings.filter((f) => findingMatchesBucket(f, activeBucket))
+      : mappedFindings;
+    const filteredSubIds = new Set(filteredFindings.map((f) => f.submissionId));
+
+    const filtered = activeBucket
+      ? grouped.filter((g) => g.queueBucket === activeBucket || filteredSubIds.has(g.submissionId))
+      : grouped;
 
     const pendingHardRuleCount = (res.items ?? []).filter(
       (item) =>
@@ -900,6 +966,7 @@ export class HttpApiClient implements LeeTkobApiClient {
 
     return {
       items: filtered,
+      findings: filteredFindings,
       nextCursor: res.nextCursor ?? null,
       labTitle: res.labTitle,
       isPublished: res.isPublished,
@@ -935,6 +1002,10 @@ export class HttpApiClient implements LeeTkobApiClient {
       maxMemoryKb: dto.submission.maxMemoryKb ?? null,
       code: dto.submission.code,
       compileOutput: dto.submission.compileOutput ?? null,
+      manualScore: dto.submission.manualScore ?? null,
+      manualScoreReason: dto.submission.manualScoreReason ?? null,
+      manualScoredBy: dto.submission.manualScoredBy ?? null,
+      manualScoredAt: dto.submission.manualScoredAt ?? null,
       testVerdicts: (dto.testVerdicts ?? []).map((t) => ({
         ordinal: t.ordinal,
         verdict: t.verdict,
@@ -980,6 +1051,23 @@ export class HttpApiClient implements LeeTkobApiClient {
         method: 'POST',
         token,
         body: input,
+      },
+    );
+  }
+
+  setSubmissionManualScore(
+    token: string,
+    labId: string,
+    submissionId: string,
+    score: number | null,
+    reason: string,
+  ): Promise<SetManualScoreResult> {
+    return this.request<SetManualScoreResult>(
+      `/labs/${encodeURIComponent(labId)}/submissions/${encodeURIComponent(submissionId)}/manual-score`,
+      {
+        method: 'PATCH',
+        token,
+        body: { score, reason },
       },
     );
   }
