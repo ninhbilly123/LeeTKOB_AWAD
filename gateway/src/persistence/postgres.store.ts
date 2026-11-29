@@ -140,6 +140,7 @@ function resolveConstraintPersistenceMeta(c: LabConstraint): {
 @Injectable()
 export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
   private readonly pool: PgPoolLike | undefined;
+  private readonly databaseUrl: string | undefined;
   private readonly ownsPool: boolean = false;
   private verified = false;
 
@@ -148,6 +149,7 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
       this.pool = injectedPool;
       this.ownsPool = false;
     } else if (databaseUrl && databaseUrl.trim().length > 0) {
+      this.databaseUrl = databaseUrl.trim();
       const settings: DbPoolSettings = poolSettings ?? {
         max: 15,
         connectionTimeoutMillis: 5000,
@@ -155,7 +157,7 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
         statementTimeoutMs: 10000,
       };
       this.pool = new Pool({
-        connectionString: databaseUrl.trim(),
+        connectionString: this.databaseUrl,
         max: settings.max,
         connectionTimeoutMillis: settings.connectionTimeoutMillis,
         idleTimeoutMillis: settings.idleTimeoutMillis,
@@ -167,6 +169,10 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
 
   isEnabled(): boolean {
     return Boolean(this.pool);
+  }
+
+  getDatabaseUrl(): string | undefined {
+    return this.databaseUrl;
   }
 
   /**
@@ -1385,6 +1391,7 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
           "UPDATE submissions SET pipeline_status = 'JUDGING' WHERE id = $1 AND pipeline_status = 'QUEUED'",
           [job.submissionId],
         );
+        await client.query("SELECT pg_notify('submission_updates', $1)", [job.submissionId]);
       }
 
       await client.query('COMMIT');
@@ -1458,6 +1465,7 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
           "UPDATE submissions SET pipeline_status = 'JUDGE_ERROR' WHERE id = $1 AND pipeline_status <> 'COMPLETED'",
           [submissionId],
         );
+        await client.query("SELECT pg_notify('submission_updates', $1)", [submissionId]);
       }
       await client.query('COMMIT');
       return nextStatus;
@@ -1586,6 +1594,8 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
           await this.rebalanceLabPassSample(client, labId);
         }
       }
+
+      await client.query("SELECT pg_notify('submission_updates', $1)", [input.submissionId]);
 
       await client.query('COMMIT');
     } catch (err) {

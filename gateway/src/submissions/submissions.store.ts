@@ -57,6 +57,7 @@ export class SubmissionStore {
   private readonly jobs = new Map<string, SubmissionJob>();
   private readonly idempotencyRecords = new Map<string, IdempotencyRecord<unknown>>();
   private readonly auditLogs: InMemoryAuditLogEntry[] = [];
+  private readonly localUpdateListeners = new Set<(submissionId: string) => void>();
 
   constructor(
     private readonly labsStore: LabsStore,
@@ -66,6 +67,19 @@ export class SubmissionStore {
 
   private get usePostgres(): boolean {
     return Boolean(this.postgres?.isEnabled());
+  }
+
+  subscribeLocalSubmissionUpdates(listener: (submissionId: string) => void): () => void {
+    this.localUpdateListeners.add(listener);
+    return () => {
+      this.localUpdateListeners.delete(listener);
+    };
+  }
+
+  private emitLocalSubmissionUpdate(submissionId: string): void {
+    for (const listener of this.localUpdateListeners) {
+      listener(submissionId);
+    }
   }
 
   resetSubmissions(): void {
@@ -293,6 +307,7 @@ export class SubmissionStore {
     const sub = this.submissions.get(candidate.submissionId);
     if (stage === 'JUDGE' && sub && sub.status === 'QUEUED') {
       sub.status = 'JUDGING';
+      this.emitLocalSubmissionUpdate(sub.id);
     }
     return { ...candidate };
   }
@@ -316,6 +331,7 @@ export class SubmissionStore {
       const sub = this.submissions.get(submissionId);
       if (sub && sub.status !== 'COMPLETED') {
         sub.status = 'JUDGE_ERROR';
+        this.emitLocalSubmissionUpdate(sub.id);
       }
       return 'FAILED';
     }
@@ -389,6 +405,7 @@ export class SubmissionStore {
     if (sub && input.overallVerdict !== 'AC') {
       this.rebalanceLabPassSampleInMemory(sub.labId);
     }
+    this.emitLocalSubmissionUpdate(input.submissionId);
   }
 
   async recordCheckerResultAsync(input: CheckerCompletionInput): Promise<void> {

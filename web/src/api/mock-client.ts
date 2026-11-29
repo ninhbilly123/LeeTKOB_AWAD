@@ -45,6 +45,8 @@ import type {
   StudentSubmissionSummary,
   StudentSubmissionView,
   SubmissionAcceptedDto,
+  SubmissionEventHandlers,
+  SubmissionEventSubscription,
   SubmissionSourceView,
 } from '../types/submission';
 import { isValidUuidV4 } from '../utils/idempotency';
@@ -1198,6 +1200,71 @@ export class MockApiClient implements LeeTkobApiClient {
       code: sub.code,
       submittedAt: sub.submittedAt,
     };
+  }
+
+  subscribeSubmissionEvents(
+    token: string,
+    submissionId: string,
+    handlers: SubmissionEventHandlers,
+  ): SubmissionEventSubscription {
+    let closed = false;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let lastFingerprint = '';
+
+    const close = () => {
+      closed = true;
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+
+    const emitSnapshotOrUpdate = async (isInitial: boolean) => {
+      if (closed) return;
+      try {
+        const view = await this.getStudentSubmission(token, submissionId);
+        if (closed) return;
+        const fingerprint = JSON.stringify({
+          status: view.status,
+          overallVerdict: view.overallVerdict,
+          passedTests: view.passedTests,
+          testVerdicts: view.testVerdicts,
+        });
+        const isTerminal = view.status === 'COMPLETED' || view.status === 'JUDGE_ERROR';
+        if (isInitial) {
+          lastFingerprint = fingerprint;
+          handlers.onUpdate(view, 'snapshot');
+          if (isTerminal) {
+            handlers.onDone?.(view);
+            close();
+          }
+          return;
+        }
+        if (fingerprint !== lastFingerprint) {
+          lastFingerprint = fingerprint;
+          handlers.onUpdate(view, 'update');
+        }
+        if (isTerminal) {
+          handlers.onDone?.(view);
+          close();
+        }
+      } catch (err) {
+        if (!closed) {
+          handlers.onError?.(err);
+          close();
+        }
+      }
+    };
+
+    void emitSnapshotOrUpdate(true).then(() => {
+      if (closed) return;
+      const intervalMs = Math.max(40, Math.min(250, this.judgeStepDelayMs || 40));
+      timer = setInterval(() => {
+        void emitSnapshotOrUpdate(false);
+      }, intervalMs);
+    });
+
+    return { close };
   }
 
   async listLabSubmissions(

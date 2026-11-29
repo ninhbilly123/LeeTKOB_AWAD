@@ -45,8 +45,11 @@ import type {
   StudentSubmissionSummary,
   StudentSubmissionView,
   SubmissionAcceptedDto,
+  SubmissionEventHandlers,
+  SubmissionEventSubscription,
   SubmissionPipelineStatus,
   SubmissionSourceView,
+  SubmissionSseEventType,
 } from '../types/submission';
 import { generateIdempotencyKey } from '../utils/idempotency';
 import type { LeeTkobApiClient } from './client.interface';
@@ -294,6 +297,75 @@ function findingMatchesBucket(
     return finding.verdict === 'unsure';
   }
   return finding.verdict === 'pass';
+}
+
+function mapGatewayStudentSubmission(dto: GatewayStudentSubmissionDto): StudentSubmissionView {
+  const publishedGrade =
+    dto.isPublished && dto.finalScore !== undefined
+      ? {
+          rawScore: dto.overallVerdict === 'AC' ? 10 : 0,
+          totalDeductions: (dto.deductions ?? []).reduce((sum, d) => sum + d.deduction, 0),
+          finalScore: dto.finalScore,
+          publishedAt: dto.publishedAt ?? dto.submittedAt,
+          manualScore: dto.manualScore ?? null,
+          manualScoreReason: dto.manualScoreReason ?? null,
+          confirmedDeductions: (dto.deductions ?? []).map((d) => ({
+            findingId: d.findingId,
+            constraintCode: d.constraintCode,
+            description: d.constraintText,
+            deduction: d.deduction,
+            evidenceLines: d.evidence.map((e) => e.line),
+            evidence: d.evidence.map((e) => ({ line: e.line, text: e.text })),
+            taNote: d.reason ?? undefined,
+          })),
+          appeals: dto.appeals ?? [],
+          scoreAdjustments: dto.scoreAdjustments ?? [],
+        }
+      : null;
+
+  return {
+    id: dto.id,
+    labId: dto.labId,
+    studentId: dto.studentId,
+    submittedAt: dto.submittedAt,
+    status: dto.status,
+    overallVerdict: dto.overallVerdict ?? null,
+    passedTests: dto.passedTests ?? 0,
+    totalTests: dto.totalTests ?? 0,
+    maxTimeMs: dto.maxTimeMs ?? null,
+    maxMemoryKb: dto.maxMemoryKb ?? null,
+    isCountedForGrade: Boolean(dto.isCountedForGrade ?? dto.isCounting),
+    code: dto.code ?? '',
+    compileOutput: dto.compileOutput ?? null,
+    testVerdicts: (dto.testVerdicts ?? []).map((t) => ({
+      ordinal: t.ordinal,
+      verdict: t.verdict,
+      timeMs: t.timeMs ?? undefined,
+    })),
+    publishedGrade,
+  };
+}
+
+function parseSseFrame(
+  rawFrame: string,
+): { eventType: SubmissionSseEventType; data: string } | null {
+  const lines = rawFrame.split('\n');
+  let eventName = 'update';
+  const dataLines: string[] = [];
+  for (const line of lines) {
+    if (!line || line.startsWith(':')) continue;
+    if (line.startsWith('event:')) {
+      eventName = line.slice(6).trim();
+    } else if (line.startsWith('data:')) {
+      dataLines.push(line.slice(5).trimStart());
+    }
+  }
+  if (dataLines.length === 0) {
+    return null;
+  }
+  const eventType: SubmissionSseEventType =
+    eventName === 'snapshot' || eventName === 'done' ? eventName : 'update';
+  return { eventType, data: dataLines.join('\n') };
 }
 
 function mapGatewayUser(dto: GatewayUserDto): SessionUser {
@@ -774,51 +846,7 @@ export class HttpApiClient implements LeeTkobApiClient {
       `/submissions/${encodeURIComponent(submissionId)}`,
       { token },
     );
-
-    const publishedGrade =
-      dto.isPublished && dto.finalScore !== undefined
-        ? {
-            rawScore: dto.overallVerdict === 'AC' ? 10 : 0,
-            totalDeductions: (dto.deductions ?? []).reduce((sum, d) => sum + d.deduction, 0),
-            finalScore: dto.finalScore,
-            publishedAt: dto.publishedAt ?? dto.submittedAt,
-            manualScore: dto.manualScore ?? null,
-            manualScoreReason: dto.manualScoreReason ?? null,
-            confirmedDeductions: (dto.deductions ?? []).map((d) => ({
-              findingId: d.findingId,
-              constraintCode: d.constraintCode,
-              description: d.constraintText,
-              deduction: d.deduction,
-              evidenceLines: d.evidence.map((e) => e.line),
-              evidence: d.evidence.map((e) => ({ line: e.line, text: e.text })),
-              taNote: d.reason ?? undefined,
-            })),
-            appeals: dto.appeals ?? [],
-            scoreAdjustments: dto.scoreAdjustments ?? [],
-          }
-        : null;
-
-    return {
-      id: dto.id,
-      labId: dto.labId,
-      studentId: dto.studentId,
-      submittedAt: dto.submittedAt,
-      status: dto.status,
-      overallVerdict: dto.overallVerdict ?? null,
-      passedTests: dto.passedTests ?? 0,
-      totalTests: dto.totalTests ?? 0,
-      maxTimeMs: dto.maxTimeMs ?? null,
-      maxMemoryKb: dto.maxMemoryKb ?? null,
-      isCountedForGrade: Boolean(dto.isCountedForGrade ?? dto.isCounting),
-      code: dto.code ?? '',
-      compileOutput: dto.compileOutput ?? null,
-      testVerdicts: (dto.testVerdicts ?? []).map((t) => ({
-        ordinal: t.ordinal,
-        verdict: t.verdict,
-        timeMs: t.timeMs ?? undefined,
-      })),
-      publishedGrade,
-    };
+    return mapGatewayStudentSubmission(dto);
   }
 
   getSubmissionSource(token: string, submissionId: string): Promise<SubmissionSourceView> {
@@ -826,6 +854,153 @@ export class HttpApiClient implements LeeTkobApiClient {
       `/submissions/${encodeURIComponent(submissionId)}/source`,
       { token },
     );
+  }
+
+  subscribeSubmissionEvents(
+    token: string,
+    submissionId: string,
+    handlers: SubmissionEventHandlers,
+  ): SubmissionEventSubscription {
+    const controller = new AbortController();
+    const path = `/submissions/${encodeURIComponent(submissionId)}/events`;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    let closed = false;
+
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      controller.abort();
+      if (reader) {
+        const activeReader = reader;
+        reader = null;
+        void activeReader.cancel().catch(() => undefined);
+      }
+    };
+
+    const runStream = async (activeToken: string, retried = false): Promise<void> => {
+      if (closed) return;
+      let response: Response;
+      try {
+        response = await fetch(`${this.baseUrl}${path}`, {
+          method: 'GET',
+          headers: {
+            Accept: 'text/event-stream',
+            Authorization: `Bearer ${activeToken}`,
+            'Cache-Control': 'no-cache',
+          },
+          signal: controller.signal,
+        });
+      } catch (err) {
+        if (closed || controller.signal.aborted) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        handlers.onError?.(err);
+        return;
+      }
+
+      if (response.status === 401 && !retried && this.tokenRefreshHandler) {
+        const refreshed = await this.tokenRefreshHandler(activeToken);
+        if (refreshed && !closed) {
+          await runStream(refreshed, true);
+          return;
+        }
+      }
+
+      if (!response.ok) {
+        let problem: Rfc9457ProblemDetails = {
+          type: 'https://leetkob.edu.vn/errors/http-error',
+          title: response.statusText || 'HTTP Error',
+          status: response.status,
+          detail: `Kết nối SSE thất bại với mã trạng thái ${response.status}.`,
+          instance: path,
+        };
+        try {
+          const parsed = (await response.json()) as Partial<Rfc9457ProblemDetails>;
+          problem = {
+            type: typeof parsed.type === 'string' ? parsed.type : problem.type,
+            title: typeof parsed.title === 'string' ? parsed.title : problem.title,
+            status: typeof parsed.status === 'number' ? parsed.status : response.status,
+            detail: typeof parsed.detail === 'string' ? parsed.detail : problem.detail,
+            instance: typeof parsed.instance === 'string' ? parsed.instance : path,
+            errors: Array.isArray(parsed.errors) ? parsed.errors : undefined,
+          };
+        } catch {
+          // Non-JSON error body
+        }
+        handlers.onError?.(new ApiError(problem));
+        return;
+      }
+
+      if (!response.body || typeof response.body.getReader !== 'function') {
+        handlers.onError?.(new Error('Streaming response body is unavailable.'));
+        return;
+      }
+
+      const activeReader = response.body.getReader();
+      reader = activeReader;
+      // Reuse a single TextDecoder with { stream: true } + final flush per Modern Web Guidance (js)
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let receivedDone = false;
+
+      const dispatchFrames = (flushFinal = false) => {
+        const normalized = buffer.replace(/\r\n/g, '\n');
+        const parts = normalized.split('\n\n');
+        buffer = flushFinal ? '' : (parts.pop() ?? '');
+
+        for (const rawFrame of parts) {
+          if (closed) return;
+          const parsedFrame = parseSseFrame(rawFrame);
+          if (!parsedFrame) continue;
+          try {
+            const dto = JSON.parse(parsedFrame.data) as GatewayStudentSubmissionDto;
+            const mapped = mapGatewayStudentSubmission(dto);
+            handlers.onUpdate(mapped, parsedFrame.eventType);
+            if (parsedFrame.eventType === 'done') {
+              receivedDone = true;
+              handlers.onDone?.(mapped);
+              close();
+              return;
+            }
+          } catch {
+            // Ignore malformed SSE JSON payload rather than crashing stream reader
+          }
+        }
+      };
+
+      try {
+        while (!closed) {
+          const { value, done } = await activeReader.read();
+          if (done) {
+            buffer += decoder.decode();
+            dispatchFrames(true);
+            break;
+          }
+          if (value) {
+            buffer += decoder.decode(value, { stream: true });
+            dispatchFrames(false);
+          }
+        }
+        if (!closed && !receivedDone) {
+          handlers.onError?.(
+            new Error('SSE stream closed before submission reached terminal state.'),
+          );
+        }
+      } catch (err) {
+        if (closed || controller.signal.aborted) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        handlers.onError?.(err);
+      } finally {
+        reader = null;
+        try {
+          activeReader.releaseLock();
+        } catch {
+          // Ignore lock release failure
+        }
+      }
+    };
+
+    void runStream(token);
+    return { close };
   }
 
   async listLabSubmissions(

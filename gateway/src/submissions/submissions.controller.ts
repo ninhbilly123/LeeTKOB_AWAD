@@ -15,6 +15,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Response } from 'express';
+import { SubmissionEventsService } from './submission-events.service';
 import { SubmissionsService, TaReviewDecisionPayload } from './submissions.service';
 import { ClassOwnershipGuard } from '../common/guards/class-ownership.guard';
 import { JwtAuthGuard, JwtAuthenticatedRequest } from '../common/guards/jwt-auth.guard';
@@ -121,7 +122,10 @@ function parseTaReviewDecisionPayload(body: Record<string, unknown>): TaReviewDe
 
 @Controller('labs')
 export class SubmissionsController {
-  constructor(private readonly submissionsService: SubmissionsService) {}
+  constructor(
+    private readonly submissionsService: SubmissionsService,
+    private readonly submissionEvents: SubmissionEventsService,
+  ) {}
 
   @Post(':labId/submissions')
   @HttpCode(201)
@@ -272,6 +276,28 @@ export class SubmissionsController {
       req.user.id,
       req.user.role,
     );
+  }
+
+  @Get(':labId/submissions/:submissionId/events')
+  @UseGuards(JwtAuthGuard)
+  async streamSubmissionEvents(
+    @Param('labId') labId: string,
+    @Param('submissionId') submissionId: string,
+    @Req() req: JwtAuthenticatedRequest,
+    @Res() res: Response,
+  ) {
+    await this.submissionEvents.streamSubmissionEvents({
+      req,
+      res,
+      submissionId,
+      fetchSnapshot: () =>
+        this.submissionsService.getSubmissionResultForUser(
+          labId,
+          submissionId,
+          req.user.id,
+          req.user.role,
+        ),
+    });
   }
 
   @Get(':labId/submissions/:submissionId')
@@ -539,7 +565,34 @@ export class SubmissionsController {
 @Controller('submissions')
 @UseGuards(JwtAuthGuard)
 export class SubmissionLookupController {
-  constructor(private readonly submissionsService: SubmissionsService) {}
+  constructor(
+    private readonly submissionsService: SubmissionsService,
+    private readonly submissionEvents: SubmissionEventsService,
+  ) {}
+
+  @Get(':submissionId/events')
+  async streamEventsById(
+    @Param('submissionId') submissionId: string,
+    @Req() req: JwtAuthenticatedRequest,
+    @Res() res: Response,
+  ) {
+    const sub = await this.submissionsService.getSubmission(submissionId);
+    if (!sub) {
+      throw problemException(HttpStatus.NOT_FOUND, `Submission '${submissionId}' was not found.`);
+    }
+    await this.submissionEvents.streamSubmissionEvents({
+      req,
+      res,
+      submissionId: sub.id,
+      fetchSnapshot: () =>
+        this.submissionsService.getSubmissionResultForUser(
+          sub.labId,
+          sub.id,
+          req.user.id,
+          req.user.role,
+        ),
+    });
+  }
 
   @Get(':submissionId/source')
   async getSourceById(

@@ -130,3 +130,15 @@ export interface SubmissionSourceView {
   code: string;
   submittedAt: string;
 }
+
+export type SubmissionSseEventType = 'snapshot' | 'update' | 'done';
+
+export interface SubmissionEventHandlers {
+  onUpdate: (submission: StudentSubmissionView, eventType: SubmissionSseEventType) => void;
+  onDone?: (submission: StudentSubmissionView) => void;
+  onError?: (error: unknown) => void;
+}
+
+export interface SubmissionEventSubscription {
+  close: () => void;
+}
