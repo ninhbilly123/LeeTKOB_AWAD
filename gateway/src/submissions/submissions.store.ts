@@ -936,4 +936,42 @@ export class SubmissionStore {
 
     return result;
   }
+
+  /**
+   * In-memory FAQ-07 & E6 helper: removes stale findings for modified/deleted constraints
+   * and marks counted AC submissions as PENDING checker re-evaluation when constraints were modified.
+   */
+  invalidateFindingsForConstraints(
+    labId: string,
+    deletedConstraintIdsOrCodes: ReadonlyArray<string>,
+    modifiedConstraintIdsOrCodes: ReadonlyArray<string>,
+  ): number {
+    const affected = new Set([...deletedConstraintIdsOrCodes, ...modifiedConstraintIdsOrCodes]);
+    if (affected.size === 0) {
+      return 0;
+    }
+
+    for (const [subId, list] of this.findings.entries()) {
+      const sub = this.submissions.get(subId);
+      if (!sub || sub.labId !== labId) continue;
+      const retained = list.filter(
+        (f) => !affected.has(f.constraintId) && !affected.has(f.constraintCode),
+      );
+      this.findings.set(subId, retained);
+    }
+
+    if (modifiedConstraintIdsOrCodes.length === 0) {
+      return 0;
+    }
+
+    let recheckQueuedCount = 0;
+    for (const sub of this.submissions.values()) {
+      if (sub.labId === labId && sub.isCounting && sub.overallVerdict === 'AC') {
+        sub.checkerStatus = 'PENDING';
+        sub.checkedAt = null;
+        recheckQueuedCount += 1;
+      }
+    }
+    return recheckQueuedCount;
+  }
 }

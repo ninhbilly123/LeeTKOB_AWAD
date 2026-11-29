@@ -2,12 +2,16 @@ import type { AuthSession, LoginInput, RegisterInput, SessionUser, UserRole } fr
 import {
   MAX_CPP_CODE_BYTES,
   type ClassSummary,
+  type ConstraintRevisionItem,
   type CreateClassInput,
   type CreateLabInput,
   type EnrollStudentsResult,
+  type LabConstraintRevisionsResponse,
   type LabSummary,
   type StudentLabDetail,
   type TaLabDetail,
+  type UpdateLabConstraintItem,
+  type UpdateLabConstraintsResult,
 } from '../types/lab';
 import {
   ApiError,
@@ -191,6 +195,7 @@ export class MockApiClient implements LeeTkobApiClient {
   private readonly labs: TaLabDetail[];
   private readonly submissions: MockInternalSubmission[];
   private readonly appeals: GradeAppealItem[] = [];
+  private readonly constraintRevisions = new Map<string, ConstraintRevisionItem[]>();
   private readonly tokens = new Map<string, MockUserRecord>();
   private readonly refreshTokens = new Map<string, { userId: string; revoked: boolean }>();
   private readonly idempotencyStore = new Map<string, IdempotencyEntry>();
@@ -786,6 +791,7 @@ export class MockApiClient implements LeeTkobApiClient {
       memoryLimitMb: lab.memoryLimitMb,
       maxCodeBytes: MAX_CPP_CODE_BYTES,
       publishedAt: lab.publishedAt,
+      constraintsUpdatedAt: lab.constraintsUpdatedAt ?? null,
       sampleTests: lab.testCases
         .filter((tc) => tc.isSample)
         .map((tc) => ({
@@ -1830,5 +1836,240 @@ export class MockApiClient implements LeeTkobApiClient {
     }
 
     return { ...appeal, evidence: appeal.evidence.map((e) => ({ ...e })) };
+  }
+
+  async listLabConstraintRevisions(
+    token: string,
+    labId: string,
+  ): Promise<LabConstraintRevisionsResponse> {
+    const instance = `/labs/${labId}/constraints/revisions`;
+    const user = this.authenticate(token, instance);
+    const lab = this.getLabOrThrow(labId, instance);
+    this.ensureClassAccess(user, lab.classId, instance);
+    return {
+      labId: lab.id,
+      constraintsUpdatedAt: lab.constraintsUpdatedAt ?? lab.openedAt ?? null,
+      revisions: (this.constraintRevisions.get(lab.id) ?? []).map((r) => ({ ...r })),
+    };
+  }
+
+  async updateLabConstraints(
+    token: string,
+    labId: string,
+    constraints: UpdateLabConstraintItem[],
+    reason?: string | null,
+  ): Promise<UpdateLabConstraintsResult> {
+    const instance = `/labs/${labId}/constraints`;
+    const user = this.authenticate(token, instance);
+    if (user.role === 'STUDENT') {
+      throw problemError(
+        403,
+        'forbidden',
+        'Forbidden',
+        'Chỉ Trợ giảng phụ trách lớp hoặc Admin mới được sửa ràng buộc (FAQ-07).',
+        instance,
+      );
+    }
+    const lab = this.getLabOrThrow(labId, instance);
+    this.ensureClassAccess(user, lab.classId, instance);
+
+    if (lab.publishedAt) {
+      throw problemError(
+        409,
+        'lab-already-published',
+        'Conflict',
+        'Không thể sửa ràng buộc sau khi điểm bài Lab đã được công bố (FAQ-07).',
+        instance,
+      );
+    }
+
+    const nowMs = this.nowProvider();
+    const nowIso = new Date(nowMs).toISOString();
+    const isPostOpen = nowMs >= Date.parse(lab.openedAt);
+    const cleanReason = reason?.trim() ? reason.trim() : null;
+
+    const existing = lab.constraints;
+    const matchedIds = new Set<string>();
+    const nextConstraints: TaLabDetail['constraints'] = [];
+    const createdRevisions: ConstraintRevisionItem[] = [];
+    const modifiedCodes = new Set<string>();
+
+    for (const item of constraints) {
+      const code = item.code.trim();
+      const desc = item.description.trim();
+      if (
+        !code ||
+        !desc ||
+        !Number.isFinite(item.deduction) ||
+        item.deduction < 0 ||
+        item.deduction > 10
+      ) {
+        throw problemError(
+          400,
+          'bad-request',
+          'Bad Request',
+          'Mỗi ràng buộc cần mã, mô tả không rỗng và mức trừ từ 0 đến 10.',
+          instance,
+        );
+      }
+
+      const found =
+        existing.find((c) => !matchedIds.has(c.id) && Boolean(item.id) && c.id === item.id) ??
+        existing.find((c) => !matchedIds.has(c.id) && c.code === code);
+
+      if (!found) {
+        if (isPostOpen) {
+          throw problemError(
+            409,
+            'constraint-add-forbidden-after-open',
+            'Conflict',
+            `Không được thêm ràng buộc mới '${code}' sau khi bài Lab đã mở nhận bài (FAQ-07).`,
+            instance,
+          );
+        }
+        const newId = `con_${lab.id}_${++this.nextIdSeq}`;
+        nextConstraints.push({
+          id: newId,
+          code,
+          type: item.type,
+          description: desc,
+          patterns: [...item.patterns],
+          deduction: item.deduction,
+        });
+        createdRevisions.push({
+          id: `crev_${++this.nextIdSeq}`,
+          labId: lab.id,
+          constraintId: newId,
+          constraintCode: code,
+          action: 'CREATE',
+          isPostOpen: false,
+          previousText: '',
+          newText: desc,
+          previousDeduction: 0,
+          newDeduction: item.deduction,
+          changedBy: user.id,
+          reason: cleanReason,
+          createdAt: nowIso,
+        });
+        continue;
+      }
+
+      matchedIds.add(found.id);
+      if (isPostOpen && item.deduction > found.deduction) {
+        throw problemError(
+          409,
+          'constraint-deduction-increase-forbidden',
+          'Conflict',
+          `Không được tăng mức trừ của ràng buộc '${found.code}' sau khi bài Lab đã mở nhận bài (FAQ-07).`,
+          instance,
+        );
+      }
+
+      const changed =
+        found.code !== code ||
+        found.description !== desc ||
+        found.deduction !== item.deduction ||
+        found.type !== item.type ||
+        found.patterns.join('|') !== item.patterns.join('|');
+
+      nextConstraints.push({
+        id: found.id,
+        code,
+        type: item.type,
+        description: desc,
+        patterns: [...item.patterns],
+        deduction: item.deduction,
+      });
+
+      if (changed) {
+        modifiedCodes.add(code);
+        createdRevisions.push({
+          id: `crev_${++this.nextIdSeq}`,
+          labId: lab.id,
+          constraintId: found.id,
+          constraintCode: code,
+          action: 'UPDATE',
+          isPostOpen,
+          previousText: found.description,
+          newText: desc,
+          previousDeduction: found.deduction,
+          newDeduction: item.deduction,
+          changedBy: user.id,
+          reason: cleanReason,
+          createdAt: nowIso,
+        });
+      }
+    }
+
+    const deletedIds = new Set<string>();
+    for (const ex of existing) {
+      if (!matchedIds.has(ex.id)) {
+        deletedIds.add(ex.id);
+        createdRevisions.push({
+          id: `crev_${++this.nextIdSeq}`,
+          labId: lab.id,
+          constraintId: null,
+          constraintCode: ex.code,
+          action: 'DELETE',
+          isPostOpen,
+          previousText: ex.description,
+          newText: '',
+          previousDeduction: ex.deduction,
+          newDeduction: 0,
+          changedBy: user.id,
+          reason: cleanReason,
+          createdAt: nowIso,
+        });
+      }
+    }
+
+    let recheckQueuedCount = 0;
+    if (createdRevisions.length > 0) {
+      lab.constraints = nextConstraints;
+      lab.constraintsUpdatedAt = nowIso;
+      const prevRevs = this.constraintRevisions.get(lab.id) ?? [];
+      this.constraintRevisions.set(lab.id, [...createdRevisions, ...prevRevs]);
+
+      for (const sub of this.submissions) {
+        if (sub.labId !== lab.id || sub.overallVerdict !== 'AC') continue;
+        if (deletedIds.size > 0) {
+          sub.constraintVerdicts = sub.constraintVerdicts.filter(
+            (cv) => !deletedIds.has(cv.constraintId),
+          );
+        }
+        if (modifiedCodes.size > 0) {
+          const evaluated = evaluateMockConstraints(sub.code, lab);
+          sub.queueBucket = evaluated.bucket;
+          sub.constraintVerdicts = evaluated.verdicts.map((cv) => ({
+            ...cv,
+            findingId: `fnd_${sub.id}_${cv.code}`,
+            reviewStatus:
+              cv.verdict === 'violation' ||
+              cv.verdict === 'unsure' ||
+              evaluated.bucket === 'PASS_SAMPLE_10PCT'
+                ? 'PENDING_REVIEW'
+                : 'NOT_QUEUED',
+            taDecision: null,
+            taDeduction: null,
+            taEvidence: null,
+            taReason: null,
+            reviewedBy: null,
+            reviewedAt: null,
+          }));
+          if (sub.isCountedForGrade) {
+            recheckQueuedCount += 1;
+          }
+        }
+      }
+    }
+
+    return {
+      lab: {
+        ...lab,
+        constraints: lab.constraints.map((c) => ({ ...c, patterns: [...c.patterns] })),
+      },
+      revisions: createdRevisions,
+      recheckQueuedCount,
+    };
   }
 }

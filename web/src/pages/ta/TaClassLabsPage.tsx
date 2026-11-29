@@ -4,6 +4,7 @@ import { useAuth } from '../../auth/auth-context-core';
 import { ProblemBanner } from '../../components/ProblemBanner';
 import tableStyles from '../../components/ResponsiveTable.module.css';
 import { EmptyPanel, ForbiddenPanel, LoadingPanel } from '../../components/StatePanels';
+import { TaConstraintsModal } from '../../components/TaConstraintsModal';
 import { Link } from '../../router/router';
 import { useRouter } from '../../router/router-core';
 import type { ClassSummary, LabSummary } from '../../types/lab';
@@ -42,6 +43,7 @@ export function TaClassLabsPage({ classId }: TaClassLabsPageProps) {
   const [enrolling, setEnrolling] = useState(false);
   const [enrollError, setEnrollError] = useState<Rfc9457ProblemDetails | null>(null);
   const [enrollNotice, setEnrollNotice] = useState<string | null>(null);
+  const [editingConstraintsLabId, setEditingConstraintsLabId] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     if (!session) return;
@@ -254,9 +256,20 @@ export function TaClassLabsPage({ classId }: TaClassLabsPageProps) {
                     {lab.publishedAt ? 'Đã công bố' : 'Nháp — Chờ TA duyệt'}
                   </td>
                   <td data-label="Thao tác">
-                    <Link to={`/ta/labs/${lab.id}/review`} className="btn btn-primary">
-                      Mở Hàng chờ Review
-                    </Link>
+                    <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                      <Link to={`/ta/labs/${lab.id}/review`} className="btn btn-primary">
+                        Mở Hàng chờ Review
+                      </Link>
+                      {api.updateLabConstraints && (
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => setEditingConstraintsLabId(lab.id)}
+                        >
+                          Sửa ràng buộc
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -315,6 +328,15 @@ export function TaClassLabsPage({ classId }: TaClassLabsPageProps) {
           </div>
         </form>
       </dialog>
+
+      {editingConstraintsLabId && (
+        <TaConstraintsModal
+          labId={editingConstraintsLabId}
+          open={Boolean(editingConstraintsLabId)}
+          onClose={() => setEditingConstraintsLabId(null)}
+          onSaved={() => void loadData()}
+        />
+      )}
     </div>
   );
 }

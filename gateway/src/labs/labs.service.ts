@@ -6,7 +6,14 @@ import { ClassesStore } from '../classes/classes.store';
 import { PostgresPersistence } from '../persistence/postgres.store';
 import { SubmissionStore } from '../submissions/submissions.store';
 import { LabsStore } from './labs.store';
-import { Lab, LabConstraint, LabTestCase, UserRole } from '../submissions/submissions.types';
+import {
+  ConstraintRevisionRecord,
+  Lab,
+  LabConstraint,
+  LabTestCase,
+  UpdateLabConstraintsResult,
+  UserRole,
+} from '../submissions/submissions.types';
 import { CreateLabInput } from './dto/create-lab.dto';
 
 const REVIEW_NOTICE =
@@ -27,6 +34,7 @@ export interface LabStudentView {
   isActive: boolean;
   publishedAt: string | null;
   isPublished: boolean;
+  constraintsUpdatedAt?: string;
   createdAt?: string;
   constraints: LabConstraint[];
   testCases: LabTestCase[];
@@ -231,6 +239,7 @@ export class LabsService {
       isActive: lab.isActive,
       publishedAt: lab.publishedAt ?? null,
       isPublished: lab.isPublished ?? lab.publishedAt != null,
+      ...(lab.constraintsUpdatedAt ? { constraintsUpdatedAt: lab.constraintsUpdatedAt } : {}),
       createdAt: lab.createdAt,
       constraints: (lab.constraints ?? []).map((c) => ({
         id: c.id,
@@ -240,6 +249,99 @@ export class LabsService {
       })),
       testCases: (lab.testCases ?? []).filter((tc) => !tc.isHidden),
       reviewNotice: REVIEW_NOTICE,
+    };
+  }
+
+  async updateLabConstraints(
+    labId: string,
+    actorId: string,
+    role: UserRole,
+    constraints: LabConstraint[],
+    reason?: string | null,
+    nowMs: number = Date.now(),
+  ): Promise<UpdateLabConstraintsResult> {
+    if (role !== 'TA' && role !== 'ADMIN') {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Only assigned TAs or admins may modify lab constraints (FAQ-07).',
+      );
+    }
+
+    const lab = await this.labsStore.getLabAsync(labId);
+    if (!lab) {
+      throw problemException(
+        HttpStatus.NOT_FOUND,
+        `The requested lab with ID '${labId}' does not exist.`,
+      );
+    }
+
+    if (role === 'TA') {
+      const managedClasses = await this.authStore.taClassesAsync(actorId);
+      if (!managedClasses.includes(lab.classId)) {
+        throw problemException(
+          HttpStatus.FORBIDDEN,
+          'You are not authorized to modify labs in this class.',
+        );
+      }
+    }
+
+    return this.labsStore.updateLabConstraintsAsync({
+      labId,
+      actorId,
+      constraints,
+      reason: reason ?? null,
+      nowMs,
+      onInvalidateInMemory: (deletedIdsOrCodes, modifiedIdsOrCodes) =>
+        this.submissionStore
+          ? this.submissionStore.invalidateFindingsForConstraints(
+              labId,
+              deletedIdsOrCodes,
+              modifiedIdsOrCodes,
+            )
+          : 0,
+    });
+  }
+
+  async listConstraintRevisions(
+    labId: string,
+    userId: string,
+    role: UserRole,
+  ): Promise<{
+    labId: string;
+    constraintsUpdatedAt: string | null;
+    revisions: ConstraintRevisionRecord[];
+  }> {
+    const lab = await this.labsStore.getLabAsync(labId);
+    if (!lab) {
+      throw problemException(
+        HttpStatus.NOT_FOUND,
+        `The requested lab with ID '${labId}' does not exist.`,
+      );
+    }
+
+    if (role === 'TA') {
+      const managedClasses = await this.authStore.taClassesAsync(userId);
+      if (!managedClasses.includes(lab.classId)) {
+        throw problemException(
+          HttpStatus.FORBIDDEN,
+          'You are not authorized to access labs in this class.',
+        );
+      }
+    } else if (role === 'STUDENT') {
+      const enrolledClasses = await this.authStore.activeClassesAsync(userId);
+      if (!enrolledClasses.includes(lab.classId)) {
+        throw problemException(
+          HttpStatus.FORBIDDEN,
+          'You are not enrolled in the class owning this lab.',
+        );
+      }
+    }
+
+    const revisions = await this.labsStore.listConstraintRevisionsAsync(labId);
+    return {
+      labId: lab.id,
+      constraintsUpdatedAt: lab.constraintsUpdatedAt ?? lab.createdAt ?? null,
+      revisions,
     };
   }
 }

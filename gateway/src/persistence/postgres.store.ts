@@ -5,10 +5,13 @@ import type { DbPoolSettings } from '../common/config';
 import { problemException } from '../common/http-problems';
 import type { KeysetCursor } from '../common/pagination';
 import { deriveConstraintMetadataFromText } from '../labs/constraint-metadata.util';
+import { computeConstraintRevisionPlan } from '../labs/constraint-revisions.util';
 import {
   CheckerCompletionInput,
   ClassRecord,
   ConstraintFindingRecord,
+  ConstraintRevisionAction,
+  ConstraintRevisionRecord,
   CreateGradeAppealInput,
   CreateStudentUserInput,
   DEFAULT_SUBMISSION_LIMITS,
@@ -31,11 +34,13 @@ import {
   SubmissionTestResult,
   TaFindingReviewInput,
   TaReviewQueueEntry,
+  UpdateLabConstraintsResult,
   UserProfile,
   UserRole,
 } from '../submissions/submissions.types';
 import { assertMigrationsApplied } from './migrations';
 import {
+  centipointsToPoints,
   mapConstraintFindingRow,
   mapConstraintRow,
   mapLabRow,
@@ -2656,5 +2661,338 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
        WHERE token_hash = $1`,
       [tokenHash, nowIso],
     );
+  }
+
+  async listLabConstraintRevisions(labId: string): Promise<ConstraintRevisionRecord[]> {
+    const res = await this.requirePool().query<Record<string, unknown>>(
+      `SELECT id, lab_id, constraint_id, constraint_code, action, is_post_open,
+              previous_text, new_text, previous_deduction_centipoints,
+              new_deduction_centipoints, changed_by, reason, created_at
+       FROM lab_constraint_revisions
+       WHERE lab_id = $1
+       ORDER BY created_at DESC, id DESC`,
+      [labId],
+    );
+    return res.rows.map((row) => ({
+      id: String(row.id),
+      labId: String(row.lab_id),
+      constraintId: row.constraint_id ? String(row.constraint_id) : null,
+      constraintCode: String(row.constraint_code),
+      action: String(row.action ?? 'UPDATE') as ConstraintRevisionAction,
+      isPostOpen: Boolean(row.is_post_open ?? true),
+      previousText: String(row.previous_text ?? ''),
+      newText: String(row.new_text ?? ''),
+      previousDeduction: centipointsToPoints(Number(row.previous_deduction_centipoints ?? 0)),
+      newDeduction: centipointsToPoints(Number(row.new_deduction_centipoints ?? 0)),
+      changedBy: String(row.changed_by),
+      reason: row.reason !== null && row.reason !== undefined ? String(row.reason) : null,
+      createdAt: toIsoString(row.created_at),
+    }));
+  }
+
+  async updateLabConstraintsAtomic(params: {
+    labId: string;
+    actorId: string;
+    constraints: LabConstraint[];
+    reason?: string | null;
+    nowMs?: number;
+  }): Promise<UpdateLabConstraintsResult> {
+    const nowMs = params.nowMs ?? Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const cleanReason =
+      params.reason && params.reason.trim().length > 0 ? params.reason.trim() : null;
+
+    const client = await this.requirePool().connect();
+    try {
+      await client.query('BEGIN');
+      const labRes = await client.query<Record<string, unknown>>(
+        `SELECT l.*, c.code AS class_code
+         FROM labs l
+         LEFT JOIN classes c ON c.id = l.class_id
+         WHERE l.id = $1
+         FOR UPDATE OF l`,
+        [params.labId],
+      );
+      const labRow = labRes.rows[0];
+      if (!labRow) {
+        throw problemException(
+          HttpStatus.NOT_FOUND,
+          `The requested lab with ID '${params.labId}' does not exist.`,
+        );
+      }
+
+      const tcRes = await client.query<Record<string, unknown>>(
+        'SELECT * FROM lab_test_cases WHERE lab_id = $1 ORDER BY ordinal ASC',
+        [params.labId],
+      );
+      const conRes = await client.query<Record<string, unknown>>(
+        'SELECT * FROM lab_constraints WHERE lab_id = $1 ORDER BY ordinal ASC FOR UPDATE',
+        [params.labId],
+      );
+      // Preserve real DB primary key (lab_constraints.id) for FK & DELETE operations
+      const existingDbConstraints: LabConstraint[] = conRes.rows.map((row) => ({
+        ...mapConstraintRow(row),
+        id: String(row.id),
+        code: String(row.constraint_code ?? row.id),
+      }));
+      const openedAtIso = labRow.opened_at ? toIsoString(labRow.opened_at) : null;
+      const isPostOpen = openedAtIso ? nowMs >= Date.parse(openedAtIso) : true;
+      const isPublished = labRow.published_at !== null && labRow.published_at !== undefined;
+
+      const plan = computeConstraintRevisionPlan({
+        labId: params.labId,
+        existingConstraints: existingDbConstraints,
+        incomingConstraints: params.constraints,
+        isPostOpen,
+        isPublished,
+        actorId: params.actorId,
+        reason: cleanReason,
+        nowIso,
+        idForNewConstraint: (code) => `con_${params.labId}_${code}`,
+      });
+
+      let recheckQueuedCount = 0;
+
+      if (plan.changed) {
+        const deleteRevisions = plan.revisions.filter((r) => r.action === 'DELETE');
+        for (const rev of deleteRevisions) {
+          await client.query(
+            `INSERT INTO lab_constraint_revisions (
+               id, lab_id, constraint_id, constraint_code, action, is_post_open,
+               previous_text, new_text, previous_deduction_centipoints,
+               new_deduction_centipoints, changed_by, reason, created_at
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+            [
+              rev.id,
+              rev.labId,
+              rev.constraintId,
+              rev.constraintCode,
+              rev.action,
+              rev.isPostOpen,
+              rev.previousText,
+              rev.newText,
+              pointsToCentipoints(rev.previousDeduction),
+              pointsToCentipoints(rev.newDeduction),
+              rev.changedBy,
+              rev.reason,
+              rev.createdAt,
+            ],
+          );
+        }
+
+        if (plan.deletedConstraintIds.length > 0) {
+          await client.query(
+            'DELETE FROM lab_constraints WHERE lab_id = $1 AND id = ANY($2::text[])',
+            [params.labId, plan.deletedConstraintIds],
+          );
+        }
+
+        // Shift existing ordinals to avoid transient UNIQUE (lab_id, ordinal) collisions
+        await client.query(
+          'UPDATE lab_constraints SET ordinal = ordinal + 100000 WHERE lab_id = $1',
+          [params.labId],
+        );
+
+        for (let idx = 0; idx < plan.nextConstraints.length; idx += 1) {
+          const c = plan.nextConstraints[idx];
+          const code = (c.code ?? c.id).trim();
+          const checkType = c.checkType === 'HARD_RULE' ? 'HARD_RULE' : 'LLM';
+          const banPatterns = c.banPatterns ?? [];
+          await client.query(
+            `INSERT INTO lab_constraints (
+               id, lab_id, constraint_code, check_type, constraint_text,
+               ban_patterns, deduction_centipoints, ordinal
+             ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
+             ON CONFLICT (id) DO UPDATE SET
+               constraint_code = EXCLUDED.constraint_code,
+               check_type = EXCLUDED.check_type,
+               constraint_text = EXCLUDED.constraint_text,
+               ban_patterns = EXCLUDED.ban_patterns,
+               deduction_centipoints = EXCLUDED.deduction_centipoints,
+               ordinal = EXCLUDED.ordinal`,
+            [
+              c.id,
+              params.labId,
+              code,
+              checkType,
+              c.text,
+              JSON.stringify(banPatterns),
+              pointsToCentipoints(c.deduction),
+              idx + 1,
+            ],
+          );
+        }
+
+        const nonDeleteRevisions = plan.revisions.filter((r) => r.action !== 'DELETE');
+        for (const rev of nonDeleteRevisions) {
+          await client.query(
+            `INSERT INTO lab_constraint_revisions (
+               id, lab_id, constraint_id, constraint_code, action, is_post_open,
+               previous_text, new_text, previous_deduction_centipoints,
+               new_deduction_centipoints, changed_by, reason, created_at
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+            [
+              rev.id,
+              rev.labId,
+              rev.constraintId,
+              rev.constraintCode,
+              rev.action,
+              rev.isPostOpen,
+              rev.previousText,
+              rev.newText,
+              pointsToCentipoints(rev.previousDeduction),
+              pointsToCentipoints(rev.newDeduction),
+              rev.changedBy,
+              rev.reason,
+              rev.createdAt,
+            ],
+          );
+        }
+
+        await client.query('UPDATE labs SET constraints_updated_at = $2 WHERE id = $1', [
+          params.labId,
+          nowIso,
+        ]);
+
+        const updatedConstraintsJson = JSON.stringify(plan.nextConstraints);
+        // Keep queued/processing jobs aligned with latest constraints
+        await client.query(
+          `UPDATE submission_jobs
+           SET payload = jsonb_set(payload, '{constraints}', $2::jsonb, true),
+               updated_at = NOW()
+           WHERE lab_id = $1 AND status IN ('PENDING', 'PROCESSING')`,
+          [params.labId, updatedConstraintsJson],
+        );
+
+        // FAQ-07 & E6: invalidate stale findings for modified constraints and re-queue counted AC submissions
+        if (plan.modifiedConstraintIds.length > 0) {
+          await client.query(
+            `DELETE FROM constraint_findings
+             WHERE lab_id = $1 AND constraint_id = ANY($2::text[])`,
+            [params.labId, plan.modifiedConstraintIds],
+          );
+
+          const countedAcRes = await client.query<Record<string, unknown>>(
+            `SELECT s.*, u.username, u.email, u.display_name
+             FROM submissions s
+             LEFT JOIN users u ON u.id = s.student_id
+             WHERE s.lab_id = $1
+               AND s.is_counting = TRUE
+               AND s.overall_verdict = 'AC'`,
+            [params.labId],
+          );
+
+          if (countedAcRes.rows.length > 0) {
+            const subIds = countedAcRes.rows.map((r) => String(r.id));
+            await client.query(
+              `UPDATE submissions
+               SET checker_status = 'PENDING', checked_at = NULL
+               WHERE id = ANY($1::text[])`,
+              [subIds],
+            );
+
+            const updatedLabForJobs = mapLabRow(
+              { ...labRow, constraints_updated_at: nowIso },
+              tcRes.rows.map(mapTestCaseRow),
+              plan.nextConstraints,
+            );
+
+            for (const subRow of countedAcRes.rows) {
+              const subId = String(subRow.id);
+              const existingJobRes = await client.query<{ id: string }>(
+                'SELECT id FROM submission_jobs WHERE submission_id = $1',
+                [subId],
+              );
+              if (existingJobRes.rows.length > 0) {
+                await client.query(
+                  `UPDATE submission_jobs
+                   SET stage = 'CHECK',
+                       status = 'PENDING',
+                       attempts = 0,
+                       locked_by = NULL,
+                       locked_at = NULL,
+                       last_error = NULL,
+                       available_at = NOW(),
+                       payload = jsonb_set(payload, '{constraints}', $2::jsonb, true),
+                       updated_at = NOW()
+                   WHERE submission_id = $1`,
+                  [subId, updatedConstraintsJson],
+                );
+              } else {
+                const mappedSub = mapSubmissionRow(subRow);
+                const studentIdentifiers = [
+                  mappedSub.studentId,
+                  subRow.username ? String(subRow.username) : '',
+                  subRow.email ? String(subRow.email) : '',
+                  subRow.display_name ? String(subRow.display_name) : '',
+                ].filter((v) => v.length > 0);
+                const job = buildSubmissionJob(
+                  mappedSub,
+                  updatedLabForJobs,
+                  nowIso,
+                  studentIdentifiers,
+                );
+                await client.query(
+                  `INSERT INTO submission_jobs (
+                     id, submission_id, lab_id, stage, status, attempts, max_attempts,
+                     available_at, payload, created_at, updated_at
+                   ) VALUES ($1, $2, $3, 'CHECK', 'PENDING', 0, $4, NOW(), $5::jsonb, $6, $6)`,
+                  [job.id, subId, params.labId, 3, JSON.stringify(job), nowIso],
+                );
+              }
+              await client.query("SELECT pg_notify('submission_jobs_ready', $1)", [subId]);
+              recheckQueuedCount += 1;
+            }
+          }
+        }
+
+        await client.query(
+          `INSERT INTO audit_logs (id, lab_id, submission_id, actor_id, action, before_state, after_state, reason)
+           VALUES ($1, $2, NULL, $3, 'UPDATE_LAB_CONSTRAINTS', $4::jsonb, $5::jsonb, $6)`,
+          [
+            `aud_${randomUUID()}`,
+            params.labId,
+            params.actorId,
+            JSON.stringify({ constraints: existingDbConstraints }),
+            JSON.stringify({
+              constraints: plan.nextConstraints,
+              revisionsCount: plan.revisions.length,
+              recheckQueuedCount,
+              isPostOpen,
+            }),
+            cleanReason,
+          ],
+        );
+      }
+
+      await client.query('COMMIT');
+
+      const publicNextConstraints: LabConstraint[] = plan.nextConstraints.map((c) => ({
+        ...c,
+        id: (c.code ?? c.id).trim(),
+      }));
+      const updatedLab = mapLabRow(
+        plan.changed ? { ...labRow, constraints_updated_at: nowIso } : labRow,
+        tcRes.rows.map(mapTestCaseRow),
+        publicNextConstraints,
+      );
+      const normalizedRevisions = plan.revisions.map((rev) =>
+        rev.action === 'DELETE' ? { ...rev, constraintId: null } : rev,
+      );
+      return {
+        lab: updatedLab,
+        revisions: normalizedRevisions,
+        recheckQueuedCount,
+      };
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Ignore rollback failure
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 }

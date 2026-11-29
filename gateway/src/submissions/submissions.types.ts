@@ -73,6 +73,30 @@ export interface LabConstraint {
   deduction: number;
 }
 
+export type ConstraintRevisionAction = 'CREATE' | 'UPDATE' | 'DELETE';
+
+export interface ConstraintRevisionRecord {
+  id: string;
+  labId: string;
+  constraintId: string | null;
+  constraintCode: string;
+  action: ConstraintRevisionAction;
+  isPostOpen: boolean;
+  previousText: string;
+  newText: string;
+  previousDeduction: number;
+  newDeduction: number;
+  changedBy: string;
+  reason: string | null;
+  createdAt: string;
+}
+
+export interface UpdateLabConstraintsResult {
+  lab: Lab;
+  revisions: ConstraintRevisionRecord[];
+  recheckQueuedCount: number;
+}
+
 export interface Lab {
   id: string;
   classId: string;
