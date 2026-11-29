@@ -47,8 +47,10 @@ class ModelCallLog(TypedDict):
 
     requestId: str
     model: str
+    promptVersion: NotRequired[str]
     constraints: list[str]
     sanitizedPrompt: str
+    rawResponse: NotRequired[str | None]
     inputTokens: int
     outputTokens: int
     latencyMs: int

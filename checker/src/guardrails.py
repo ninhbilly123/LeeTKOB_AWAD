@@ -51,6 +51,18 @@ def _extract_json_text(raw_text: str) -> str:
     return match.group(1).strip() if match else stripped
 
 
+def _normalize_whitespace(line: str) -> str:
+    return " ".join(line.split())
+
+
+def _strip_matching_line_prefix(text: str, line_no: int) -> str:
+    """Strip an accidental '<line_no>:' prefix copied from numbered_code for the same line."""
+    prefix = f"{line_no}:"
+    if text.startswith(prefix):
+        return text[len(prefix) :].strip()
+    return text
+
+
 def _validate_evidence_list(
     raw_evidence: Any,
     original_lines: Sequence[str],
@@ -78,12 +90,17 @@ def _validate_evidence_list(
                 f"Evidence line {line_no} is out of bounds (1..{len(original_lines)}).",
             )
 
-        candidate = text.strip()
+        candidate = _strip_matching_line_prefix(text.strip(), line_no)
         orig_line = original_lines[line_no - 1].strip()
         san_line = (
             sanitized_lines[line_no - 1].strip() if line_no <= len(sanitized_lines) else orig_line
         )
-        if not candidate or candidate not in {orig_line, san_line}:
+        norm_candidate = _normalize_whitespace(candidate)
+        valid_normalized = {
+            _normalize_whitespace(orig_line),
+            _normalize_whitespace(san_line),
+        }
+        if not norm_candidate or norm_candidate not in valid_normalized:
             return (
                 None,
                 "EVIDENCE_MISMATCH",

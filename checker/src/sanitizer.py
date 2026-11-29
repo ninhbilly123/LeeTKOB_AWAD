@@ -15,6 +15,63 @@ from src.models import ConstraintInput
 _CPP_LANGUAGE = Language(tscpp.language())
 PROMPT_VERSION = "v1"
 
+_WORD_TOKEN_RE = re.compile(r"^[A-Za-z0-9_]+$")
+_PROMPT_FENCE_TAG_RE = re.compile(
+    r"</?(?:submission_code|constraints|problem_statement)\b[^>]*>",
+    re.IGNORECASE,
+)
+_PROTECTED_CPP_TOKENS = frozenset(
+    {
+        "int",
+        "for",
+        "while",
+        "do",
+        "if",
+        "else",
+        "return",
+        "void",
+        "char",
+        "long",
+        "short",
+        "bool",
+        "auto",
+        "const",
+        "static",
+        "struct",
+        "class",
+        "public",
+        "private",
+        "using",
+        "namespace",
+        "std",
+        "main",
+        "cin",
+        "cout",
+        "endl",
+        "vector",
+        "string",
+        "sort",
+        "swap",
+        "push",
+        "pop",
+        "begin",
+        "end",
+        "size",
+        "mid",
+        "left",
+        "right",
+        "tmp",
+        "max",
+        "min",
+        "new",
+        "delete",
+        "true",
+        "false",
+        "null",
+        "nullptr",
+    }
+)
+
 
 @dataclass(frozen=True, slots=True)
 class SanitizedSubmission:
@@ -46,12 +103,25 @@ def _blank_preserving_newlines(raw_bytes: bytes) -> bytes:
 
 
 def _redact_identifiers_in_text(text: str, identifiers: Sequence[str]) -> str:
+    """Redact student identity tokens safely without corrupting C++ keywords or substrings."""
     result = text
-    for ident in identifiers:
-        cleaned = ident.strip()
-        if not cleaned:
+    # Longest first so full names / emails redact cleanly before shorter tokens
+    ordered = sorted(
+        (ident.strip() for ident in identifiers if ident.strip()), key=len, reverse=True
+    )
+    for cleaned in ordered:
+        if cleaned.lower() in _PROTECTED_CPP_TOKENS:
             continue
-        pattern = re.compile(re.escape(cleaned), re.IGNORECASE)
+        has_id_marker = any(ch.isdigit() or ch == "@" for ch in cleaned)
+        if len(cleaned) < 3 and not has_id_marker:
+            continue
+        if _WORD_TOKEN_RE.match(cleaned):
+            pattern = re.compile(
+                rf"(?<![A-Za-z0-9_]){re.escape(cleaned)}(?![A-Za-z0-9_])",
+                re.IGNORECASE,
+            )
+        else:
+            pattern = re.compile(re.escape(cleaned), re.IGNORECASE)
         result = pattern.sub("[REDACTED]", result)
     return result
 
@@ -103,6 +173,7 @@ def build_semantic_prompt(
     # Explicitly strip deduction/points so the model never sees or sets deduction amounts.
     clean_constraints = [{"id": c["id"], "text": c["text"]} for c in semantic_constraints]
     constraints_json = json.dumps(clean_constraints, ensure_ascii=False, indent=2)
+    safe_numbered_code = _PROMPT_FENCE_TAG_RE.sub("[TAG_REDACTED]", sanitized.numbered_code)
 
     return (
         "You are a strict C++ assignment constraint verifier.\n"
@@ -128,6 +199,6 @@ def build_semantic_prompt(
         f"{constraints_json}\n"
         "</constraints>\n\n"
         "<submission_code>\n"
-        f"{sanitized.numbered_code}\n"
+        f"{safe_numbered_code}\n"
         "</submission_code>\n"
     )

@@ -10,6 +10,7 @@ import json
 import os
 import signal
 import sys
+import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -176,18 +177,28 @@ class CheckerRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
 
-        result: CheckerResult = check_submission(
-            submission_id=req["submission_id"],
-            statement=req["statement"],
-            source_code=req["source_code"],
-            constraints=req["constraints"],
-            student_identifiers=req["student_identifiers"],
-            transport=self.server.transport,
-            model=req["model"],
-            timeout_seconds=req["timeout_seconds"],
-            model_off=self.server.model_off,
-            cost_cap_exceeded=req["cost_cap_exceeded"],
-        )
+        try:
+            result: CheckerResult = check_submission(
+                submission_id=req["submission_id"],
+                statement=req["statement"],
+                source_code=req["source_code"],
+                constraints=req["constraints"],
+                student_identifiers=req["student_identifiers"],
+                transport=self.server.transport,
+                model=req["model"],
+                timeout_seconds=req["timeout_seconds"],
+                model_off=self.server.model_off,
+                cost_cap_exceeded=req["cost_cap_exceeded"],
+            )
+        except Exception as exc:
+            sys.stderr.write(
+                f"[checker-http] Unhandled error in POST /check: {type(exc).__name__}\n"
+            )
+            self._send_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                {"error": "Internal checker error."},
+            )
+            return
         self._send_json(HTTPStatus.OK, dict(result))
 
 
@@ -202,6 +213,13 @@ def create_server(
     return CheckerHttpServer((host, port), transport=transport, model_off=model_off)
 
 
+def trigger_graceful_shutdown(server: CheckerHttpServer) -> threading.Thread:
+    """Stop ThreadingHTTPServer from a daemon thread to avoid main-thread deadlock."""
+    thread = threading.Thread(target=server.shutdown, daemon=True)
+    thread.start()
+    return thread
+
+
 def main() -> int:
     """Run the internal checker HTTP server until SIGTERM/SIGINT."""
     host = os.environ.get("CHECKER_HOST", DEFAULT_HOST).strip() or DEFAULT_HOST
@@ -210,7 +228,7 @@ def main() -> int:
     server = create_server(host, port)
 
     def _handle_shutdown(_signum: int, _frame: Any) -> None:
-        server.shutdown()
+        trigger_graceful_shutdown(server)
 
     signal.signal(signal.SIGTERM, _handle_shutdown)
     signal.signal(signal.SIGINT, _handle_shutdown)

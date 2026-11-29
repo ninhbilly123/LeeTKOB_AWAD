@@ -7,11 +7,14 @@ import os
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite-preview"
 DEFAULT_TIMEOUT_SECONDS = 20.0
+DEFAULT_MAX_TRANSIENT_RETRIES = 2
+_RETRYABLE_HTTP_CODES = frozenset({429, 502, 503, 504})
 
 # Reference paid-tier USD rates per 1M tokens for cost estimation (free-tier actual spend is $0).
 _ESTIMATED_RATES_PER_1M: dict[str, tuple[float, float]] = {
@@ -52,10 +55,31 @@ def estimate_cost_usd(model: str, input_tokens: int, output_tokens: int) -> floa
     return round(cost, 8)
 
 
+def _parse_retry_after_seconds(headers: Any) -> float | None:
+    if headers is None:
+        return None
+    raw = headers.get("Retry-After") or headers.get("retry-after")
+    if raw is None:
+        return None
+    try:
+        parsed = float(str(raw).strip())
+        return parsed if parsed >= 0 else None
+    except ValueError:
+        return None
+
+
 class GeminiHttpTransport:
     """Calls Google Gemini REST API using GEMINI_API_KEY from environment only."""
 
-    def __init__(self, api_key: str | None = None, base_url: str | None = None) -> None:
+    def __init__(
+        self,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        *,
+        max_transient_retries: int = DEFAULT_MAX_TRANSIENT_RETRIES,
+        opener: Callable[[urllib.request.Request, float], Any] | None = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ) -> None:
         self._api_key = api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")
         self._base_url = (
             base_url
@@ -63,6 +87,14 @@ class GeminiHttpTransport:
                 "GEMINI_API_BASE_URL", "https://generativelanguage.googleapis.com/v1beta"
             )
         ).rstrip("/")
+        self._max_transient_retries = max(0, max_transient_retries)
+        self._opener = opener
+        self._sleep_fn = sleep_fn
+
+    def _open_request(self, req: urllib.request.Request, timeout_seconds: float) -> Any:
+        if self._opener is not None:
+            return self._opener(req, timeout_seconds)
+        return urllib.request.urlopen(req, timeout=timeout_seconds)
 
     def generate(self, prompt: str, model: str, timeout_seconds: float) -> LlmRawResponse:
         if not self._api_key:
@@ -77,28 +109,46 @@ class GeminiHttpTransport:
             },
         }
         body_bytes = json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request(
-            url=url,
-            data=body_bytes,
-            method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "x-goog-api-key": self._api_key,
-            },
-        )
 
         started = time.monotonic()
-        try:
-            with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
-                raw_bytes = resp.read()
-                resp_headers = {k.lower(): v for k, v in resp.headers.items()}
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")[:300]
-            raise RuntimeError(f"Gemini HTTP {exc.code}: {detail}") from exc
-        except urllib.error.URLError as exc:
-            if isinstance(exc.reason, TimeoutError):
-                raise TimeoutError("Gemini request timed out") from exc
-            raise RuntimeError(f"Gemini network error: {exc.reason}") from exc
+        deadline = started + max(0.05, timeout_seconds)
+        raw_bytes = b""
+        resp_headers: dict[str, str] = {}
+
+        for attempt in range(self._max_transient_retries + 1):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.05:
+                raise TimeoutError("Gemini request exceeded total timeout budget")
+
+            req = urllib.request.Request(
+                url=url,
+                data=body_bytes,
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": self._api_key,
+                },
+            )
+
+            try:
+                with self._open_request(req, remaining) as resp:
+                    raw_bytes = resp.read()
+                    resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+                break
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", errors="replace")[:300]
+                if exc.code in _RETRYABLE_HTTP_CODES and attempt < self._max_transient_retries:
+                    retry_after = _parse_retry_after_seconds(exc.headers)
+                    backoff = float(1 << attempt) if retry_after is None else retry_after
+                    remaining_after_err = deadline - time.monotonic()
+                    if remaining_after_err > backoff + 0.25:
+                        self._sleep_fn(backoff)
+                        continue
+                raise RuntimeError(f"Gemini HTTP {exc.code}: {detail}") from exc
+            except urllib.error.URLError as exc:
+                if isinstance(exc.reason, TimeoutError):
+                    raise TimeoutError("Gemini request timed out") from exc
+                raise RuntimeError(f"Gemini network error: {exc.reason}") from exc
 
         latency_ms = int((time.monotonic() - started) * 1000)
         parsed = json.loads(raw_bytes.decode("utf-8"))
