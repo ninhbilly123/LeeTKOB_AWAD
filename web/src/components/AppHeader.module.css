@@ -93,12 +93,12 @@
   font-weight: 500;
 }
 
-.menuToggle {
+.inner .menuToggle {
   display: none;
 }
 
 @media (max-width: 760px) {
-  .menuToggle {
+  .inner .menuToggle {
     display: inline-flex;
   }
 

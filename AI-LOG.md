@@ -729,3 +729,14 @@ Team Members:
 - **Rejected**: Any bulk-approval action covering `LLM` or `unsure` findings (Syllabus Rule), weakening or editing existing test files, or running live LLM API calls inside offline tests.
 - **Validation**:
   - `npm run lint` (PASSED — Gateway, Web, Judge ESLint + Checker Ruff), `npm run format:check` (PASSED — Prettier + Ruff format on 17 Python files), `npm run typecheck` (PASSED — TS + `mypy` 17 files), `npm run test` (**186/186 passed**: Gateway Jest 13 suites / 110 tests, Web Vitest 4 files / 20 tests, Judge Jest 4 suites / 19 tests, Checker Pytest 37 tests), `npm run test:e2e --workspace=gateway` (1/1 passed), `npm run build` for `gateway`, `web`, and `judge` (all PASSED), and `docker compose config --quiet` (OK).
+
+---
+
+## 2026-11-29 — TA review layout overflow
+
+- **Tool**: Codex.
+- **Asked for**: Sync main, create a fix branch, and repair the clipped verdict panel and horizontal page scrollbar shown in the screenshot.
+- **Kept**: The three-column desktop review layout, mobile review tabs, and evidence links to the original source lines.
+- **Changed**: Constrained the review grids and form controls to the available width, wrapped long evidence, stacked decision inputs on narrow screens, and kept mobile navigation controls at their intended breakpoints.
+- **Rejected**: Hiding overflow at the page level, which would also hide review controls.
+- **Validation**: Chrome verified TA and Admin review with demo data at widths from 320px to 1907px, including long evidence and source lines. The production Web build and all four quality gates passed, including 186 tests.
