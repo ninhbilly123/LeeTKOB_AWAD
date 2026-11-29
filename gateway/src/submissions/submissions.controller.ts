@@ -311,6 +311,74 @@ export class SubmissionsController {
     );
   }
 
+  @Patch(':labId/submissions/:submissionId/manual-score')
+  @UseGuards(JwtAuthGuard)
+  async setManualScore(
+    @Param('labId') labId: string,
+    @Param('submissionId') submissionId: string,
+    @Body() body: Record<string, unknown>,
+    @Headers('content-type') contentType: string | undefined,
+    @Req() req: JwtAuthenticatedRequest,
+  ) {
+    assertJsonContentType(contentType);
+    const fieldErrors: ValidationFieldError[] = [];
+
+    const hasScore = Boolean(body) && Object.prototype.hasOwnProperty.call(body, 'score');
+    let parsedScore: number | null = null;
+    if (!hasScore) {
+      fieldErrors.push({
+        field: 'score',
+        message: "Field 'score' is required and must be null or a finite number between 0 and 10.",
+      });
+    } else if (body.score === null) {
+      parsedScore = null;
+    } else if (
+      typeof body.score !== 'number' ||
+      !Number.isFinite(body.score) ||
+      body.score < 0 ||
+      body.score > 10
+    ) {
+      fieldErrors.push({
+        field: 'score',
+        message: "Field 'score' must be null or a finite number between 0 and 10.",
+      });
+    } else {
+      parsedScore = body.score;
+    }
+
+    const rawReason = body && typeof body.reason === 'string' ? body.reason.trim() : '';
+    if (rawReason.length === 0) {
+      fieldErrors.push({
+        field: 'reason',
+        message:
+          "Field 'reason' is required and must explain the manual score adjustment (FAQ-04, FAQ-12).",
+      });
+    } else if (rawReason.length > 2000) {
+      fieldErrors.push({
+        field: 'reason',
+        message: "Field 'reason' must not exceed 2000 characters.",
+      });
+    }
+
+    if (fieldErrors.length > 0) {
+      throw problemException(
+        HttpStatus.BAD_REQUEST,
+        fieldErrors[0].message,
+        undefined,
+        fieldErrors,
+      );
+    }
+
+    return this.submissionsService.setManualScoreForTa(
+      labId,
+      submissionId,
+      req.user.id,
+      req.user.role,
+      parsedScore,
+      rawReason,
+    );
+  }
+
   @Post(':labId/review-queue/bulk-approve-hard-rule')
   @HttpCode(200)
   @UseGuards(JwtAuthGuard)

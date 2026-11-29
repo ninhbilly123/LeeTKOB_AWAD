@@ -3,6 +3,7 @@ import type { ClassSummary, TaLabDetail } from '../types/lab';
 import type { ConstraintVerdictDetail, ReviewQueueBucket } from '../types/review';
 import type {
   JudgeVerdict,
+  StudentScoreAdjustmentItem,
   StudentTestVerdict,
   SubmissionPipelineStatus,
 } from '../types/submission';
@@ -36,6 +37,11 @@ export interface MockInternalSubmission {
   checkerStatus: 'PENDING' | 'COMPLETED';
   queueBucket: ReviewQueueBucket;
   constraintVerdicts: ConstraintVerdictDetail[];
+  manualScore?: number | null;
+  manualScoreReason?: string | null;
+  manualScoredBy?: string | null;
+  manualScoredAt?: string | null;
+  scoreAdjustments?: StudentScoreAdjustmentItem[];
 }
 
 export const DEMO_ACCOUNTS: DemoAccount[] = [

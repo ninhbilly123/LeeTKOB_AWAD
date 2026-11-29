@@ -16,6 +16,7 @@ import type {
   LabSubmissionLookupItem,
   ReviewEvidenceLine,
   ReviewQueueBucket,
+  ReviewQueueFindingItem,
   ReviewQueueItem,
   ReviewScope,
   TaDecision,
@@ -119,6 +120,8 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
   const [scope, setScope] = useState<ReviewScope>(() => (api.mode === 'http' ? 'counted' : 'all'));
   const [bucket, setBucket] = useState<ReviewQueueBucket | 'ALL'>('ALL');
   const [queue, setQueue] = useState<ReviewQueueItem[]>([]);
+  const [queueFindings, setQueueFindings] = useState<ReviewQueueFindingItem[]>([]);
+  const [activeFindingId, setActiveFindingId] = useState<string | null>(null);
   const [pendingHardRuleCount, setPendingHardRuleCount] = useState(0);
   const [bulkApproving, setBulkApproving] = useState(false);
   const [allSubmissions, setAllSubmissions] = useState<LabSubmissionLookupItem[]>([]);
@@ -134,6 +137,17 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
     null,
   );
   const [reviewActionNotice, setReviewActionNotice] = useState<string | null>(null);
+
+  // G3 / F8: TA single-submission manual score state
+  const [manualScoreDraft, setManualScoreDraft] = useState('');
+  const [manualReasonDraft, setManualReasonDraft] = useState('');
+  const [manualScoreTouched, setManualScoreTouched] = useState(false);
+  const [manualReasonTouched, setManualReasonTouched] = useState(false);
+  const [savingManualScore, setSavingManualScore] = useState(false);
+  const [manualScoreProblem, setManualScoreProblem] = useState<Rfc9457ProblemDetails | null>(null);
+  const [manualScoreNotice, setManualScoreNotice] = useState<string | null>(null);
+  const manualScoreInputRef = useRef<HTMLInputElement | null>(null);
+  const manualReasonRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [publishing, setPublishing] = useState(false);
   const [publishProblem, setPublishProblem] = useState<Rfc9457ProblemDetails | null>(null);
@@ -190,6 +204,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
           })),
         ]);
         setQueue(res.items);
+        setQueueFindings(res.findings ?? []);
         setPendingHardRuleCount(res.pendingHardRuleCount ?? 0);
         if (res.labTitle) {
           setQueueLabTitle(res.labTitle);
@@ -273,6 +288,18 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
         setDetail(res);
         if (res.publishedAt) {
           setLabPublishedAt(res.publishedAt);
+        }
+        if (!silent) {
+          setManualScoreDraft(
+            res.manualScore !== null && res.manualScore !== undefined
+              ? String(res.manualScore)
+              : '',
+          );
+          setManualReasonDraft(res.manualScoreReason ?? '');
+          setManualScoreTouched(false);
+          setManualReasonTouched(false);
+          setManualScoreProblem(null);
+          setManualScoreNotice(null);
         }
         setDrafts((prev) => {
           const nextDrafts: Record<string, FindingDraftState> = {};
@@ -524,11 +551,334 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
     }
   };
 
+  // F2 (Proposal §2.5): Group LLM_VIOLATION findings by constraintCode with inline evidence & rationale
+  const llmGroupedByConstraint = useMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        constraintCode: string;
+        constraintText: string;
+        configuredDeduction: number;
+        items: ReviewQueueFindingItem[];
+      }
+    >();
+    const llmOnly = queueFindings.filter((f) => f.source === 'LLM' && f.verdict === 'violation');
+    for (const item of llmOnly) {
+      const existing = groups.get(item.constraintCode);
+      if (existing) {
+        existing.items.push(item);
+      } else {
+        groups.set(item.constraintCode, {
+          constraintCode: item.constraintCode,
+          constraintText: item.constraintText,
+          configuredDeduction: item.configuredDeduction,
+          items: [item],
+        });
+      }
+    }
+    return [...groups.values()].sort((a, b) => a.constraintCode.localeCompare(b.constraintCode));
+  }, [queueFindings]);
+
+  const llmOrderedFindings = useMemo(
+    () => llmGroupedByConstraint.flatMap((group) => group.items),
+    [llmGroupedByConstraint],
+  );
+
+  const isLlmGroupedView = bucket === 'LLM_VIOLATION' && llmOrderedFindings.length > 0;
+
+  useEffect(() => {
+    if (!isLlmGroupedView) {
+      return;
+    }
+    if (activeFindingId && llmOrderedFindings.some((f) => f.findingId === activeFindingId)) {
+      return;
+    }
+    const matchingForSelected = llmOrderedFindings.find((f) => f.submissionId === selectedId);
+    const first = matchingForSelected ?? llmOrderedFindings[0];
+    if (first) {
+      setActiveFindingId(first.findingId);
+      if (first.submissionId !== selectedId) {
+        setSelectedId(first.submissionId);
+      }
+      if (first.evidence[0]) {
+        setActiveLine(first.evidence[0].line);
+      }
+    }
+  }, [activeFindingId, isLlmGroupedView, llmOrderedFindings, selectedId]);
+
+  const effectivePublishedAt = detail?.publishedAt ?? labPublishedAt;
+
+  // F2: Single-item quick decision helper for keyboard shortcuts V / P (never bulk!)
+  const handleQuickSingleDecision = useCallback(
+    async (cv: ConstraintVerdictDetail, decision: TaDecision) => {
+      if (!session || !detail || !cv.findingId || savingFindingId) return;
+      const key = cv.findingId;
+      const draft = drafts[key] ?? buildInitialDraft(cv);
+      setReviewActionProblem(null);
+      setReviewActionNotice(null);
+
+      if (effectivePublishedAt && !draft.reason.trim()) {
+        setReviewActionNotice(
+          `Bài Lab đã công bố (FAQ-12): vui lòng nhập lý do cho ${cv.code} trước khi đổi quyết định.`,
+        );
+        document.getElementById(`ta-reason-${key}`)?.focus();
+        return;
+      }
+
+      let evidence: ReviewEvidenceLine[] | undefined;
+      if (decision === 'VIOLATION') {
+        const parsedFromDraft = parseEvidenceLinesFromCode(draft.evidenceLinesText, detail.code);
+        const fallbackFromFinding =
+          cv.taEvidence && cv.taEvidence.length > 0
+            ? cv.taEvidence
+            : cv.evidence.map((ev) => ({ line: ev.lineStart, text: ev.snippet }));
+        evidence = parsedFromDraft.length > 0 ? parsedFromDraft : fallbackFromFinding;
+        if (evidence.length === 0) {
+          updateDraft(key, { decision: 'VIOLATION' });
+          setReviewActionNotice(
+            `Ràng buộc ${cv.code} chưa có dòng bằng chứng (FAQ-09) — hãy nhập số dòng bằng chứng trước khi xác nhận vi phạm.`,
+          );
+          window.setTimeout(() => document.getElementById(`ta-evidence-${key}`)?.focus(), 0);
+          return;
+        }
+      }
+
+      setSavingFindingId(key);
+      try {
+        await api.reviewFinding(session.accessToken, detail.labId, detail.submissionId, key, {
+          decision,
+          deduction: decision === 'VIOLATION' ? cv.taConfiguredDeduction : 0,
+          evidence,
+          reason: draft.reason.trim() ? draft.reason.trim() : null,
+        });
+        setReviewActionNotice(
+          `Phím tắt (${decision === 'VIOLATION' ? 'V' : 'P'}): đã lưu quyết định đơn lẻ cho ${cv.code} (${
+            decision === 'VIOLATION' ? `VIOLATION -${cv.taConfiguredDeduction}đ` : 'PASS 0đ'
+          }).`,
+        );
+        await Promise.all([loadDetail(detail.submissionId, true), loadQueue(true)]);
+      } catch (err) {
+        if (isApiError(err)) {
+          if (handleAuthError(err.status)) return;
+          setReviewActionProblem(err.problem);
+        }
+      } finally {
+        setSavingFindingId(null);
+      }
+    },
+    [
+      api,
+      detail,
+      drafts,
+      effectivePublishedAt,
+      handleAuthError,
+      loadDetail,
+      loadQueue,
+      savingFindingId,
+      session,
+    ],
+  );
+
+  // F2: Safe single-item keyboard shortcuts (J/K navigate, V confirm single violation, P dismiss single pass)
+  useEffect(() => {
+    if (mainTab !== 'queue' || constraintsModalOpen) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+      const target = (event.target ?? document.activeElement) as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
+          return;
+        }
+      }
+
+      const key = event.key.toLowerCase();
+      if (key === 'j' || key === 'k') {
+        const delta = key === 'j' ? 1 : -1;
+        if (isLlmGroupedView && llmOrderedFindings.length > 0) {
+          event.preventDefault();
+          const currentIdx = llmOrderedFindings.findIndex((f) => f.findingId === activeFindingId);
+          const nextIdx =
+            currentIdx === -1
+              ? 0
+              : Math.min(llmOrderedFindings.length - 1, Math.max(0, currentIdx + delta));
+          const targetFinding = llmOrderedFindings[nextIdx];
+          if (targetFinding) {
+            setActiveFindingId(targetFinding.findingId);
+            setSelectedId(targetFinding.submissionId);
+            setActiveLine(targetFinding.evidence[0]?.line ?? null);
+          }
+        } else if (queue.length > 0) {
+          event.preventDefault();
+          const currentIdx = queue.findIndex((item) => item.submissionId === selectedId);
+          const nextIdx =
+            currentIdx === -1 ? 0 : Math.min(queue.length - 1, Math.max(0, currentIdx + delta));
+          const targetItem = queue[nextIdx];
+          if (targetItem) {
+            setActiveFindingId(null);
+            setSelectedId(targetItem.submissionId);
+          }
+        }
+        return;
+      }
+
+      if ((key === 'v' || key === 'p') && detail && detail.constraintVerdicts.length > 0) {
+        const targetCv =
+          (activeFindingId
+            ? detail.constraintVerdicts.find((cv) => cv.findingId === activeFindingId)
+            : undefined) ??
+          (bucket === 'LLM_VIOLATION'
+            ? (detail.constraintVerdicts.find(
+                (cv) =>
+                  cv.source === 'LLM' &&
+                  cv.verdict === 'violation' &&
+                  cv.reviewStatus === 'PENDING_REVIEW',
+              ) ??
+              detail.constraintVerdicts.find(
+                (cv) => cv.source === 'LLM' && cv.verdict === 'violation',
+              ))
+            : undefined) ??
+          detail.constraintVerdicts.find((cv) => cv.reviewStatus === 'PENDING_REVIEW') ??
+          (detail.constraintVerdicts.length === 1 ? detail.constraintVerdicts[0] : undefined);
+
+        if (targetCv?.findingId) {
+          event.preventDefault();
+          setActiveFindingId(targetCv.findingId);
+          void handleQuickSingleDecision(targetCv, key === 'v' ? 'VIOLATION' : 'PASS');
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    activeFindingId,
+    bucket,
+    constraintsModalOpen,
+    detail,
+    handleQuickSingleDecision,
+    isLlmGroupedView,
+    llmOrderedFindings,
+    mainTab,
+    queue,
+    selectedId,
+  ]);
+
+  // G3 / F8: TA manual score validation & submit (accessible error announcement + focus first invalid)
+  const parsedManualScore =
+    manualScoreDraft.trim() === '' ? Number.NaN : Number(manualScoreDraft.trim());
+  const isManualScoreInvalid =
+    manualScoreTouched &&
+    (!Number.isFinite(parsedManualScore) || parsedManualScore < 0 || parsedManualScore > 10);
+  const isManualReasonInvalid = manualReasonTouched && manualReasonDraft.trim().length === 0;
+
+  const computedFormulaScore = useMemo(() => {
+    if (!detail) return 0;
+    if (detail.overallVerdict !== 'AC') return 0;
+    const seenCodes = new Set<string>();
+    let totalDed = 0;
+    for (const cv of detail.constraintVerdicts) {
+      if (cv.reviewStatus !== 'APPROVED_VIOLATION' || cv.taDecision !== 'VIOLATION') continue;
+      if (seenCodes.has(cv.code)) continue;
+      seenCodes.add(cv.code);
+      totalDed += cv.taDeduction ?? cv.taConfiguredDeduction;
+    }
+    return Math.max(0, Math.round((10 - totalDed) * 100) / 100);
+  }, [detail]);
+
+  const handleSaveManualScore = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!session || !detail || !api.setSubmissionManualScore) return;
+    setManualScoreTouched(true);
+    setManualReasonTouched(true);
+    setManualScoreProblem(null);
+    setManualScoreNotice(null);
+
+    const scoreVal = manualScoreDraft.trim() === '' ? Number.NaN : Number(manualScoreDraft.trim());
+    const scoreBad = !Number.isFinite(scoreVal) || scoreVal < 0 || scoreVal > 10;
+    const reasonTrimmed = manualReasonDraft.trim();
+    const reasonBad = reasonTrimmed.length === 0;
+
+    if (scoreBad) {
+      manualScoreInputRef.current?.focus();
+      return;
+    }
+    if (reasonBad) {
+      manualReasonRef.current?.focus();
+      return;
+    }
+
+    setSavingManualScore(true);
+    try {
+      const updated = await api.setSubmissionManualScore(
+        session.accessToken,
+        detail.labId,
+        detail.submissionId,
+        scoreVal,
+        reasonTrimmed,
+      );
+      setManualScoreNotice(
+        `Đã lưu điểm chỉnh tay ${updated.finalScore} / 10 điểm cho bài ${detail.submissionId} (ghi nhật ký SET_MANUAL_SCORE).`,
+      );
+      setManualScoreTouched(false);
+      setManualReasonTouched(false);
+      await loadDetail(detail.submissionId, true);
+    } catch (err) {
+      if (isApiError(err)) {
+        if (handleAuthError(err.status)) return;
+        setManualScoreProblem(err.problem);
+      }
+    } finally {
+      setSavingManualScore(false);
+    }
+  };
+
+  const handleClearManualScore = async () => {
+    if (!session || !detail || !api.setSubmissionManualScore) return;
+    setManualReasonTouched(true);
+    setManualScoreProblem(null);
+    setManualScoreNotice(null);
+
+    const reasonTrimmed = manualReasonDraft.trim();
+    if (reasonTrimmed.length === 0) {
+      manualReasonRef.current?.focus();
+      return;
+    }
+
+    setSavingManualScore(true);
+    try {
+      const updated = await api.setSubmissionManualScore(
+        session.accessToken,
+        detail.labId,
+        detail.submissionId,
+        null,
+        reasonTrimmed,
+      );
+      setManualScoreDraft('');
+      setManualReasonDraft('');
+      setManualScoreTouched(false);
+      setManualReasonTouched(false);
+      setManualScoreNotice(
+        `Đã gỡ điểm chỉnh tay — điểm quay về công thức tự động (${updated.finalScore} / 10 điểm).`,
+      );
+      await loadDetail(detail.submissionId, true);
+    } catch (err) {
+      if (isApiError(err)) {
+        if (handleAuthError(err.status)) return;
+        setManualScoreProblem(err.problem);
+      }
+    } finally {
+      setSavingManualScore(false);
+    }
+  };
+
   if (queueProblem && (queueProblem.status === 403 || queueProblem.status === 404)) {
     return <ForbiddenPanel status={queueProblem.status} message={queueProblem.detail} />;
   }
-
-  const effectivePublishedAt = detail?.publishedAt ?? labPublishedAt;
 
   return (
     <div className={`container-wide ${styles.page}`}>
@@ -1023,13 +1373,123 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
               </div>
 
               <div className={styles.workbench}>
-                {/* Left Column: Queue list */}
+                {/* Left Column: Queue list (supports F2 constraint-grouped LLM review + keyboard shortcuts) */}
                 <aside
                   className={`card ${mobilePanel !== 'queue' ? styles.hiddenMobile : ''}`}
                   aria-label="Danh sách bài chờ soát"
                 >
-                  <h2 style={{ marginTop: 0, fontSize: '1rem' }}>Danh sách bài ({queue.length})</h2>
-                  {queue.length === 0 ? (
+                  <h2 style={{ marginTop: 0, fontSize: '1rem' }}>
+                    {isLlmGroupedView
+                      ? `Nhóm LLM đề xuất vi phạm (${llmOrderedFindings.length} mục)`
+                      : `Danh sách bài (${queue.length})`}
+                  </h2>
+
+                  <div className={styles.shortcutBar} aria-label="Phím tắt duyệt từng bài">
+                    <span>Phím tắt:</span>
+                    <span>
+                      <kbd className={styles.kbd}>J</kbd>/<kbd className={styles.kbd}>K</kbd> chuyển
+                      mục
+                    </span>
+                    <span>
+                      <kbd className={styles.kbd}>V</kbd> xác nhận 1 vi phạm
+                    </span>
+                    <span>
+                      <kbd className={styles.kbd}>P</kbd> bác (Pass)
+                    </span>
+                  </div>
+
+                  {isLlmGroupedView ? (
+                    <div
+                      style={{ display: 'grid', gap: '0.7rem' }}
+                      aria-label="Danh sách LLM đề xuất vi phạm gom theo từng ràng buộc"
+                    >
+                      <div className="field-hint" style={{ margin: 0 }}>
+                        Gom theo từng ràng buộc để đối chiếu nhanh (<code>Proposal §2.5</code>) —
+                        duyệt từng bài, <strong>không có nút duyệt hàng loạt</strong> cho LLM.
+                      </div>
+                      {llmGroupedByConstraint.map((group) => (
+                        <section
+                          key={group.constraintCode}
+                          className={styles.constraintGroup}
+                          aria-label={`Nhóm ràng buộc ${group.constraintCode}`}
+                        >
+                          <div className={styles.constraintGroupHeader}>
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                gap: '0.4rem',
+                              }}
+                            >
+                              <strong className="mono">
+                                Nhóm {group.constraintCode} ({group.items.length} bài)
+                              </strong>
+                              <span className="field-hint mono">-{group.configuredDeduction}đ</span>
+                            </div>
+                            <span className="field-hint">{group.constraintText}</span>
+                          </div>
+                          <ul className={styles.queueList}>
+                            {group.items.map((item) => {
+                              const isSelected =
+                                item.findingId === activeFindingId ||
+                                (!activeFindingId && item.submissionId === selectedId);
+                              const statusBadge =
+                                item.reviewStatus === 'APPROVED_VIOLATION'
+                                  ? 'Đã xác nhận'
+                                  : item.reviewStatus === 'DISMISSED_PASS'
+                                    ? 'Đã bác (Pass)'
+                                    : 'Chờ TA duyệt';
+                              return (
+                                <li key={item.findingId}>
+                                  <button
+                                    type="button"
+                                    className={`${styles.queueBtn} ${isSelected ? styles.queueBtnActive : ''}`}
+                                    aria-current={isSelected ? 'true' : undefined}
+                                    onClick={() => {
+                                      setActiveFindingId(item.findingId);
+                                      setSelectedId(item.submissionId);
+                                      setActiveLine(item.evidence[0]?.line ?? null);
+                                      setMobilePanel('verdicts');
+                                    }}
+                                  >
+                                    <div
+                                      style={{
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        alignItems: 'center',
+                                        gap: '0.4rem',
+                                      }}
+                                    >
+                                      <strong style={{ fontSize: '0.88rem' }}>
+                                        {item.studentName}
+                                      </strong>
+                                      <span className="field-hint mono">{statusBadge}</span>
+                                    </div>
+                                    <div className="field-hint mono">
+                                      {item.submissionId} • {item.constraintCode}
+                                      {item.isCountedForGrade ? ' • ★ Tính điểm' : ''}
+                                    </div>
+                                    {item.evidence.length > 0 && (
+                                      <div className={`${styles.inlineSnippet} mono`}>
+                                        {item.evidence
+                                          .slice(0, 2)
+                                          .map((ev) => `Dòng ${ev.line}: ${ev.text}`)
+                                          .join('\n')}
+                                      </div>
+                                    )}
+                                    {item.reason && (
+                                      <p className={styles.inlineRationale}>{item.reason}</p>
+                                    )}
+                                  </button>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </section>
+                      ))}
+                    </div>
+                  ) : queue.length === 0 ? (
                     <p className="field-hint">
                       Hàng chờ hiện không có mục khớp bộ lọc — đang mở bài tra cứu trực tiếp.
                     </p>
@@ -1044,6 +1504,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                               className={`${styles.queueBtn} ${isSelected ? styles.queueBtnActive : ''}`}
                               aria-current={isSelected ? 'true' : undefined}
                               onClick={() => {
+                                setActiveFindingId(null);
                                 setSelectedId(item.submissionId);
                                 setMobilePanel('verdicts');
                               }}
@@ -1157,11 +1618,19 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                         const draftKey = cv.findingId ?? cv.constraintId;
                         const draft = drafts[draftKey] ?? buildInitialDraft(cv);
                         const isSaving = savingFindingId === draftKey;
+                        const isFocusedFinding = Boolean(
+                          cv.findingId && activeFindingId === cv.findingId,
+                        );
 
                         return (
                           <article
                             key={draftKey}
-                            className={styles.finding}
+                            className={`${styles.finding} ${isFocusedFinding ? styles.findingActive : ''}`}
+                            onClick={() => {
+                              if (cv.findingId) {
+                                setActiveFindingId(cv.findingId);
+                              }
+                            }}
                             style={{
                               border: '1px solid var(--border-subtle)',
                               borderRadius: 'var(--radius-sm)',
@@ -1403,6 +1872,150 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                         );
                       })}
                     </div>
+                  )}
+
+                  {/* G3 / F8: TA single-submission manual score form (non-AC FAQ-04 & post-Publish FAQ-12) */}
+                  {!loadingDetail && detail && api.setSubmissionManualScore && (
+                    <section
+                      className={styles.manualScoreCard}
+                      aria-labelledby="ta-manual-score-heading"
+                    >
+                      <h3 id="ta-manual-score-heading" style={{ margin: 0, fontSize: '0.98rem' }}>
+                        Chỉnh điểm tay từng bài (FAQ-04 / FAQ-12)
+                      </h3>
+
+                      <div
+                        className="mono"
+                        style={{
+                          fontSize: '0.84rem',
+                          padding: '0.5rem 0.65rem',
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--bg-subtle)',
+                          display: 'grid',
+                          gap: '0.2rem',
+                        }}
+                      >
+                        <div>
+                          Điểm theo công thức tự động:{' '}
+                          <strong>{computedFormulaScore} / 10 điểm</strong>
+                        </div>
+                        {detail.manualScore !== null && detail.manualScore !== undefined ? (
+                          <div>
+                            <strong>
+                              Đang áp dụng điểm chỉnh tay: {detail.manualScore} / 10 điểm
+                            </strong>
+                            {detail.manualScoreReason && (
+                              <div className="field-hint">
+                                Lý do hiện tại: {detail.manualScoreReason}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="field-hint">
+                            Chưa đặt điểm chỉnh tay — sinh viên sẽ nhận điểm theo công thức khi công
+                            bố.
+                          </div>
+                        )}
+                      </div>
+
+                      {manualScoreProblem && <ProblemBanner problem={manualScoreProblem} />}
+                      {manualScoreNotice && (
+                        <div className="notice-box" role="status">
+                          {manualScoreNotice}
+                        </div>
+                      )}
+
+                      <form
+                        onSubmit={(e) => void handleSaveManualScore(e)}
+                        noValidate
+                        style={{ display: 'grid', gap: '0.5rem' }}
+                      >
+                        <div className="field" style={{ marginBottom: 0 }}>
+                          <label htmlFor="ta-manual-score-input">Điểm chỉnh tay (0–10)</label>
+                          <span id="ta-manual-score-hint" className="field-hint">
+                            Áp dụng cho cả bài không đạt AC (chấm bán phần FAQ-04) lẫn sửa điểm sau
+                            Publish (FAQ-12).
+                          </span>
+                          <input
+                            ref={manualScoreInputRef}
+                            id="ta-manual-score-input"
+                            type="number"
+                            min={0}
+                            max={10}
+                            step={0.25}
+                            required
+                            aria-invalid={isManualScoreInvalid ? 'true' : 'false'}
+                            aria-describedby={
+                              isManualScoreInvalid
+                                ? 'ta-manual-score-hint ta-manual-score-err'
+                                : 'ta-manual-score-hint'
+                            }
+                            value={manualScoreDraft}
+                            onChange={(e) => setManualScoreDraft(e.target.value)}
+                            onBlur={() => setManualScoreTouched(true)}
+                            placeholder="Ví dụ: 8.5"
+                          />
+                          {isManualScoreInvalid && (
+                            <span id="ta-manual-score-err" className="field-error">
+                              Vui lòng nhập điểm hợp lệ từ 0 đến 10.
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="field" style={{ marginBottom: 0 }}>
+                          <label htmlFor="ta-manual-score-reason">
+                            Lý do chỉnh điểm (bắt buộc — lưu nhật ký &amp; hiển thị sau Publish)
+                          </label>
+                          <span id="ta-manual-reason-hint" className="field-hint">
+                            Ghi rõ lý do chấm tay hoặc gỡ điểm tay để đảm bảo minh bạch cho sinh
+                            viên và nhật ký kiểm toán.
+                          </span>
+                          <textarea
+                            ref={manualReasonRef}
+                            id="ta-manual-score-reason"
+                            rows={2}
+                            required
+                            aria-invalid={isManualReasonInvalid ? 'true' : 'false'}
+                            aria-describedby={
+                              isManualReasonInvalid
+                                ? 'ta-manual-reason-hint ta-manual-reason-err'
+                                : 'ta-manual-reason-hint'
+                            }
+                            value={manualReasonDraft}
+                            onChange={(e) => setManualReasonDraft(e.target.value)}
+                            onBlur={() => setManualReasonTouched(true)}
+                            placeholder="Ví dụ: Cộng điểm bán phần cho lời giải gần đúng / Sửa điểm sau phúc tra..."
+                          />
+                          {isManualReasonInvalid && (
+                            <span id="ta-manual-reason-err" className="field-error">
+                              Bắt buộc nhập lý do trước khi lưu hoặc gỡ điểm chỉnh tay.
+                            </span>
+                          )}
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                          <button
+                            type="submit"
+                            className="btn btn-primary"
+                            disabled={savingManualScore}
+                            aria-busy={savingManualScore}
+                          >
+                            {savingManualScore ? 'Đang lưu điểm...' : 'Lưu điểm tay'}
+                          </button>
+                          {detail.manualScore !== null && detail.manualScore !== undefined && (
+                            <button
+                              type="button"
+                              className="btn"
+                              disabled={savingManualScore}
+                              aria-busy={savingManualScore}
+                              onClick={() => void handleClearManualScore()}
+                            >
+                              Gỡ điểm tay về công thức
+                            </button>
+                          )}
+                        </div>
+                      </form>
+                    </section>
                   )}
                 </section>
               </div>

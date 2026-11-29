@@ -22,10 +22,13 @@ import {
   Lab,
   LabConstraint,
   LabTestCase,
+  ManualScoreResult,
   RefreshRotationResult,
   RefreshTokenRecord,
   ResolveGradeAppealInput,
+  SetManualScoreInput,
   StoredUser,
+  StudentScoreAdjustmentItem,
   Submission,
   SubmissionJob,
   SubmissionJobStage,
@@ -1844,13 +1847,20 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
         );
       }
 
-      const subMetaRes = await client.query<{
-        checker_model: string | null;
-        prompt_version: string | null;
-      }>('SELECT checker_model, prompt_version FROM submissions WHERE id = $1', [
-        input.submissionId,
+      const [subMetaRes, labPubRes] = await Promise.all([
+        client.query<{
+          checker_model: string | null;
+          prompt_version: string | null;
+        }>('SELECT checker_model, prompt_version FROM submissions WHERE id = $1', [
+          input.submissionId,
+        ]),
+        client.query<{ published_at: Date | string | null }>(
+          'SELECT published_at FROM labs WHERE id = $1',
+          [input.labId],
+        ),
       ]);
       const subMeta = subMetaRes.rows[0];
+      const isPostPublish = Boolean(labPubRes.rows[0]?.published_at);
       const reviewedAtIso = updatedRow.reviewed_at
         ? toIsoString(updatedRow.reviewed_at)
         : new Date().toISOString();
@@ -1866,9 +1876,11 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
           beforeState ? JSON.stringify(beforeState) : null,
           JSON.stringify({
             findingId: input.findingId,
+            constraintCode: String(updatedRow.constraint_code),
             reviewStatus,
             decision: input.decision,
             deduction: input.decision === 'VIOLATION' ? input.deduction : 0,
+            isPostPublish,
             reviewedBy: input.actorId,
             reviewedAt: reviewedAtIso,
             checkerModel: subMeta?.checker_model ?? null,
@@ -1890,6 +1902,225 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
     } finally {
       client.release();
     }
+  }
+
+  /**
+   * Atomically sets or clears a TA manual score override on any submission (FAQ-04, FAQ-12, G3/F8).
+   * Preserves DB CHECK invariant: clearing manual score sets both centipoints & reason columns NULL
+   * on submissions while retaining the mandatory clearing reason in audit_logs.
+   */
+  async setSubmissionManualScoreAtomic(input: SetManualScoreInput): Promise<ManualScoreResult> {
+    const trimmedReason = input.reason.trim();
+    const client = await this.requirePool().connect();
+    try {
+      await client.query('BEGIN');
+      const subRes = await client.query<{
+        id: string;
+        lab_id: string;
+        overall_verdict: string | null;
+        manual_score_centipoints: number | string | null;
+        manual_score_reason: string | null;
+        manual_scored_by: string | null;
+        manual_scored_at: Date | string | null;
+      }>(
+        `SELECT id, lab_id, overall_verdict, manual_score_centipoints,
+                manual_score_reason, manual_scored_by, manual_scored_at
+         FROM submissions
+         WHERE id = $1 AND lab_id = $2
+         FOR UPDATE`,
+        [input.submissionId, input.labId],
+      );
+      const subRow = subRes.rows[0];
+      if (!subRow) {
+        throw problemException(
+          HttpStatus.NOT_FOUND,
+          `Submission '${input.submissionId}' was not found in lab '${input.labId}'.`,
+        );
+      }
+
+      const [labPubRes, approvedRes] = await Promise.all([
+        client.query<{ published_at: Date | string | null }>(
+          'SELECT published_at FROM labs WHERE id = $1',
+          [input.labId],
+        ),
+        client.query<{ constraint_code: string; deduction_cp: number | string }>(
+          `SELECT cf.constraint_code,
+                  COALESCE(cf.ta_deduction_centipoints, lc.deduction_centipoints, 0) AS deduction_cp
+           FROM constraint_findings cf
+           LEFT JOIN lab_constraints lc ON lc.id = cf.constraint_id
+           WHERE cf.submission_id = $1
+             AND cf.review_status = 'APPROVED_VIOLATION'
+             AND cf.ta_decision = 'VIOLATION'
+           ORDER BY cf.constraint_code ASC`,
+          [input.submissionId],
+        ),
+      ]);
+
+      const isPostPublish = Boolean(labPubRes.rows[0]?.published_at);
+      const seenCodes = new Set<string>();
+      let totalDedCp = 0;
+      for (const row of approvedRes.rows) {
+        const code = String(row.constraint_code);
+        if (seenCodes.has(code)) continue;
+        seenCodes.add(code);
+        totalDedCp += Number(row.deduction_cp ?? 0);
+      }
+      const formulaScore =
+        String(subRow.overall_verdict ?? '') === 'AC'
+          ? Math.max(0, Math.round(1000 - totalDedCp) / 100)
+          : 0;
+
+      const previousManualScore =
+        subRow.manual_score_centipoints !== null && subRow.manual_score_centipoints !== undefined
+          ? centipointsToPoints(Number(subRow.manual_score_centipoints))
+          : null;
+      const previousManualReason = subRow.manual_score_reason
+        ? String(subRow.manual_score_reason)
+        : null;
+      const previousFinalScore = previousManualScore !== null ? previousManualScore : formulaScore;
+
+      let newManualScore: number | null = null;
+      let newManualReason: string | null = null;
+      let newManualScoredBy: string | null = null;
+      let newManualScoredAt: string | null = null;
+
+      if (input.score !== null) {
+        const scoreCp = pointsToCentipoints(input.score);
+        newManualScore = centipointsToPoints(scoreCp);
+        newManualReason = trimmedReason;
+        newManualScoredBy = input.actorId;
+        const updateRes = await client.query<{ manual_scored_at: Date | string }>(
+          `UPDATE submissions
+           SET manual_score_centipoints = $2,
+               manual_score_reason = $3,
+               manual_scored_by = $4,
+               manual_scored_at = NOW()
+           WHERE id = $1
+           RETURNING manual_scored_at`,
+          [input.submissionId, scoreCp, trimmedReason, input.actorId],
+        );
+        newManualScoredAt = updateRes.rows[0]?.manual_scored_at
+          ? toIsoString(updateRes.rows[0].manual_scored_at)
+          : new Date().toISOString();
+      } else {
+        await client.query(
+          `UPDATE submissions
+           SET manual_score_centipoints = NULL,
+               manual_score_reason = NULL,
+               manual_scored_by = NULL,
+               manual_scored_at = NULL
+           WHERE id = $1`,
+          [input.submissionId],
+        );
+      }
+
+      const newFinalScore = newManualScore !== null ? newManualScore : formulaScore;
+
+      await client.query(
+        `INSERT INTO audit_logs (id, lab_id, submission_id, actor_id, action, before_state, after_state, reason)
+         VALUES ($1, $2, $3, $4, 'SET_MANUAL_SCORE', $5::jsonb, $6::jsonb, $7)`,
+        [
+          `aud_${randomUUID()}`,
+          input.labId,
+          input.submissionId,
+          input.actorId,
+          JSON.stringify({
+            manualScore: previousManualScore,
+            manualScoreReason: previousManualReason,
+            finalScore: previousFinalScore,
+          }),
+          JSON.stringify({
+            manualScore: newManualScore,
+            manualScoreReason: newManualReason,
+            finalScore: newFinalScore,
+            manualScoredBy: newManualScoredBy,
+            manualScoredAt: newManualScoredAt,
+            isPostPublish,
+          }),
+          trimmedReason,
+        ],
+      );
+
+      await client.query('COMMIT');
+      return {
+        submissionId: input.submissionId,
+        labId: input.labId,
+        manualScore: newManualScore,
+        manualScoreReason: newManualReason,
+        manualScoredBy: newManualScoredBy,
+        manualScoredAt: newManualScoredAt,
+        finalScore: newFinalScore,
+      };
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Ignore rollback failure
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Lists student-safe post-Publish score adjustments (manual score edits & direct post-Publish
+   * TA finding updates with mandatory reason) ordered newest first (FAQ-12, G3).
+   */
+  async listPostPublishScoreAdjustments(
+    submissionId: string,
+    publishedAt: string,
+  ): Promise<StudentScoreAdjustmentItem[]> {
+    const res = await this.requirePool().query<{
+      id: string;
+      action: string;
+      before_state: unknown;
+      after_state: unknown;
+      reason: string;
+      created_at: Date | string;
+    }>(
+      `SELECT id, action, before_state, after_state, reason, created_at
+       FROM audit_logs
+       WHERE submission_id = $1
+         AND action IN ('SET_MANUAL_SCORE', 'TA_REVIEW_FINDING')
+         AND reason IS NOT NULL
+         AND btrim(reason) <> ''
+         AND ((after_state->>'isPostPublish') = 'true'
+              OR ((after_state->>'isPostPublish') IS NULL AND created_at >= $2::timestamptz))
+       ORDER BY created_at DESC, id DESC`,
+      [submissionId, publishedAt],
+    );
+
+    return res.rows.map((row) => {
+      const before = parseJsonColumn<Record<string, unknown> | null>(row.before_state, null);
+      const after = parseJsonColumn<Record<string, unknown> | null>(row.after_state, null);
+      const action = String(row.action);
+      if (action === 'SET_MANUAL_SCORE') {
+        return {
+          id: String(row.id),
+          type: 'MANUAL_SCORE',
+          constraintCode: null,
+          previousScore: typeof before?.finalScore === 'number' ? before.finalScore : null,
+          newScore: typeof after?.finalScore === 'number' ? after.finalScore : null,
+          decision: null,
+          deduction: null,
+          reason: String(row.reason),
+          adjustedAt: toIsoString(row.created_at),
+        };
+      }
+      return {
+        id: String(row.id),
+        type: 'FINDING_UPDATE',
+        constraintCode: typeof after?.constraintCode === 'string' ? after.constraintCode : null,
+        previousScore: null,
+        newScore: null,
+        decision:
+          after?.decision === 'PASS' || after?.decision === 'VIOLATION' ? after.decision : null,
+        deduction: typeof after?.deduction === 'number' ? after.deduction : null,
+        reason: String(row.reason),
+        adjustedAt: toIsoString(row.created_at),
+      };
+    });
   }
 
   /**
@@ -1941,6 +2172,12 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
         params,
       );
 
+      const labPubRes = await client.query<{ published_at: Date | string | null }>(
+        'SELECT published_at FROM labs WHERE id = $1',
+        [labId],
+      );
+      const isPostPublish = Boolean(labPubRes.rows[0]?.published_at);
+
       const findingIds: string[] = [];
       for (const row of rowsRes.rows) {
         const findingId = String(row.id);
@@ -1986,10 +2223,12 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
             }),
             JSON.stringify({
               findingId,
+              constraintCode: String(row.constraint_code),
               reviewStatus: 'APPROVED_VIOLATION',
               decision: 'VIOLATION',
               deduction: deductionCp / 100,
               bulkHardRule: true,
+              isPostPublish,
               reviewedBy: actorId,
               reviewedAt: reviewedAtIso,
               checkerModel: row.checker_model ?? null,

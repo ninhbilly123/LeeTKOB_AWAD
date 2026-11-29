@@ -20,6 +20,7 @@ import type {
   PublishLabResult,
   ReviewQueuePageResult,
   ReviewQueueQuery,
+  SetManualScoreResult,
   TaReviewDecisionInput,
   TaSubmissionReviewView,
 } from '../types/review';
@@ -116,6 +117,13 @@ export interface LeeTkobApiClient {
     labId: string,
     input?: BulkApproveHardRuleInput,
   ): Promise<BulkApproveHardRuleResult>;
+  setSubmissionManualScore?(
+    token: string,
+    labId: string,
+    submissionId: string,
+    score: number | null,
+    reason: string,
+  ): Promise<SetManualScoreResult>;
   publishLab(token: string, labId: string): Promise<PublishLabResult>;
 
   // Grade Appeals (FAQ-13, FAQ-14)

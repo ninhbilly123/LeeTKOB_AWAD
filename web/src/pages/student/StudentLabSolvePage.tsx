@@ -970,9 +970,34 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                         </div>
                         <div className="field-hint mono">
                           Điểm gốc: {activeSub.publishedGrade.rawScore} • Tổng trừ: -
-                          {activeSub.publishedGrade.totalDeductions} • Công bố lúc:{' '}
-                          {formatDateTimeVi(activeSub.publishedGrade.publishedAt)}
+                          {activeSub.publishedGrade.totalDeductions}
+                          {activeSub.publishedGrade.manualScore !== null &&
+                          activeSub.publishedGrade.manualScore !== undefined
+                            ? ' • Áp dụng điểm chỉnh tay của TA'
+                            : ''}{' '}
+                          • Công bố lúc: {formatDateTimeVi(activeSub.publishedGrade.publishedAt)}
                         </div>
+                        {activeSub.publishedGrade.manualScore !== null &&
+                          activeSub.publishedGrade.manualScore !== undefined && (
+                            <div
+                              className="notice-box"
+                              style={{ fontSize: '0.86rem', display: 'grid', gap: '0.2rem' }}
+                              aria-label="Thông tin điểm chỉnh tay của Trợ giảng"
+                            >
+                              <strong>
+                                Điểm chỉnh tay của Trợ giảng (FAQ-04 / FAQ-12):{' '}
+                                <span className="mono">
+                                  {activeSub.publishedGrade.manualScore} / 10 điểm
+                                </span>
+                              </strong>
+                              {activeSub.publishedGrade.manualScoreReason && (
+                                <div>
+                                  <strong>Lý do của TA:</strong>{' '}
+                                  {activeSub.publishedGrade.manualScoreReason}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         {(() => {
                           const appealDeadlineMs =
                             Date.parse(activeSub.publishedGrade.publishedAt) +
@@ -983,9 +1008,14 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                             allAppeals.map((a) => [a.findingId, a]),
                           );
                           const acceptedAppeals = allAppeals.filter((a) => a.status === 'ACCEPTED');
+                          const hasManualScoreOverride =
+                            activeSub.publishedGrade.manualScore !== null &&
+                            activeSub.publishedGrade.manualScore !== undefined;
+                          const scoreAdjustments = activeSub.publishedGrade.scoreAdjustments ?? [];
                           const canAppealSubmission = Boolean(
                             activeSub.isCountedForGrade &&
                             activeSub.overallVerdict === 'AC' &&
+                            !hasManualScoreOverride &&
                             api.submitGradeAppeal,
                           );
 
@@ -1280,6 +1310,71 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                                       {apl.taDecisionReason}
                                     </div>
                                   ))}
+                                </div>
+                              )}
+
+                              {scoreAdjustments.length > 0 && (
+                                <div
+                                  style={{
+                                    marginTop: '0.25rem',
+                                    padding: '0.6rem 0.75rem',
+                                    borderRadius: 'var(--radius-sm)',
+                                    border: '1px solid var(--border-subtle)',
+                                    background: 'var(--bg-surface)',
+                                    fontSize: '0.85rem',
+                                    display: 'grid',
+                                    gap: '0.4rem',
+                                  }}
+                                  aria-label="Lịch sử điều chỉnh điểm sau công bố"
+                                >
+                                  <strong>
+                                    Lịch sử điều chỉnh điểm sau công bố (FAQ-12 —{' '}
+                                    {scoreAdjustments.length})
+                                  </strong>
+                                  <ul
+                                    style={{
+                                      listStyle: 'none',
+                                      padding: 0,
+                                      margin: 0,
+                                      display: 'grid',
+                                      gap: '0.4rem',
+                                    }}
+                                  >
+                                    {scoreAdjustments.map((adj) => (
+                                      <li
+                                        key={adj.id}
+                                        style={{
+                                          borderTop: '1px dashed var(--border-subtle)',
+                                          paddingTop: '0.35rem',
+                                        }}
+                                      >
+                                        <div
+                                          style={{
+                                            display: 'flex',
+                                            justifyContent: 'space-between',
+                                            gap: '0.4rem',
+                                            flexWrap: 'wrap',
+                                          }}
+                                        >
+                                          <strong className="mono">
+                                            {adj.type === 'MANUAL_SCORE'
+                                              ? `Chỉnh điểm tay: ${adj.previousScore ?? '—'} → ${adj.newScore ?? '—'} điểm`
+                                              : `Cập nhật ${adj.constraintCode ?? 'ràng buộc'}: ${
+                                                  adj.decision === 'PASS'
+                                                    ? 'Gỡ vi phạm (PASS, 0đ)'
+                                                    : `VIOLATION (-${adj.deduction ?? 0}đ)`
+                                                }`}
+                                          </strong>
+                                          <span className="field-hint mono">
+                                            {formatDateTimeVi(adj.adjustedAt)}
+                                          </span>
+                                        </div>
+                                        <div>
+                                          <strong>Lý do TA:</strong> {adj.reason}
+                                        </div>
+                                      </li>
+                                    ))}
+                                  </ul>
                                 </div>
                               )}
                             </>

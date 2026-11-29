@@ -26,9 +26,11 @@ import type {
   LabSubmissionLookupItem,
   PublishLabResult,
   ReviewQueueBucket,
+  ReviewQueueFindingItem,
   ReviewQueueItem,
   ReviewQueuePageResult,
   ReviewQueueQuery,
+  SetManualScoreResult,
   TaReviewDecisionInput,
   TaSubmissionReviewView,
 } from '../types/review';
@@ -39,6 +41,7 @@ import type {
   JudgeVerdict,
   LabAppealsResponse,
   PublishedGradeView,
+  StudentScoreAdjustmentItem,
   StudentSubmissionSummary,
   StudentSubmissionView,
   SubmissionAcceptedDto,
@@ -1120,19 +1123,24 @@ export class MockApiClient implements LeeTkobApiClient {
         });
       const rawScore = sub.overallVerdict === 'AC' ? 10 : 0;
       const totalDeductions = confirmedDeductions.reduce((sum, item) => sum + item.deduction, 0);
+      const hasManualScore = sub.manualScore !== null && sub.manualScore !== undefined;
+      const formulaScore =
+        sub.overallVerdict === 'AC'
+          ? Math.max(0, Math.round((10 - totalDeductions) * 100) / 100)
+          : 0;
       publishedGrade = {
         rawScore,
         totalDeductions,
-        finalScore:
-          sub.overallVerdict === 'AC'
-            ? Math.max(0, Math.round((10 - totalDeductions) * 100) / 100)
-            : 0,
+        finalScore: hasManualScore ? sub.manualScore! : formulaScore,
         publishedAt: lab.publishedAt,
+        manualScore: hasManualScore ? sub.manualScore! : null,
+        manualScoreReason: hasManualScore ? (sub.manualScoreReason ?? null) : null,
         confirmedDeductions,
         appeals: this.appeals
           .filter((a) => a.submissionId === sub.id)
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
           .map((a) => ({ ...a, evidence: a.evidence.map((e) => ({ ...e })) })),
+        scoreAdjustments: (sub.scoreAdjustments ?? []).map((adj) => ({ ...adj })),
       };
     }
 
@@ -1260,11 +1268,68 @@ export class MockApiClient implements LeeTkobApiClient {
       PASS_SAMPLE_10PCT: 'Đạt (Mẫu đối chứng 10%)',
     };
 
-    const filtered = this.submissions
+    const matchesBucket = (
+      cv: ConstraintVerdictDetail,
+      targetBucket: ReviewQueueBucket,
+    ): boolean => {
+      if (targetBucket === 'HARD_RULE_VIOLATION') {
+        return cv.source === 'HARD_RULE' && cv.verdict === 'violation';
+      }
+      if (targetBucket === 'LLM_VIOLATION') {
+        return cv.source === 'LLM' && cv.verdict === 'violation';
+      }
+      if (targetBucket === 'UNSURE') {
+        return cv.verdict === 'unsure';
+      }
+      return cv.verdict === 'pass';
+    };
+
+    const scopedSubs = this.submissions
       .filter((s) => s.labId === labId && s.overallVerdict === 'AC')
-      .filter((s) => (query.scope === 'counted' ? s.isCountedForGrade : true))
+      .filter((s) => (query.scope === 'counted' ? s.isCountedForGrade : true));
+
+    const activeBucket = query.bucket && query.bucket !== 'ALL' ? query.bucket : null;
+
+    const findings: ReviewQueueFindingItem[] = scopedSubs.flatMap((s) =>
+      s.constraintVerdicts
+        .filter((cv) =>
+          query.scope === 'counted'
+            ? cv.verdict === 'violation' ||
+              cv.verdict === 'unsure' ||
+              Boolean(cv.isSampledPass) ||
+              (cv.reviewStatus !== undefined && cv.reviewStatus !== 'NOT_QUEUED')
+            : true,
+        )
+        .filter((cv) => (activeBucket ? matchesBucket(cv, activeBucket) : true))
+        .map<ReviewQueueFindingItem>((cv) => ({
+          findingId: cv.findingId ?? `fnd_${s.id}_${cv.code}`,
+          submissionId: s.id,
+          studentId: s.studentId,
+          studentName: s.studentName,
+          submittedAt: s.submittedAt,
+          isCountedForGrade: s.isCountedForGrade,
+          constraintId: cv.constraintId,
+          constraintCode: cv.code,
+          constraintText: cv.description,
+          configuredDeduction: cv.taConfiguredDeduction,
+          proposedDeduction: cv.proposedDeduction,
+          source: cv.source,
+          verdict: cv.verdict,
+          unsureReason: cv.unsureReason,
+          evidence: cv.evidence.map((ev) => ({ line: ev.lineStart, text: ev.snippet })),
+          reason: cv.rationale || null,
+          isSampledPass: Boolean(cv.isSampledPass),
+          reviewStatus: cv.reviewStatus ?? 'PENDING_REVIEW',
+          taDecision: cv.taDecision ?? null,
+          taDeduction: cv.taDeduction ?? null,
+        })),
+    );
+
+    const matchingSubIds = new Set(findings.map((f) => f.submissionId));
+
+    const filtered = scopedSubs
       .filter((s) =>
-        !query.bucket || query.bucket === 'ALL' ? true : s.queueBucket === query.bucket,
+        !activeBucket ? true : s.queueBucket === activeBucket || matchingSubIds.has(s.id),
       )
       .sort((a, b) => {
         const diff = priorityOrder[a.queueBucket] - priorityOrder[b.queueBucket];
@@ -1288,14 +1353,11 @@ export class MockApiClient implements LeeTkobApiClient {
         maxMemoryKb: s.maxMemoryKb,
       }));
 
-    const pendingReviewCount = this.submissions
-      .filter((s) => s.labId === labId && s.overallVerdict === 'AC')
-      .filter((s) => (query.scope === 'counted' ? s.isCountedForGrade : true))
-      .reduce(
-        (sum, s) =>
-          sum + s.constraintVerdicts.filter((cv) => cv.reviewStatus === 'PENDING_REVIEW').length,
-        0,
-      );
+    const pendingReviewCount = scopedSubs.reduce(
+      (sum, s) =>
+        sum + s.constraintVerdicts.filter((cv) => cv.reviewStatus === 'PENDING_REVIEW').length,
+      0,
+    );
 
     const pendingHardRuleCount = this.submissions
       .filter((s) => s.labId === labId && s.overallVerdict === 'AC' && s.isCountedForGrade)
@@ -1313,6 +1375,7 @@ export class MockApiClient implements LeeTkobApiClient {
 
     return {
       items: filtered,
+      findings,
       nextCursor: null,
       labTitle: lab.title,
       isPublished: Boolean(lab.publishedAt),
@@ -1365,6 +1428,11 @@ export class MockApiClient implements LeeTkobApiClient {
       maxTimeMs: sub.maxTimeMs,
       maxMemoryKb: sub.maxMemoryKb,
       code: sub.code,
+      compileOutput: sub.compileOutput,
+      manualScore: sub.manualScore ?? null,
+      manualScoreReason: sub.manualScoreReason ?? null,
+      manualScoredBy: sub.manualScoredBy ?? null,
+      manualScoredAt: sub.manualScoredAt ?? null,
       testVerdicts: sub.internalTestRuns.map((t) => ({
         ordinal: t.ordinal,
         verdict: t.verdict,
@@ -1462,7 +1530,123 @@ export class MockApiClient implements LeeTkobApiClient {
     target.reviewedBy = user.id;
     target.reviewedAt = new Date(this.nowProvider()).toISOString();
 
+    if (lab.publishedAt && input.reason && input.reason.trim().length > 0) {
+      const adj: StudentScoreAdjustmentItem = {
+        id: `aud_${++this.nextIdSeq}`,
+        type: 'FINDING_UPDATE',
+        constraintCode: target.code,
+        previousScore: null,
+        newScore: null,
+        decision: input.decision,
+        deduction: effectiveDeduction,
+        reason: input.reason.trim(),
+        adjustedAt: target.reviewedAt,
+      };
+      sub.scoreAdjustments = [adj, ...(sub.scoreAdjustments ?? [])];
+    }
+
     return structuredClone(target);
+  }
+
+  async setSubmissionManualScore(
+    token: string,
+    labId: string,
+    submissionId: string,
+    score: number | null,
+    reason: string,
+  ): Promise<SetManualScoreResult> {
+    const instance = `/labs/${labId}/submissions/${submissionId}/manual-score`;
+    const user = this.authenticate(token, instance);
+    if (user.role !== 'TA' && user.role !== 'ADMIN') {
+      throw problemError(
+        403,
+        'forbidden',
+        'Forbidden',
+        'Chỉ Trợ giảng hoặc Admin mới có quyền chỉnh điểm tay từng bài.',
+        instance,
+      );
+    }
+    const lab = this.getLabOrThrow(labId, instance);
+    this.ensureClassAccess(user, lab.classId, instance);
+
+    const errors: FieldValidationError[] = [];
+    if (
+      score !== null &&
+      (typeof score !== 'number' || !Number.isFinite(score) || score < 0 || score > 10)
+    ) {
+      errors.push({
+        field: 'score',
+        message: 'Điểm chỉnh tay phải nằm trong khoảng từ 0 đến 10 (hoặc null để gỡ).',
+      });
+    }
+    const trimmedReason = reason.trim();
+    if (!trimmedReason) {
+      errors.push({
+        field: 'reason',
+        message: 'Chỉnh điểm tay từng bài bắt buộc phải có lý do ghi chú (FAQ-04, FAQ-12).',
+      });
+    }
+    if (errors.length > 0) {
+      throw problemError(400, 'bad-request', 'Bad Request', errors[0].message, instance, errors);
+    }
+
+    const sub = this.submissions.find((s) => s.id === submissionId && s.labId === labId);
+    if (!sub) {
+      throw problemError(
+        404,
+        'not-found',
+        'Not Found',
+        `Không tìm thấy bài nộp '${submissionId}' trong bài Lab '${labId}'.`,
+        instance,
+      );
+    }
+
+    const approvedTotal = sub.constraintVerdicts
+      .filter((cv) => cv.reviewStatus === 'APPROVED_VIOLATION' && cv.taDecision === 'VIOLATION')
+      .reduce((sum, cv) => sum + (cv.taDeduction ?? cv.taConfiguredDeduction), 0);
+    const formulaScore =
+      sub.overallVerdict === 'AC' ? Math.max(0, Math.round((10 - approvedTotal) * 100) / 100) : 0;
+    const previousScore =
+      sub.manualScore !== null && sub.manualScore !== undefined ? sub.manualScore : formulaScore;
+
+    const nowIso = new Date(this.nowProvider()).toISOString();
+    if (score !== null) {
+      sub.manualScore = Math.round(score * 100) / 100;
+      sub.manualScoreReason = trimmedReason;
+      sub.manualScoredBy = user.id;
+      sub.manualScoredAt = nowIso;
+    } else {
+      sub.manualScore = null;
+      sub.manualScoreReason = null;
+      sub.manualScoredBy = null;
+      sub.manualScoredAt = null;
+    }
+
+    const finalScore = sub.manualScore !== null ? sub.manualScore : formulaScore;
+    if (lab.publishedAt) {
+      const adj: StudentScoreAdjustmentItem = {
+        id: `aud_${++this.nextIdSeq}`,
+        type: 'MANUAL_SCORE',
+        constraintCode: null,
+        previousScore,
+        newScore: finalScore,
+        decision: null,
+        deduction: null,
+        reason: trimmedReason,
+        adjustedAt: nowIso,
+      };
+      sub.scoreAdjustments = [adj, ...(sub.scoreAdjustments ?? [])];
+    }
+
+    return {
+      submissionId: sub.id,
+      labId: sub.labId,
+      manualScore: sub.manualScore ?? null,
+      manualScoreReason: sub.manualScoreReason ?? null,
+      manualScoredBy: sub.manualScoredBy ?? null,
+      manualScoredAt: sub.manualScoredAt ?? null,
+      finalScore,
+    };
   }
 
   async bulkApproveHardRuleViolations(

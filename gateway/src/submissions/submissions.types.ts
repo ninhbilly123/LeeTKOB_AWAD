@@ -303,6 +303,36 @@ export interface TaFindingReviewInput {
   reason?: string | null;
 }
 
+export interface SetManualScoreInput {
+  labId: string;
+  submissionId: string;
+  actorId: string;
+  score: number | null;
+  reason: string;
+}
+
+export interface ManualScoreResult {
+  submissionId: string;
+  labId: string;
+  manualScore: number | null;
+  manualScoreReason: string | null;
+  manualScoredBy: string | null;
+  manualScoredAt: string | null;
+  finalScore: number;
+}
+
+export interface StudentScoreAdjustmentItem {
+  id: string;
+  type: 'MANUAL_SCORE' | 'FINDING_UPDATE';
+  constraintCode: string | null;
+  previousScore: number | null;
+  newScore: number | null;
+  decision: 'PASS' | 'VIOLATION' | null;
+  deduction: number | null;
+  reason: string;
+  adjustedAt: string;
+}
+
 export interface TaReviewQueueEntry {
   submission: Submission;
   findings: ConstraintFindingRecord[];

@@ -17,7 +17,10 @@ import {
   GradeAppealStatus,
   IdempotencyRecord,
   JudgeCompletionInput,
+  ManualScoreResult,
   ResolveGradeAppealInput,
+  SetManualScoreInput,
+  StudentScoreAdjustmentItem,
   Submission,
   SubmissionJob,
   SubmissionJobStage,
@@ -33,7 +36,11 @@ export interface InMemoryAuditLogEntry {
   submissionId: string | null;
   actorId: string;
   action:
-    'TA_REVIEW_FINDING' | 'PUBLISH_LAB_GRADES' | 'SUBMIT_GRADE_APPEAL' | 'RESOLVE_GRADE_APPEAL';
+    | 'TA_REVIEW_FINDING'
+    | 'SET_MANUAL_SCORE'
+    | 'PUBLISH_LAB_GRADES'
+    | 'SUBMIT_GRADE_APPEAL'
+    | 'RESOLVE_GRADE_APPEAL';
   beforeState: Record<string, unknown> | null;
   afterState: Record<string, unknown> | null;
   reason: string | null;
@@ -488,6 +495,7 @@ export class SubmissionStore {
     target.reviewedAt = reviewedAt;
 
     const reviewedSub = this.submissions.get(input.submissionId);
+    const isPostPublish = Boolean(this.labsStore.getLab(input.labId)?.isPublished);
     this.auditLogs.push({
       id: `aud_${randomUUID()}`,
       labId: input.labId,
@@ -497,9 +505,11 @@ export class SubmissionStore {
       beforeState,
       afterState: {
         findingId: target.id,
+        constraintCode: target.constraintCode,
         reviewStatus: target.reviewStatus,
         decision: target.taDecision,
         deduction: target.taDeduction,
+        isPostPublish,
         reviewedBy: input.actorId,
         reviewedAt,
         checkerModel: reviewedSub?.checkerModel ?? null,
@@ -510,6 +520,150 @@ export class SubmissionStore {
     });
 
     return { ...target };
+  }
+
+  async setSubmissionManualScoreAtomicAsync(
+    input: SetManualScoreInput,
+  ): Promise<ManualScoreResult> {
+    if (this.usePostgres) {
+      return this.postgres!.setSubmissionManualScoreAtomic(input);
+    }
+    const sub = this.submissions.get(input.submissionId);
+    if (!sub || sub.labId !== input.labId) {
+      throw problemException(
+        HttpStatus.NOT_FOUND,
+        `Submission '${input.submissionId}' was not found in lab '${input.labId}'.`,
+      );
+    }
+    const lab = this.labsStore.getLab(input.labId);
+    const isPostPublish = Boolean(lab?.isPublished);
+    const constraintByCode = new Map((lab?.constraints ?? []).map((c) => [c.code ?? c.id, c]));
+    const findings = this.findings.get(sub.id) ?? [];
+    const seenCodes = new Set<string>();
+    let totalDeduction = 0;
+    for (const f of findings) {
+      if (f.reviewStatus !== 'APPROVED_VIOLATION' || f.taDecision !== 'VIOLATION') continue;
+      if (seenCodes.has(f.constraintCode)) continue;
+      seenCodes.add(f.constraintCode);
+      totalDeduction += f.taDeduction ?? constraintByCode.get(f.constraintCode)?.deduction ?? 0;
+    }
+    const formulaScore =
+      sub.overallVerdict === 'AC' ? Math.max(0, Math.round((10 - totalDeduction) * 100) / 100) : 0;
+
+    const previousManualScore = sub.manualScore ?? null;
+    const previousManualReason = sub.manualScoreReason ?? null;
+    const previousFinalScore = previousManualScore !== null ? previousManualScore : formulaScore;
+
+    const trimmedReason = input.reason.trim();
+    const nowIso = new Date().toISOString();
+
+    if (input.score !== null) {
+      const normalizedScore = Math.round(input.score * 100) / 100;
+      sub.manualScore = normalizedScore;
+      sub.manualScoreReason = trimmedReason;
+      sub.manualScoredBy = input.actorId;
+      sub.manualScoredAt = nowIso;
+    } else {
+      sub.manualScore = null;
+      sub.manualScoreReason = null;
+      sub.manualScoredBy = null;
+      sub.manualScoredAt = null;
+    }
+
+    const newFinalScore = sub.manualScore !== null ? sub.manualScore : formulaScore;
+
+    this.auditLogs.push({
+      id: `aud_${randomUUID()}`,
+      labId: input.labId,
+      submissionId: sub.id,
+      actorId: input.actorId,
+      action: 'SET_MANUAL_SCORE',
+      beforeState: {
+        manualScore: previousManualScore,
+        manualScoreReason: previousManualReason,
+        finalScore: previousFinalScore,
+      },
+      afterState: {
+        manualScore: sub.manualScore,
+        manualScoreReason: sub.manualScoreReason,
+        finalScore: newFinalScore,
+        manualScoredBy: sub.manualScoredBy,
+        manualScoredAt: sub.manualScoredAt,
+        isPostPublish,
+      },
+      reason: trimmedReason,
+      createdAt: nowIso,
+    });
+
+    return {
+      submissionId: sub.id,
+      labId: sub.labId,
+      manualScore: sub.manualScore ?? null,
+      manualScoreReason: sub.manualScoreReason ?? null,
+      manualScoredBy: sub.manualScoredBy ?? null,
+      manualScoredAt: sub.manualScoredAt ?? null,
+      finalScore: newFinalScore,
+    };
+  }
+
+  async listPostPublishScoreAdjustmentsAsync(
+    submissionId: string,
+    publishedAt: string,
+  ): Promise<StudentScoreAdjustmentItem[]> {
+    if (this.usePostgres) {
+      return this.postgres!.listPostPublishScoreAdjustments(submissionId, publishedAt);
+    }
+    const publishedMs = Date.parse(publishedAt);
+    return this.auditLogs
+      .filter((entry) => {
+        if (entry.submissionId !== submissionId) return false;
+        if (entry.action !== 'SET_MANUAL_SCORE' && entry.action !== 'TA_REVIEW_FINDING') {
+          return false;
+        }
+        if (!entry.reason || entry.reason.trim().length === 0) return false;
+        const flag = entry.afterState?.isPostPublish;
+        if (flag === true) return true;
+        if (flag === false) return false;
+        return Date.parse(entry.createdAt) >= publishedMs;
+      })
+      .sort((a, b) => compareDescTimestampId(a.createdAt, a.id, b.createdAt, b.id))
+      .map<StudentScoreAdjustmentItem>((entry) => {
+        if (entry.action === 'SET_MANUAL_SCORE') {
+          return {
+            id: entry.id,
+            type: 'MANUAL_SCORE',
+            constraintCode: null,
+            previousScore:
+              typeof entry.beforeState?.finalScore === 'number'
+                ? entry.beforeState.finalScore
+                : null,
+            newScore:
+              typeof entry.afterState?.finalScore === 'number' ? entry.afterState.finalScore : null,
+            decision: null,
+            deduction: null,
+            reason: entry.reason!,
+            adjustedAt: entry.createdAt,
+          };
+        }
+        return {
+          id: entry.id,
+          type: 'FINDING_UPDATE',
+          constraintCode:
+            typeof entry.afterState?.constraintCode === 'string'
+              ? entry.afterState.constraintCode
+              : null,
+          previousScore: null,
+          newScore: null,
+          decision:
+            entry.afterState?.decision === 'PASS' || entry.afterState?.decision === 'VIOLATION'
+              ? entry.afterState.decision
+              : null,
+          deduction:
+            typeof entry.afterState?.deduction === 'number' ? entry.afterState.deduction : null,
+          reason: entry.reason!,
+          adjustedAt: entry.createdAt,
+        };
+      });
   }
 
   async bulkApproveHardRuleViolationsAsync(
@@ -573,10 +727,12 @@ export class SubmissionStore {
           beforeState,
           afterState: {
             findingId: f.id,
+            constraintCode: f.constraintCode,
             reviewStatus: f.reviewStatus,
             decision: f.taDecision,
             deduction: f.taDeduction,
             bulkHardRule: true,
+            isPostPublish: Boolean(lab?.isPublished),
             reviewedBy: actorId,
             reviewedAt,
             checkerModel: sub.checkerModel ?? null,
