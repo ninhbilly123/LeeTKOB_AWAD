@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useApiClient } from '../../api/api-context';
 import { useAuth } from '../../auth/auth-context-core';
 import { ProblemBanner } from '../../components/ProblemBanner';
@@ -14,6 +14,18 @@ interface TaClassLabsPageProps {
   classId?: string;
 }
 
+function parseIdentifiersInput(raw: string): string[] {
+  const headerWords = new Set(['email', 'username', 'student', 'student_id', 'mssv', 'identifier']);
+  return Array.from(
+    new Set(
+      raw
+        .split(/[\r\n,;]+/)
+        .map((token) => token.trim().replace(/^["']|["']$/g, ''))
+        .filter((token) => token.length > 0 && !headerWords.has(token.toLowerCase())),
+    ),
+  );
+}
+
 export function TaClassLabsPage({ classId }: TaClassLabsPageProps) {
   const api = useApiClient();
   const { session, logout, setExpiredMessage } = useAuth();
@@ -24,6 +36,12 @@ export function TaClassLabsPage({ classId }: TaClassLabsPageProps) {
   const [labs, setLabs] = useState<LabSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState<Rfc9457ProblemDetails | null>(null);
+
+  const enrollDialogRef = useRef<HTMLDialogElement | null>(null);
+  const [identifiersText, setIdentifiersText] = useState('');
+  const [enrolling, setEnrolling] = useState(false);
+  const [enrollError, setEnrollError] = useState<Rfc9457ProblemDetails | null>(null);
+  const [enrollNotice, setEnrollNotice] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     if (!session) return;
@@ -60,6 +78,54 @@ export function TaClassLabsPage({ classId }: TaClassLabsPageProps) {
     void loadData();
   }, [loadData]);
 
+  const openEnrollDialog = () => {
+    setEnrollError(null);
+    enrollDialogRef.current?.showModal();
+  };
+
+  const closeEnrollDialog = () => {
+    enrollDialogRef.current?.close();
+  };
+
+  const handleCsvUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const parsed = parseIdentifiersInput(text);
+    setIdentifiersText((prev) => {
+      const merged = Array.from(new Set([...parseIdentifiersInput(prev), ...parsed]));
+      return merged.join('\n');
+    });
+  };
+
+  const handleEnrollSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!session || !selectedClassId || !api.enrollStudents) return;
+    const identifiers = parseIdentifiersInput(identifiersText);
+    setEnrolling(true);
+    setEnrollError(null);
+    setEnrollNotice(null);
+    try {
+      const result = await api.enrollStudents(session.accessToken, selectedClassId, identifiers);
+      const unknownSuffix =
+        result.unknownIdentifiers.length > 0
+          ? ` Không tìm thấy: ${result.unknownIdentifiers.join(', ')}.`
+          : '';
+      setEnrollNotice(
+        `Đã ghi danh ${result.enrolledCount} sinh viên vào lớp thành công.${unknownSuffix}`,
+      );
+      setIdentifiersText('');
+      closeEnrollDialog();
+      await loadData();
+    } catch (err) {
+      if (isApiError(err)) {
+        setEnrollError(err.problem);
+      }
+    } finally {
+      setEnrolling(false);
+    }
+  };
+
   if (problem && (problem.status === 403 || problem.status === 404)) {
     return <ForbiddenPanel status={problem.status} message={problem.detail} />;
   }
@@ -87,14 +153,33 @@ export function TaClassLabsPage({ classId }: TaClassLabsPageProps) {
               ? `Lớp ${activeClass.code} — ${activeClass.name} (${activeClass.term})`
               : 'Chọn lớp bạn phụ trách để tạo Lab hoặc mở Hàng chờ Soát Ràng buộc.'}
           </p>
+          {activeClass && (
+            <div className="field-hint mono" style={{ marginTop: '0.25rem' }}>
+              Mã mời lớp (FAQ-01): <strong>{activeClass.inviteCode ?? 'Chưa có'}</strong> • Sĩ số:{' '}
+              <strong>{activeClass.studentCount}</strong> sinh viên
+            </div>
+          )}
         </div>
 
         {selectedClassId && (
-          <Link to={`/ta/classes/${selectedClassId}/labs/new`} className="btn btn-primary">
-            + Tạo bài Lab mới
-          </Link>
+          <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+            {api.enrollStudents && (
+              <button type="button" className="btn" onClick={openEnrollDialog}>
+                + Thêm sinh viên / CSV
+              </button>
+            )}
+            <Link to={`/ta/classes/${selectedClassId}/labs/new`} className="btn btn-primary">
+              + Tạo bài Lab mới
+            </Link>
+          </div>
         )}
       </div>
+
+      {enrollNotice && (
+        <div className="notice-box" role="status" style={{ marginBottom: '0.85rem' }}>
+          {enrollNotice}
+        </div>
+      )}
 
       {classes.length > 1 && (
         <div className="tablist" role="tablist" aria-label="Chọn lớp phụ trách">
@@ -179,6 +264,57 @@ export function TaClassLabsPage({ classId }: TaClassLabsPageProps) {
           </table>
         </div>
       )}
+
+      <dialog ref={enrollDialogRef} className="app-dialog" aria-labelledby="enroll-students-title">
+        <h2 id="enroll-students-title" style={{ marginTop: 0 }}>
+          Thêm sinh viên vào lớp {activeClass?.code ?? selectedClassId}
+        </h2>
+        <p className="field-hint" style={{ marginTop: 0 }}>
+          Nhập danh sách email hoặc tên đăng nhập sinh viên (mỗi dòng hoặc phân cách bằng dấu phẩy),
+          hoặc chọn tệp CSV từ máy (<code>FAQ-01</code>).
+        </p>
+        {enrollError && <ProblemBanner problem={enrollError} />}
+        <form onSubmit={handleEnrollSubmit}>
+          <div className="field">
+            <label htmlFor="enroll-csv-file">Tải tệp CSV danh sách sinh viên (tuỳ chọn)</label>
+            <input
+              id="enroll-csv-file"
+              type="file"
+              accept=".csv,.txt,text/csv,text/plain"
+              onChange={handleCsvUpload}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="enroll-identifiers">Danh sách email / tên đăng nhập sinh viên</label>
+            <textarea
+              id="enroll-identifiers"
+              name="identifiers"
+              rows={5}
+              className="mono"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder={'student1@leetkob.edu.vn\nstudent2@leetkob.edu.vn'}
+              value={identifiersText}
+              onChange={(e) => setIdentifiersText(e.target.value)}
+              required
+            />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
+            <button type="button" className="btn" onClick={closeEnrollDialog}>
+              Hủy
+            </button>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={enrolling}
+              aria-busy={enrolling}
+            >
+              {enrolling ? 'Đang ghi danh...' : 'Ghi danh sinh viên'}
+            </button>
+          </div>
+        </form>
+      </dialog>
     </div>
   );
 }

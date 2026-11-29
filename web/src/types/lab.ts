@@ -9,9 +9,17 @@ export interface ClassSummary {
   code: string;
   name: string;
   term: string;
+  inviteCode?: string | null;
   taIds: string[];
   studentCount: number;
   labCount: number;
+}
+
+export interface EnrollStudentsResult {
+  classId: string;
+  enrolledCount: number;
+  enrolledStudentIds: string[];
+  unknownIdentifiers: string[];
 }
 
 export interface CreateClassInput {
@@ -96,6 +104,7 @@ export interface StudentLabDetail {
   memoryLimitMb: number;
   maxCodeBytes: number;
   publishedAt: string | null;
+  reviewNotice?: string;
   sampleTests: SampleTestCase[];
   constraints: PublicConstraint[];
 }

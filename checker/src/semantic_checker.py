@@ -25,6 +25,15 @@ from src.models import (
 )
 from src.sanitizer import PROMPT_VERSION, build_semantic_prompt, sanitize_cpp_source
 
+_SCHEMA_RETRY_SUFFIX = (
+    "SCHEMA REPAIR REMINDER: Your previous response violated the required JSON schema. "
+    'Return ONLY raw JSON matching {"results": [{"constraint": "<id>", '
+    '"verdict": "pass"|"violation"|"unsure", '
+    '"evidence": [{"line": <int>, "text": "<exact line>"}], "reason": "<string>"}]}. '
+    "Do NOT include deduction/score fields, and include at least one valid evidence "
+    "line for any violation."
+)
+
 
 def is_model_off() -> bool:
     """Return True when MODEL_OFF=1 (or truthy) disables all LLM calls."""
@@ -43,6 +52,7 @@ def check_submission(
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     model_off: bool | None = None,
     cost_cap_exceeded: bool = False,
+    max_schema_retries: int = 1,
 ) -> CheckerResult:
     """Run hard rules first, then evaluate semantic constraints via the LLM."""
     checked_at = datetime.now(UTC).isoformat()
@@ -105,58 +115,72 @@ def check_submission(
     prompt = build_semantic_prompt(statement, semantic_constraints, sanitized)
     active_transport = transport if transport is not None else GeminiHttpTransport()
 
-    started = time.monotonic()
-    call_status: CallStatus
-    request_id = ""
+    call_logs: list[ModelCallLog] = []
+    semantic_findings: list[ConstraintFinding] = []
     actual_model = resolved_model
-    input_tokens = 0
-    output_tokens = 0
-    latency_ms = 0
+    max_attempts = max(0, max_schema_retries) + 1
 
-    try:
-        raw_resp = active_transport.generate(prompt, resolved_model, timeout_seconds)
-        request_id = raw_resp.request_id
-        actual_model = raw_resp.model
-        input_tokens = raw_resp.input_tokens
-        output_tokens = raw_resp.output_tokens
-        latency_ms = raw_resp.latency_ms
-        semantic_findings, call_status = validate_and_map_llm_output(
-            raw_resp.text,
-            semantic_constraints,
-            sanitized.original_lines,
-            sanitized.sanitized_lines,
+    for attempt in range(max_attempts):
+        attempt_prompt = prompt if attempt == 0 else f"{prompt}\n\n{_SCHEMA_RETRY_SUFFIX}"
+        started = time.monotonic()
+        call_status: CallStatus
+        request_id = ""
+        actual_model = resolved_model
+        input_tokens = 0
+        output_tokens = 0
+        latency_ms = 0
+
+        try:
+            raw_resp = active_transport.generate(attempt_prompt, resolved_model, timeout_seconds)
+            request_id = raw_resp.request_id
+            actual_model = raw_resp.model
+            input_tokens = raw_resp.input_tokens
+            output_tokens = raw_resp.output_tokens
+            latency_ms = raw_resp.latency_ms
+            semantic_findings, call_status = validate_and_map_llm_output(
+                raw_resp.text,
+                semantic_constraints,
+                sanitized.original_lines,
+                sanitized.sanitized_lines,
+            )
+        except TimeoutError:
+            latency_ms = int((time.monotonic() - started) * 1000)
+            call_status = "TIMEOUT"
+            semantic_findings = make_unsure_findings(
+                semantic_constraints,
+                "TIMEOUT",
+                f"Model call exceeded {timeout_seconds}s timeout limit; "
+                "routed to TA manual review.",
+            )
+        except Exception as exc:
+            latency_ms = int((time.monotonic() - started) * 1000)
+            call_status = "PROVIDER_ERROR"
+            semantic_findings = make_unsure_findings(
+                semantic_constraints,
+                "PROVIDER_ERROR",
+                f"Model call failed ({type(exc).__name__}); routed to TA manual review.",
+            )
+
+        call_logs.append(
+            {
+                "requestId": request_id,
+                "model": actual_model,
+                "constraints": [c["id"] for c in semantic_constraints],
+                "sanitizedPrompt": attempt_prompt,
+                "inputTokens": input_tokens,
+                "outputTokens": output_tokens,
+                "latencyMs": latency_ms,
+                "estimatedCostUsd": estimate_cost_usd(actual_model, input_tokens, output_tokens),
+                "status": call_status,
+            }
         )
-    except TimeoutError:
-        latency_ms = int((time.monotonic() - started) * 1000)
-        call_status = "TIMEOUT"
-        semantic_findings = make_unsure_findings(
-            semantic_constraints,
-            "TIMEOUT",
-            f"Model call exceeded {timeout_seconds}s timeout limit; routed to TA manual review.",
-        )
-    except Exception as exc:
-        latency_ms = int((time.monotonic() - started) * 1000)
-        call_status = "PROVIDER_ERROR"
-        semantic_findings = make_unsure_findings(
-            semantic_constraints,
-            "PROVIDER_ERROR",
-            f"Model call failed ({type(exc).__name__}); routed to TA manual review.",
-        )
+
+        # Proposal §2.2 & E3: retry once ONLY when output fails schema validation (SCHEMA_INVALID).
+        if call_status != "SCHEMA_INVALID":
+            break
 
     for finding in semantic_findings:
         findings_by_id[finding["constraint"]] = finding
-
-    call_log: ModelCallLog = {
-        "requestId": request_id,
-        "model": actual_model,
-        "constraints": [c["id"] for c in semantic_constraints],
-        "sanitizedPrompt": prompt,
-        "inputTokens": input_tokens,
-        "outputTokens": output_tokens,
-        "latencyMs": latency_ms,
-        "estimatedCostUsd": estimate_cost_usd(actual_model, input_tokens, output_tokens),
-        "status": call_status,
-    }
 
     return {
         "submissionId": submission_id,
@@ -164,5 +188,5 @@ def check_submission(
         "model": actual_model,
         "promptVersion": PROMPT_VERSION,
         "checkedAt": checked_at,
-        "callLogs": [call_log],
+        "callLogs": call_logs,
     }

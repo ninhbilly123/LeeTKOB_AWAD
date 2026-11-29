@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useApiClient } from '../../api/api-context';
 import { useAuth } from '../../auth/auth-context-core';
 import { ProblemBanner } from '../../components/ProblemBanner';
@@ -21,6 +21,11 @@ export function StudentLabsPage() {
   const [selectedClassId, setSelectedClassId] = useState<string>('ALL');
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState<Rfc9457ProblemDetails | null>(null);
+
+  const [inviteCode, setInviteCode] = useState('');
+  const [joining, setJoining] = useState(false);
+  const [joinProblem, setJoinProblem] = useState<Rfc9457ProblemDetails | null>(null);
+  const [joinNotice, setJoinNotice] = useState<string | null>(null);
 
   const loadLabs = useCallback(async () => {
     if (!session) return;
@@ -53,6 +58,32 @@ export function StudentLabsPage() {
   useEffect(() => {
     void loadLabs();
   }, [loadLabs]);
+
+  const handleJoinClass = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!session || !api.joinClassByInviteCode) return;
+    setJoining(true);
+    setJoinProblem(null);
+    setJoinNotice(null);
+    try {
+      const joined = await api.joinClassByInviteCode(session.accessToken, inviteCode);
+      setJoinNotice(`Đã tham gia lớp ${joined.code} — ${joined.name}.`);
+      setInviteCode('');
+      await loadLabs();
+    } catch (err) {
+      if (isApiError(err)) {
+        if (err.status === 401) {
+          logout();
+          setExpiredMessage('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+          navigate('/login', { replace: true });
+          return;
+        }
+        setJoinProblem(err.problem);
+      }
+    } finally {
+      setJoining(false);
+    }
+  };
 
   if (problem && (problem.status === 403 || problem.status === 404)) {
     return <ForbiddenPanel status={problem.status} message={problem.detail} />;
@@ -100,6 +131,54 @@ export function StudentLabsPage() {
           </div>
         )}
       </div>
+
+      {api.joinClassByInviteCode && (
+        <form
+          onSubmit={handleJoinClass}
+          className="card"
+          style={{
+            marginBottom: '1rem',
+            padding: '0.8rem 1rem',
+            display: 'flex',
+            gap: '0.75rem',
+            alignItems: 'end',
+            flexWrap: 'wrap',
+          }}
+          aria-label="Tham gia lớp học bằng mã mời"
+        >
+          <div className="field" style={{ marginBottom: 0, flex: '1 1 240px' }}>
+            <label htmlFor="join-invite-code">Tham gia lớp bằng mã mời (FAQ-01)</label>
+            <input
+              id="join-invite-code"
+              name="inviteCode"
+              type="text"
+              className="mono"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="Nhập mã mời lớp (ví dụ: LK-24CLC2)"
+              value={inviteCode}
+              onChange={(e) => setInviteCode(e.target.value)}
+              required
+            />
+          </div>
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={joining || !inviteCode.trim()}
+            aria-busy={joining}
+          >
+            {joining ? 'Đang tham gia...' : 'Tham gia lớp'}
+          </button>
+        </form>
+      )}
+
+      {joinProblem && <ProblemBanner problem={joinProblem} />}
+      {joinNotice && (
+        <div className="notice-box" role="status" style={{ marginBottom: '1rem' }}>
+          {joinNotice}
+        </div>
+      )}
 
       {problem && <ProblemBanner problem={problem} onRetry={loadLabs} />}
 

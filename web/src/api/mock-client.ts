@@ -4,6 +4,7 @@ import {
   type ClassSummary,
   type CreateClassInput,
   type CreateLabInput,
+  type EnrollStudentsResult,
   type LabSummary,
   type StudentLabDetail,
   type TaLabDetail,
@@ -14,6 +15,8 @@ import {
   type PaginatedResponse,
 } from '../types/problem-details';
 import type {
+  BulkApproveHardRuleInput,
+  BulkApproveHardRuleResult,
   ConstraintVerdictDetail,
   EvidenceSpan,
   LabSubmissionLookupItem,
@@ -375,6 +378,7 @@ export class MockApiClient implements LeeTkobApiClient {
       code: input.code.trim(),
       name: input.name.trim(),
       term: input.term.trim(),
+      inviteCode: `LK-${String(this.nextIdSeq).padStart(6, '0')}`,
       taIds: [...input.taIds],
       studentCount: 0,
       labCount: 0,
@@ -387,6 +391,125 @@ export class MockApiClient implements LeeTkobApiClient {
       }
     }
     return { ...created };
+  }
+
+  async joinClassByInviteCode(token: string, inviteCode: string): Promise<ClassSummary> {
+    const instance = '/classes/join';
+    const user = this.authenticate(token, instance);
+    if (user.role !== 'STUDENT') {
+      throw problemError(
+        403,
+        'forbidden',
+        'Forbidden',
+        'Chỉ sinh viên (STUDENT) mới có thể tham gia lớp bằng mã mời.',
+        instance,
+      );
+    }
+    const normalized = inviteCode.trim().toUpperCase();
+    if (!normalized) {
+      throw problemError(
+        400,
+        'bad-request',
+        'Bad Request',
+        'Vui lòng nhập mã mời lớp hợp lệ.',
+        instance,
+        [{ field: 'inviteCode', message: 'Mã mời lớp không được để trống.' }],
+      );
+    }
+    const cls = this.classes.find((c) => (c.inviteCode ?? '').toUpperCase() === normalized);
+    if (!cls) {
+      throw problemError(
+        404,
+        'not-found',
+        'Not Found',
+        `Không tìm thấy lớp học tương ứng với mã mời '${inviteCode.trim()}'.`,
+        instance,
+      );
+    }
+    if (!user.classIds.includes(cls.id)) {
+      user.classIds.push(cls.id);
+      cls.studentCount = this.users.filter(
+        (u) => u.role === 'STUDENT' && u.classIds.includes(cls.id),
+      ).length;
+    }
+    return {
+      ...cls,
+      labCount: this.labs.filter((lab) => lab.classId === cls.id).length,
+    };
+  }
+
+  async enrollStudents(
+    token: string,
+    classId: string,
+    identifiers: string[],
+  ): Promise<EnrollStudentsResult> {
+    const instance = `/classes/${classId}/enrollments`;
+    const user = this.authenticate(token, instance);
+    if (user.role !== 'ADMIN' && user.role !== 'TA') {
+      throw problemError(
+        403,
+        'forbidden',
+        'Forbidden',
+        'Chỉ Admin hoặc Trợ giảng phụ trách lớp mới có quyền ghi danh sinh viên.',
+        instance,
+      );
+    }
+    const cls = this.classes.find((c) => c.id === classId);
+    if (!cls) {
+      throw problemError(
+        404,
+        'not-found',
+        'Not Found',
+        `Không tìm thấy lớp '${classId}'.`,
+        instance,
+      );
+    }
+    this.ensureClassAccess(user, classId, instance);
+
+    const cleaned = identifiers.map((item) => item.trim()).filter((item) => item.length > 0);
+    if (cleaned.length === 0) {
+      throw problemError(
+        400,
+        'bad-request',
+        'Bad Request',
+        'Cần cung cấp ít nhất một email hoặc tên đăng nhập sinh viên.',
+        instance,
+        [{ field: 'identifiers', message: 'Danh sách sinh viên không được để trống.' }],
+      );
+    }
+
+    const enrolledStudentIds: string[] = [];
+    const unknownIdentifiers: string[] = [];
+    for (const raw of cleaned) {
+      const needle = raw.toLowerCase();
+      const matched = this.users.find(
+        (u) =>
+          u.role === 'STUDENT' &&
+          (u.email.toLowerCase() === needle ||
+            u.email.split('@')[0].toLowerCase() === needle ||
+            u.id.toLowerCase() === needle),
+      );
+      if (!matched) {
+        unknownIdentifiers.push(raw);
+        continue;
+      }
+      if (!matched.classIds.includes(classId)) {
+        matched.classIds.push(classId);
+      }
+      if (!enrolledStudentIds.includes(matched.id)) {
+        enrolledStudentIds.push(matched.id);
+      }
+    }
+    cls.studentCount = this.users.filter(
+      (u) => u.role === 'STUDENT' && u.classIds.includes(classId),
+    ).length;
+
+    return {
+      classId,
+      enrolledCount: enrolledStudentIds.length,
+      enrolledStudentIds,
+      unknownIdentifiers,
+    };
   }
 
   async listClassLabs(token: string, classId: string): Promise<PaginatedResponse<LabSummary>> {
@@ -639,7 +762,18 @@ export class MockApiClient implements LeeTkobApiClient {
       );
     }
 
-    if (Date.now() > new Date(lab.deadline).getTime()) {
+    const nowMs = this.nowProvider();
+    if (lab.openedAt && nowMs < new Date(lab.openedAt).getTime()) {
+      throw problemError(
+        409,
+        'lab-not-open',
+        'Conflict',
+        'Bài Lab chưa tới thời điểm mở nộp (FAQ-03).',
+        instance,
+      );
+    }
+
+    if (nowMs > new Date(lab.deadline).getTime()) {
       throw problemError(
         409,
         'deadline-passed',
@@ -1009,6 +1143,20 @@ export class MockApiClient implements LeeTkobApiClient {
         0,
       );
 
+    const pendingHardRuleCount = this.submissions
+      .filter((s) => s.labId === labId && s.overallVerdict === 'AC' && s.isCountedForGrade)
+      .reduce(
+        (sum, s) =>
+          sum +
+          s.constraintVerdicts.filter(
+            (cv) =>
+              cv.source === 'HARD_RULE' &&
+              cv.verdict === 'violation' &&
+              cv.reviewStatus === 'PENDING_REVIEW',
+          ).length,
+        0,
+      );
+
     return {
       items: filtered,
       nextCursor: null,
@@ -1016,6 +1164,7 @@ export class MockApiClient implements LeeTkobApiClient {
       isPublished: Boolean(lab.publishedAt),
       publishedAt: lab.publishedAt,
       pendingReviewCount,
+      pendingHardRuleCount,
     };
   }
 
@@ -1134,16 +1283,93 @@ export class MockApiClient implements LeeTkobApiClient {
       );
     }
 
+    const effectiveDeduction =
+      input.decision === 'VIOLATION' ? (input.deduction ?? target.taConfiguredDeduction) : 0;
+    if (
+      input.decision === 'VIOLATION' &&
+      effectiveDeduction !== target.taConfiguredDeduction &&
+      (!input.reason || input.reason.trim().length === 0)
+    ) {
+      throw problemError(
+        400,
+        'bad-request',
+        'Bad Request',
+        'Thay đổi mức trừ khác với mức cấu hình của bài Lab bắt buộc phải có lý do ghi chú (FAQ-11).',
+        instance,
+        [{ field: 'reason', message: 'Bắt buộc nhập lý do khi thay đổi mức trừ mặc định.' }],
+      );
+    }
+
     target.reviewStatus = input.decision === 'VIOLATION' ? 'APPROVED_VIOLATION' : 'DISMISSED_PASS';
     target.taDecision = input.decision;
-    target.taDeduction =
-      input.decision === 'VIOLATION' ? (input.deduction ?? target.taConfiguredDeduction) : 0;
+    target.taDeduction = effectiveDeduction;
     target.taEvidence = input.evidence ? input.evidence.map((e) => ({ ...e })) : null;
     target.taReason = input.reason ?? null;
     target.reviewedBy = user.id;
     target.reviewedAt = new Date(this.nowProvider()).toISOString();
 
     return structuredClone(target);
+  }
+
+  async bulkApproveHardRuleViolations(
+    token: string,
+    labId: string,
+    input: BulkApproveHardRuleInput = {},
+  ): Promise<BulkApproveHardRuleResult> {
+    const instance = `/labs/${labId}/review-queue/bulk-approve-hard-rule`;
+    const user = this.authenticate(token, instance);
+    if (user.role !== 'TA' && user.role !== 'ADMIN') {
+      throw problemError(
+        403,
+        'forbidden',
+        'Forbidden',
+        'Chỉ Trợ giảng hoặc Admin mới có quyền duyệt nhóm vi phạm quy tắc cứng.',
+        instance,
+      );
+    }
+    const lab = this.getLabOrThrow(labId, instance);
+    this.ensureClassAccess(user, lab.classId, instance);
+
+    const filterCode = input.constraintCode?.trim() || null;
+    const reasonText =
+      input.reason?.trim() || 'Bulk-approved deterministic HARD_RULE violation by TA.';
+    const nowIso = new Date(this.nowProvider()).toISOString();
+    const findingIds: string[] = [];
+
+    for (const sub of this.submissions) {
+      if (sub.labId !== labId || sub.overallVerdict !== 'AC' || !sub.isCountedForGrade) {
+        continue;
+      }
+      for (const cv of sub.constraintVerdicts) {
+        // Proposal §2.5 & Syllabus Rule: STRICTLY HARD_RULE violations only — NEVER LLM or unsure!
+        if (
+          cv.source !== 'HARD_RULE' ||
+          cv.verdict !== 'violation' ||
+          cv.reviewStatus !== 'PENDING_REVIEW'
+        ) {
+          continue;
+        }
+        if (filterCode && cv.code !== filterCode) {
+          continue;
+        }
+        cv.reviewStatus = 'APPROVED_VIOLATION';
+        cv.taDecision = 'VIOLATION';
+        cv.taDeduction = cv.taConfiguredDeduction;
+        cv.taEvidence = cv.evidence.map((e) => ({ line: e.lineStart, text: e.snippet }));
+        cv.taReason = reasonText;
+        cv.reviewedBy = user.id;
+        cv.reviewedAt = nowIso;
+        if (cv.findingId) {
+          findingIds.push(cv.findingId);
+        }
+      }
+    }
+
+    return {
+      labId,
+      approvedCount: findingIds.length,
+      findingIds,
+    };
   }
 
   async publishLab(token: string, labId: string): Promise<PublishLabResult> {

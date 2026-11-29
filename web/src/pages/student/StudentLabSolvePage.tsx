@@ -115,6 +115,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
   const byteCount = utf8ByteLength(code);
   const maxBytes = lab?.maxCodeBytes ?? MAX_CPP_CODE_BYTES;
   const isOverLimit = byteCount > maxBytes;
+  const isNotYetOpen = lab?.openedAt ? Date.now() < new Date(lab.openedAt).getTime() : false;
   const isDeadlinePassed = lab ? Date.now() > new Date(lab.deadline).getTime() : false;
 
   const clientCodeError = (() => {
@@ -143,7 +144,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
   const submitWithKey = async (reuseKey: string | null) => {
     if (!session || !lab) return;
     setSubmitAttempted(true);
-    if (!code.trim() || isOverLimit || isDeadlinePassed) return;
+    if (!code.trim() || isOverLimit || isNotYetOpen || isDeadlinePassed) return;
 
     const idempotencyKey = reuseKey ?? generateIdempotencyKey();
     setPendingKey(idempotencyKey);
@@ -234,10 +235,26 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
             {lab.title}
           </h1>
           <div className="field-hint mono">
-            Lớp {lab.classCode} • Hạn nộp: {formatDateTimeVi(lab.deadline)} • Giới hạn:{' '}
-            {lab.cpuTimeLimitSec}s CPU / {lab.memoryLimitMb} MB RAM / 64 KB C++17
+            Lớp {lab.classCode} • Mở bài: {formatDateTimeVi(lab.openedAt)} • Hạn nộp:{' '}
+            {formatDateTimeVi(lab.deadline)} • Giới hạn: {lab.cpuTimeLimitSec}s CPU /{' '}
+            {lab.memoryLimitMb} MB RAM / 64 KB C++17
           </div>
         </div>
+        {isNotYetOpen && (
+          <span
+            className="mono"
+            style={{
+              padding: '0.35rem 0.7rem',
+              borderRadius: 'var(--radius-sm)',
+              background: 'var(--status-warn-bg)',
+              color: 'var(--status-warn-text)',
+              border: '1px solid var(--status-warn-border)',
+              fontWeight: 700,
+            }}
+          >
+            Chưa tới giờ mở bài
+          </span>
+        )}
         {isDeadlinePassed && (
           <span
             className="mono"
@@ -317,12 +334,6 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                   </div>
                 </div>
               )}
-
-              <div className="notice-box" style={{ marginTop: '1.25rem' }}>
-                <strong>Thông báo minh bạch kiểm tra (FAQ-06):</strong> Bài nộp có thể được công cụ
-                phân tích tự động hỗ trợ soát các ràng buộc kỹ thuật của bài Lab. Mọi kết luận vi
-                phạm và điểm trừ đều do Trợ giảng trực tiếp xem xét và xác nhận trước khi công bố.
-              </div>
             </div>
           )}
 
@@ -475,6 +486,25 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
               </label>
             </div>
 
+            <div className="notice-box" style={{ marginBottom: '0.85rem', fontSize: '0.88rem' }}>
+              <strong>Thông báo minh bạch kiểm tra (FAQ-06):</strong>
+              <ul style={{ margin: '0.35rem 0 0', paddingLeft: '1.2rem' }}>
+                <li>
+                  Bài nộp đạt <code>AC</code> được kiểm tra ràng buộc bằng{' '}
+                  <strong>quy tắc cứng (AST)</strong> và <strong>mô hình ngôn ngữ (LLM)</strong>.
+                </li>
+                <li>
+                  Mô hình chỉ nhận <strong>đề bài, danh sách ràng buộc và mã nguồn</strong> đã lược
+                  bỏ toàn bộ comment, tên sinh viên và MSSV.
+                </li>
+                <li>
+                  Mô hình <strong>không quyết định điểm số</strong> — mọi khoản trừ điểm đều do{' '}
+                  <strong>Trợ giảng (TA)</strong> trực tiếp xem xét và xác nhận trước khi công bố
+                  (Publish).
+                </li>
+              </ul>
+            </div>
+
             {submitProblem && (
               <ProblemBanner
                 problem={submitProblem}
@@ -522,10 +552,14 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={submitting || isOverLimit || isDeadlinePassed}
+                disabled={submitting || isOverLimit || isNotYetOpen || isDeadlinePassed}
                 aria-busy={submitting}
               >
-                {submitting ? 'Đang gửi bài...' : 'Nộp bài C++17'}
+                {submitting
+                  ? 'Đang gửi bài...'
+                  : isNotYetOpen
+                    ? 'Chưa tới giờ mở bài'
+                    : 'Nộp bài C++17'}
               </button>
             </form>
           </section>

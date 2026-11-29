@@ -475,6 +475,82 @@ export class SubmissionStore {
     return { ...target };
   }
 
+  async bulkApproveHardRuleViolationsAsync(
+    labId: string,
+    actorId: string,
+    constraintCode?: string,
+    reason?: string | null,
+  ): Promise<{ labId: string; approvedCount: number; findingIds: string[] }> {
+    if (this.usePostgres) {
+      return this.postgres!.bulkApproveHardRuleViolations(labId, actorId, constraintCode, reason);
+    }
+    const lab = this.labsStore.getLab(labId);
+    const constraintByCode = new Map((lab?.constraints ?? []).map((c) => [c.code ?? c.id, c]));
+    const filterCode = constraintCode?.trim() || null;
+    const reviewedAt = new Date().toISOString();
+    const findingIds: string[] = [];
+
+    for (const sub of this.submissions.values()) {
+      if (sub.labId !== labId || !sub.isCounting || sub.overallVerdict !== 'AC') {
+        continue;
+      }
+      const list = this.findings.get(sub.id) ?? [];
+      for (const f of list) {
+        if (
+          f.source !== 'HARD_RULE' ||
+          f.verdict !== 'violation' ||
+          f.reviewStatus !== 'PENDING_REVIEW' ||
+          f.evidence.length === 0
+        ) {
+          continue;
+        }
+        if (filterCode && f.constraintCode !== filterCode) {
+          continue;
+        }
+        const beforeState = {
+          reviewStatus: f.reviewStatus,
+          taDecision: f.taDecision,
+          taDeduction: f.taDeduction,
+          taReason: f.taReason,
+        };
+        const configuredDeduction = constraintByCode.get(f.constraintCode)?.deduction ?? 0;
+        const effectiveReason =
+          reason && reason.trim().length > 0
+            ? reason.trim()
+            : (f.reason ?? 'Bulk-approved HARD_RULE AST violation (Proposal §2.5).');
+
+        f.reviewStatus = 'APPROVED_VIOLATION';
+        f.taDecision = 'VIOLATION';
+        f.taDeduction = configuredDeduction;
+        f.taEvidence = f.evidence.map((e) => ({ ...e }));
+        f.taReason = effectiveReason;
+        f.reviewedBy = actorId;
+        f.reviewedAt = reviewedAt;
+
+        this.auditLogs.push({
+          id: `aud_${randomUUID()}`,
+          labId,
+          submissionId: sub.id,
+          actorId,
+          action: 'TA_REVIEW_FINDING',
+          beforeState,
+          afterState: {
+            findingId: f.id,
+            reviewStatus: f.reviewStatus,
+            decision: f.taDecision,
+            deduction: f.taDeduction,
+            bulkHardRule: true,
+          },
+          reason: effectiveReason,
+          createdAt: reviewedAt,
+        });
+        findingIds.push(f.id);
+      }
+    }
+
+    return { labId, approvedCount: findingIds.length, findingIds };
+  }
+
   // --- Idempotency ---
 
   getIdempotencyRecord<TBody = SubmissionResponse>(
@@ -525,6 +601,13 @@ export class SubmissionStore {
       throw problemException(
         HttpStatus.NOT_FOUND,
         `The requested lab with ID '${params.labId}' does not exist.`,
+      );
+    }
+    if (lab.openedAt && params.receivedAt < Date.parse(lab.openedAt)) {
+      throw problemException(
+        HttpStatus.CONFLICT,
+        'This lab is not open for submissions yet (FAQ-03).',
+        'lab-not-open',
       );
     }
     if (Date.parse(lab.deadline) <= params.receivedAt) {

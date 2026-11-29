@@ -52,7 +52,30 @@ export class ClassesStore {
     return found ? { ...found, taIds: [...found.taIds] } : undefined;
   }
 
-  async listClassesForUserAsync(userId: string, role: UserRole): Promise<ClassSummaryRecord[]> {
+  async getClassByInviteCodeAsync(inviteCode: string): Promise<ClassSummaryRecord | undefined> {
+    if (this.usePostgres) {
+      return this.postgres!.getClassSummaryByInviteCode(inviteCode);
+    }
+    const normalized = inviteCode.trim().toLowerCase();
+    for (const cls of this.classes.values()) {
+      if (cls.inviteCode && cls.inviteCode.trim().toLowerCase() === normalized) {
+        return { ...cls, taIds: [...cls.taIds] };
+      }
+    }
+    return undefined;
+  }
+
+  async enrollStudentAsync(classId: string, studentId: string): Promise<void> {
+    if (this.usePostgres) {
+      await this.postgres!.enrollStudentInClass(classId, studentId);
+    }
+  }
+
+  async listClassesForUserAsync(
+    userId: string,
+    role: UserRole,
+    enrolledClassIdsOverride?: ReadonlyArray<string>,
+  ): Promise<ClassSummaryRecord[]> {
     if (this.usePostgres) {
       return this.postgres!.listClassSummariesForUser(userId, role);
     }
@@ -69,9 +92,10 @@ export class ClassesStore {
         .map((c) => ({ ...c, taIds: [...c.taIds] }));
     }
     const enrolledClassIds = new Set(
-      DEMO_ENROLLMENTS.filter((e) => e.studentId === userId && e.status === 'ACTIVE').map(
-        (e) => e.classId,
-      ),
+      enrolledClassIdsOverride ??
+        DEMO_ENROLLMENTS.filter((e) => e.studentId === userId && e.status === 'ACTIVE').map(
+          (e) => e.classId,
+        ),
     );
     return all
       .filter((c) => enrolledClassIds.has(c.id))
@@ -84,11 +108,12 @@ export class ClassesStore {
     role: UserRole,
     cursor: KeysetCursor | null,
     limit: number,
+    enrolledClassIdsOverride?: ReadonlyArray<string>,
   ): Promise<ClassSummaryRecord[]> {
     if (this.usePostgres) {
       return this.postgres!.listClassSummariesPageForUser(userId, role, cursor, limit);
     }
-    const all = await this.listClassesForUserAsync(userId, role);
+    const all = await this.listClassesForUserAsync(userId, role, enrolledClassIdsOverride);
     const filtered = cursor
       ? all.filter((item) => isAfterDescKeyset(item.createdAt, item.id, cursor))
       : all;

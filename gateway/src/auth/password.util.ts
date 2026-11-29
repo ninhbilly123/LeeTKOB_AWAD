@@ -35,6 +35,7 @@ export const DEMO_CLASSES: ReadonlyArray<ClassRecord> = [
     code: 'CSC10002-24CLC1',
     name: 'Kỹ thuật lập trình — Nhóm 1',
     term: 'HK1 2026-2027',
+    inviteCode: 'LK-24CLC1',
     createdBy: 'usr_admin_01',
   },
   {
@@ -42,6 +43,7 @@ export const DEMO_CLASSES: ReadonlyArray<ClassRecord> = [
     code: 'CSC10002-24CLC2',
     name: 'Kỹ thuật lập trình — Nhóm 2',
     term: 'HK1 2026-2027',
+    inviteCode: 'LK-24CLC2',
     createdBy: 'usr_admin_01',
   },
 ];

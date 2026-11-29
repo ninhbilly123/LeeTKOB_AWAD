@@ -701,3 +701,31 @@ Team Members:
   - Keeping hardcoded mock TA IDs (`usr_ta_1`/`usr_ta_2`) in `AdminClassesPage`, exposing secrets in `VITE_*` build args, or modifying/weakening any existing unit/contract test.
 - **Validation**:
   - Ran all four canonical root quality gates + Gateway e2e + 3 workspace builds + Docker Compose validation: `npm run lint` (PASSED), `npm run format:check` (PASSED), `npm run typecheck` (PASSED — TS + `mypy` 16 files), `npm run test` (**174/174 passed**: Gateway Jest 12 suites / 106 tests, Web Vitest 3 suites / 15 tests, Judge Jest 4 suites / 19 tests, Checker Pytest 34 tests), `npm run test:e2e --workspace=gateway` (1/1 passed), `npm run build` for `gateway`, `web`, and `judge` (all PASSED), and `docker compose config --quiet` (OK).
+
+---
+
+## 2026-11-29 — Write the LeeTKOB repository run guide
+
+- **Tool**: Codex.
+- **Asked for**: Inspect the repository and write a README under docs that explains how to run it.
+- **Kept**: The checked-in service configuration, build scripts, API contracts, and both eval datasets.
+- **Changed**: Added docs/README.md for Docker Compose, mock and HTTP frontend modes, the Gateway, root checks, offline eval, and troubleshooting.
+- **Rejected**: Presenting stock Compose or the Windows dev:web:http wrapper as verified. Fresh Compose failed at the Gateway entrypoint paths. The wrapper failed with spawn EINVAL under Node 22.20 on Windows. The guide gives the tested alternatives.
+- **Validation**: All four root checks passed, including 174 tests. Offline checker CLI produced valid predictions for both datasets and eval.mjs scored each with exit 1 owing to thresholds. An isolated Compose run with the documented override completed migration and seed, served Web and Gateway health, and took a demo C++ submission through Judge to AC and an observable hard-rule finding for the TA with MODEL_OFF=1. Vite started using the documented workspace command in HTTP mode. No live model was used.
+
+---
+
+## 2026-11-29 — Proposal, FAQ & PA#2 Alignment (Contract, Gateway, Checker, Web UI & Hygiene)
+
+- **Tool**: Antigravity.
+- **Asked for**: Audit the codebase against `docs/proposal-details.md`, `docs/faq.md`, and `docs/rubric/PA2_rubric.md`, plan gaps, and implement the approved alignment batch (`Đợt A + B1 + Xóa CLAUDE.md`) on branch `feat/align-proposal-faq-requirements`.
+- **Kept**: Zero new database migrations (reused existing `classes.invite_code` and `class_enrollments`), strict RFC 9457 error formatting, Syllabus Rule / `FAQ-02` / `FAQ-08` privacy boundaries, and all 174 existing tests untouched.
+- **Changed**:
+  - **Contracts (`docs/contract/`)**: Updated `auth-and-labs.md`, `post-submissions.md`, and `reviews-and-results.md` first for `inviteCode` + `POST /classes/join` + `POST /classes/:classId/enrollments`, preserved constraint/test metadata, `openedAt` `409 lab-not-open`, `FAQ-11` custom deduction `reason`, and `POST /labs/:labId/review-queue/bulk-approve-hard-rule`.
+  - **Gateway (`gateway/`)**: Preserved `constraints[].code`, `checkType`, `banPatterns`, and `testCases[].ordinal` on lab creation while stripping `banPatterns` from `LabsService.toStudentView`; auto-generated `inviteCode` (`LK-XXXXXX`, deterministic `LK-24CLC1`/`LK-24CLC2` for demo classes); implemented `POST /classes/join` (`STUDENT`, case-insensitive) and `POST /classes/:classId/enrollments` (`ADMIN`/owning `TA`, batch/CSV); enforced `openedAt` `409 lab-not-open` with zero side effects; enforced non-empty `reason` when changing `deduction !== configuredDeduction` (`FAQ-11`); implemented `POST /labs/:labId/review-queue/bulk-approve-hard-rule` strictly for `PENDING_REVIEW` `HARD_RULE` violations on counted `AC` submissions (never `LLM` or `unsure`).
+  - **Checker (`checker/`)**: Added single automatic schema-repair retry on `SCHEMA_INVALID` (`Proposal §2.2`, `E3`) logging both provider attempts in `callLogs` and degrading safely to `unsure`/`SCHEMA_INVALID` if retry fails.
+  - **Web Frontend (`web/`)**: Added `joinClassByInviteCode`, `enrollStudents`, and `bulkApproveHardRuleViolations` to API clients; updated `AdminClassesPage` (invite code + multi-TA co-assignment), `TaClassLabsPage` (invite code + native `<dialog>` CSV/email enrollment), `StudentLabsPage` (join by invite code), `TaCreateLabPage` (`C7` presets + `BAN_LIST` format validation), `StudentLabSolvePage` (persistent 3-point `FAQ-06` notice inside submit box + `openedAt` lock), and `TaReviewQueuePage` (`http` default `scope='counted'`, unselected `''` default on unreviewed `unsure` findings per `FAQ-09`, `FAQ-11` reason validation, and `HARD_RULE`-only bulk approval).
+  - **Hygiene & Tests**: Updated `AGENTS.md` §1 stack, removed stray `docs/evidence/pa3-real-run/eval-report.txtset` and `CLAUDE.md` (per explicit user confirmation), and added 12 new acceptance tests across `gateway/test/proposal-faq-alignment.contract.spec.ts`, `checker/tests/test_schema_retry.py`, and `web/src/api/proposal-faq-ui.spec.tsx`.
+- **Rejected**: Any bulk-approval action covering `LLM` or `unsure` findings (Syllabus Rule), weakening or editing existing test files, or running live LLM API calls inside offline tests.
+- **Validation**:
+  - `npm run lint` (PASSED — Gateway, Web, Judge ESLint + Checker Ruff), `npm run format:check` (PASSED — Prettier + Ruff format on 17 Python files), `npm run typecheck` (PASSED — TS + `mypy` 17 files), `npm run test` (**186/186 passed**: Gateway Jest 13 suites / 110 tests, Web Vitest 4 files / 20 tests, Judge Jest 4 suites / 19 tests, Checker Pytest 37 tests), `npm run test:e2e --workspace=gateway` (1/1 passed), `npm run build` for `gateway`, `web`, and `judge` (all PASSED), and `docker compose config --quiet` (OK).

@@ -28,7 +28,7 @@ interface TaReviewQueuePageProps {
 }
 
 interface FindingDraftState {
-  decision: TaDecision;
+  decision: TaDecision | '';
   deduction: string;
   evidenceLinesText: string;
   reason: string;
@@ -64,8 +64,10 @@ const REVIEW_STATUS_LABELS: Record<FindingReviewStatus, string> = {
 };
 
 function buildInitialDraft(cv: ConstraintVerdictDetail): FindingDraftState {
-  const initialDecision: TaDecision =
-    cv.taDecision ?? (cv.verdict === 'violation' ? 'VIOLATION' : 'PASS');
+  // FAQ-09: Unreviewed 'unsure' findings MUST have NO pre-selected default decision
+  const initialDecision: TaDecision | '' =
+    cv.taDecision ??
+    (cv.verdict === 'unsure' ? '' : cv.verdict === 'violation' ? 'VIOLATION' : 'PASS');
   const initialDeduction =
     cv.taDeduction !== null && cv.taDeduction !== undefined
       ? String(cv.taDeduction)
@@ -111,9 +113,12 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
   const { session, logout, setExpiredMessage } = useAuth();
   const { navigate } = useRouter();
 
-  const [scope, setScope] = useState<ReviewScope>('all');
+  // FAQ-02: Default to latest counted submissions in live HTTP mode (keep 'all' in mock demo)
+  const [scope, setScope] = useState<ReviewScope>(() => (api.mode === 'http' ? 'counted' : 'all'));
   const [bucket, setBucket] = useState<ReviewQueueBucket | 'ALL'>('ALL');
   const [queue, setQueue] = useState<ReviewQueueItem[]>([]);
+  const [pendingHardRuleCount, setPendingHardRuleCount] = useState(0);
+  const [bulkApproving, setBulkApproving] = useState(false);
   const [allSubmissions, setAllSubmissions] = useState<LabSubmissionLookupItem[]>([]);
   const [lookupInput, setLookupInput] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -170,6 +175,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
           })),
         ]);
         setQueue(res.items);
+        setPendingHardRuleCount(res.pendingHardRuleCount ?? 0);
         if (res.labTitle) {
           setQueueLabTitle(res.labTitle);
         }
@@ -326,7 +332,36 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
     setReviewActionProblem(null);
     setReviewActionNotice(null);
 
+    if (draft.decision !== 'PASS' && draft.decision !== 'VIOLATION') {
+      setReviewActionProblem({
+        type: 'https://leetkob.edu.vn/errors/bad-request',
+        title: 'Bad Request',
+        status: 400,
+        detail:
+          'Ràng buộc đang ở trạng thái Unsure chưa có lựa chọn mặc định — vui lòng chọn PASS hoặc VIOLATION (FAQ-09).',
+        instance: `/labs/${detail.labId}/submissions/${detail.submissionId}/findings/${key}`,
+      });
+      return;
+    }
+
     const parsedDeduction = Number(draft.deduction);
+    if (
+      draft.decision === 'VIOLATION' &&
+      Number.isFinite(parsedDeduction) &&
+      parsedDeduction !== cv.taConfiguredDeduction &&
+      !draft.reason.trim()
+    ) {
+      setReviewActionProblem({
+        type: 'https://leetkob.edu.vn/errors/bad-request',
+        title: 'Bad Request',
+        status: 400,
+        detail:
+          'Thay đổi mức trừ khác với mức cấu hình của bài Lab bắt buộc phải có lý do ghi chú (FAQ-11).',
+        instance: `/labs/${detail.labId}/submissions/${detail.submissionId}/findings/${key}`,
+      });
+      return;
+    }
+
     const evidence =
       draft.decision === 'VIOLATION'
         ? parseEvidenceLinesFromCode(draft.evidenceLinesText, detail.code)
@@ -352,6 +387,30 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
       }
     } finally {
       setSavingFindingId(null);
+    }
+  };
+
+  const handleBulkApproveHardRule = async () => {
+    if (!session || !api.bulkApproveHardRuleViolations) return;
+    setBulkApproving(true);
+    setReviewActionProblem(null);
+    setReviewActionNotice(null);
+    try {
+      const result = await api.bulkApproveHardRuleViolations(session.accessToken, labId);
+      setReviewActionNotice(
+        `Đã xác nhận nhóm ${result.approvedCount} vi phạm quy tắc cứng (HARD_RULE). Các cờ LLM và Unsure vẫn yêu cầu TA duyệt từng bài.`,
+      );
+      await loadQueue();
+      if (selectedId) {
+        await loadDetail(selectedId);
+      }
+    } catch (err) {
+      if (isApiError(err)) {
+        if (handleAuthError(err.status)) return;
+        setReviewActionProblem(err.problem);
+      }
+    } finally {
+      setBulkApproving(false);
     }
   };
 
@@ -445,6 +504,20 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
               ))}
             </select>
           </div>
+
+          {api.bulkApproveHardRuleViolations && pendingHardRuleCount > 0 && (
+            <button
+              type="button"
+              className="btn"
+              disabled={bulkApproving}
+              aria-busy={bulkApproving}
+              onClick={() => void handleBulkApproveHardRule()}
+            >
+              {bulkApproving
+                ? 'Đang duyệt quy tắc cứng...'
+                : `Xác nhận nhóm quy tắc cứng (HARD_RULE: ${pendingHardRuleCount})`}
+            </button>
+          )}
 
           <button
             type="button"
@@ -875,10 +948,15 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                                   value={draft.decision}
                                   onChange={(e) =>
                                     updateDraft(draftKey, {
-                                      decision: e.target.value as TaDecision,
+                                      decision: e.target.value as TaDecision | '',
                                     })
                                   }
                                 >
+                                  {draft.decision === '' && (
+                                    <option value="">
+                                      -- Chọn quyết định (bắt buộc với Unsure — FAQ-09) --
+                                    </option>
+                                  )}
                                   <option value="PASS">PASS — Đạt / Bác đề xuất (0đ)</option>
                                   <option value="VIOLATION">VIOLATION — Xác nhận vi phạm</option>
                                 </select>
@@ -922,7 +1000,12 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                             <div className="field" style={{ marginBottom: 0 }}>
                               <label htmlFor={`ta-reason-${draftKey}`}>
                                 Ghi chú / Lý do TA
-                                {effectivePublishedAt ? ' (bắt buộc sau Publish — FAQ-12)' : ''}
+                                {effectivePublishedAt
+                                  ? ' (bắt buộc sau Publish — FAQ-12)'
+                                  : draft.decision === 'VIOLATION' &&
+                                      Number(draft.deduction) !== cv.taConfiguredDeduction
+                                    ? ' (bắt buộc khi đổi mức trừ — FAQ-11)'
+                                    : ''}
                               </label>
                               <input
                                 id={`ta-reason-${draftKey}`}
@@ -936,7 +1019,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                             <button
                               type="button"
                               className="btn btn-primary"
-                              disabled={isSaving}
+                              disabled={isSaving || draft.decision === ''}
                               aria-busy={isSaving}
                               onClick={() => void handleSaveDecision(cv)}
                             >
