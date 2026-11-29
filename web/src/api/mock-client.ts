@@ -30,7 +30,10 @@ import type {
 } from '../types/review';
 import type {
   CreateSubmissionInput,
+  GradeAppealItem,
+  GradeAppealStatus,
   JudgeVerdict,
+  LabAppealsResponse,
   PublishedGradeView,
   StudentSubmissionSummary,
   StudentSubmissionView,
@@ -187,6 +190,7 @@ export class MockApiClient implements LeeTkobApiClient {
   private readonly classes: ClassSummary[];
   private readonly labs: TaLabDetail[];
   private readonly submissions: MockInternalSubmission[];
+  private readonly appeals: GradeAppealItem[] = [];
   private readonly tokens = new Map<string, MockUserRecord>();
   private readonly idempotencyStore = new Map<string, IdempotencyEntry>();
   private readonly judgeStepDelayMs: number;
@@ -994,6 +998,7 @@ export class MockApiClient implements LeeTkobApiClient {
               ? cv.taEvidence
               : cv.evidence.map((span) => ({ line: span.lineStart, text: span.snippet }));
           return {
+            findingId: cv.findingId ?? `fnd_${sub.id}_${cv.code}`,
             constraintCode: cv.code,
             description: cv.description,
             deduction: cv.taDeduction ?? cv.taConfiguredDeduction,
@@ -1013,6 +1018,10 @@ export class MockApiClient implements LeeTkobApiClient {
             : 0,
         publishedAt: lab.publishedAt,
         confirmedDeductions,
+        appeals: this.appeals
+          .filter((a) => a.submissionId === sub.id)
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .map((a) => ({ ...a, evidence: a.evidence.map((e) => ({ ...e })) })),
       };
     }
 
@@ -1463,5 +1472,258 @@ export class MockApiClient implements LeeTkobApiClient {
 
     lab.publishedAt = new Date(nowMs).toISOString();
     return { labId: lab.id, isPublished: true, publishedAt: lab.publishedAt };
+  }
+
+  async submitGradeAppeal(
+    token: string,
+    labId: string,
+    submissionId: string,
+    findingId: string,
+    reason: string,
+  ): Promise<GradeAppealItem> {
+    const instance = `/labs/${labId}/submissions/${submissionId}/findings/${findingId}/appeals`;
+    const user = this.authenticate(token, instance);
+    if (user.role !== 'STUDENT') {
+      throw problemError(
+        403,
+        'forbidden',
+        'Forbidden',
+        'Chỉ sinh viên mới được gửi khiếu nại khoản trừ (FAQ-13).',
+        instance,
+      );
+    }
+    const lab = this.getLabOrThrow(labId, instance);
+    this.ensureClassAccess(user, lab.classId, instance);
+    const trimmed = reason.trim();
+    if (trimmed.length === 0) {
+      throw problemError(
+        400,
+        'bad-request',
+        'Bad Request',
+        'Vui lòng nhập ít nhất một câu giải thích lý do khiếu nại (FAQ-13).',
+        instance,
+        [{ field: 'reason', message: 'Lý do khiếu nại không được để trống.' }],
+      );
+    }
+    if (!lab.publishedAt) {
+      throw problemError(
+        409,
+        'lab-not-published',
+        'Conflict',
+        'Chỉ được gửi khiếu nại sau khi điểm bài Lab đã được công bố (FAQ-13).',
+        instance,
+      );
+    }
+    const nowMs = this.nowProvider();
+    if (nowMs > Date.parse(lab.publishedAt) + 7 * 24 * 60 * 60 * 1000) {
+      throw problemError(
+        409,
+        'appeal-window-expired',
+        'Conflict',
+        'Đã quá thời hạn khiếu nại 7 ngày kể từ lúc công bố điểm (FAQ-13).',
+        instance,
+      );
+    }
+
+    const sub = this.submissions.find((s) => s.id === submissionId && s.labId === labId);
+    if (!sub) {
+      throw problemError(
+        404,
+        'not-found',
+        'Not Found',
+        `Không tìm thấy bài nộp '${submissionId}'.`,
+        instance,
+      );
+    }
+    if (sub.studentId !== user.id) {
+      throw problemError(
+        403,
+        'forbidden',
+        'Forbidden',
+        'Bạn chỉ có thể khiếu nại khoản trừ của bài nộp của chính mình.',
+        instance,
+      );
+    }
+    if (!sub.isCountedForGrade || sub.overallVerdict !== 'AC') {
+      throw problemError(
+        409,
+        'appeal-not-eligible',
+        'Conflict',
+        'Chỉ khiếu nại khoản trừ ràng buộc trên bài tính điểm đạt AC (FAQ-13).',
+        instance,
+      );
+    }
+
+    const finding = sub.constraintVerdicts.find(
+      (cv) => (cv.findingId ?? `fnd_${sub.id}_${cv.code}`) === findingId,
+    );
+    if (!finding) {
+      throw problemError(
+        404,
+        'not-found',
+        'Not Found',
+        `Không tìm thấy mục đánh giá '${findingId}'.`,
+        instance,
+      );
+    }
+    if (finding.reviewStatus !== 'APPROVED_VIOLATION' || finding.taDecision !== 'VIOLATION') {
+      throw problemError(
+        409,
+        'finding-not-deducted',
+        'Conflict',
+        'Mục này không phải là khoản trừ đang được áp dụng (FAQ-13).',
+        instance,
+      );
+    }
+    if (this.appeals.some((a) => a.findingId === findingId)) {
+      throw problemError(
+        409,
+        'appeal-already-exists',
+        'Conflict',
+        'Khoản trừ này đã được khiếu nại trước đó và không thể mở lại (FAQ-14).',
+        instance,
+      );
+    }
+
+    const ev =
+      finding.taEvidence && finding.taEvidence.length > 0
+        ? finding.taEvidence.map((e) => ({ ...e }))
+        : finding.evidence.map((span) => ({ line: span.lineStart, text: span.snippet }));
+    const record: GradeAppealItem = {
+      id: `apl_${++this.nextIdSeq}`,
+      labId,
+      submissionId,
+      findingId,
+      studentId: user.id,
+      studentName: user.displayName,
+      constraintCode: finding.code,
+      constraintText: finding.description,
+      deduction: finding.taDeduction ?? finding.taConfiguredDeduction,
+      evidence: ev,
+      studentReason: trimmed,
+      status: 'PENDING',
+      taDecisionReason: null,
+      resolvedBy: null,
+      createdAt: new Date(nowMs).toISOString(),
+      resolvedAt: null,
+    };
+    this.appeals.unshift(record);
+    return { ...record, evidence: record.evidence.map((e) => ({ ...e })) };
+  }
+
+  async listLabAppeals(
+    token: string,
+    labId: string,
+    status?: GradeAppealStatus | 'ALL',
+  ): Promise<LabAppealsResponse> {
+    const instance = `/labs/${labId}/appeals`;
+    const user = this.authenticate(token, instance);
+    if (user.role === 'STUDENT') {
+      throw problemError(
+        403,
+        'forbidden',
+        'Forbidden',
+        'Sinh viên không có quyền xem hàng chờ khiếu nại của lớp.',
+        instance,
+      );
+    }
+    const lab = this.getLabOrThrow(labId, instance);
+    this.ensureClassAccess(user, lab.classId, instance);
+
+    const all = this.appeals.filter((a) => a.labId === labId);
+    const pendingCount = all.filter((a) => a.status === 'PENDING').length;
+    const filtered = status && status !== 'ALL' ? all.filter((a) => a.status === status) : all;
+    const sorted = [...filtered].sort((a, b) => {
+      const aRank = a.status === 'PENDING' ? 0 : 1;
+      const bRank = b.status === 'PENDING' ? 0 : 1;
+      if (aRank !== bRank) return aRank - bRank;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+
+    return {
+      labId: lab.id,
+      labTitle: lab.title,
+      isPublished: Boolean(lab.publishedAt),
+      publishedAt: lab.publishedAt ?? null,
+      pendingCount,
+      appeals: sorted.map((a) => ({ ...a, evidence: a.evidence.map((e) => ({ ...e })) })),
+    };
+  }
+
+  async resolveGradeAppeal(
+    token: string,
+    labId: string,
+    appealId: string,
+    decision: 'ACCEPTED' | 'REJECTED',
+    reason: string,
+  ): Promise<GradeAppealItem> {
+    const instance = `/labs/${labId}/appeals/${appealId}`;
+    const user = this.authenticate(token, instance);
+    if (user.role === 'STUDENT') {
+      throw problemError(
+        403,
+        'forbidden',
+        'Forbidden',
+        'Sinh viên không có quyền xử lý khiếu nại.',
+        instance,
+      );
+    }
+    const lab = this.getLabOrThrow(labId, instance);
+    this.ensureClassAccess(user, lab.classId, instance);
+
+    const trimmed = reason.trim();
+    if (trimmed.length === 0) {
+      throw problemError(
+        400,
+        'bad-request',
+        'Bad Request',
+        'TA bắt buộc phải nhập lý do khi chấp nhận hoặc bác khiếu nại (FAQ-13, FAQ-14).',
+        instance,
+        [{ field: 'reason', message: 'Lý do phản hồi của TA không được để trống.' }],
+      );
+    }
+
+    const appeal = this.appeals.find((a) => a.id === appealId && a.labId === labId);
+    if (!appeal) {
+      throw problemError(
+        404,
+        'not-found',
+        'Not Found',
+        `Không tìm thấy khiếu nại '${appealId}'.`,
+        instance,
+      );
+    }
+    if (appeal.status !== 'PENDING') {
+      throw problemError(
+        409,
+        'appeal-already-resolved',
+        'Conflict',
+        'Khiếu nại này đã được giải quyết trước đó (FAQ-14).',
+        instance,
+      );
+    }
+
+    const resolvedAt = new Date(this.nowProvider()).toISOString();
+    appeal.status = decision;
+    appeal.taDecisionReason = trimmed;
+    appeal.resolvedBy = user.id;
+    appeal.resolvedAt = resolvedAt;
+
+    if (decision === 'ACCEPTED') {
+      const sub = this.submissions.find((s) => s.id === appeal.submissionId);
+      const finding = sub?.constraintVerdicts.find(
+        (cv) => (cv.findingId ?? `fnd_${sub.id}_${cv.code}`) === appeal.findingId,
+      );
+      if (finding) {
+        finding.reviewStatus = 'DISMISSED_PASS';
+        finding.taDecision = 'PASS';
+        finding.taDeduction = 0;
+        finding.taReason = trimmed;
+        finding.reviewedBy = user.id;
+        finding.reviewedAt = resolvedAt;
+      }
+    }
+
+    return { ...appeal, evidence: appeal.evidence.map((e) => ({ ...e })) };
   }
 }

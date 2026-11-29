@@ -24,7 +24,7 @@ import {
   UUID_V4_REGEX,
   ValidationFieldError,
 } from '../common/http-problems';
-import { AuthenticatedRequest, EvidenceLine } from './submissions.types';
+import { AuthenticatedRequest, EvidenceLine, GradeAppealStatus } from './submissions.types';
 
 function parseTaReviewDecisionPayload(body: Record<string, unknown>): TaReviewDecisionPayload {
   const fieldErrors: ValidationFieldError[] = [];
@@ -341,6 +341,125 @@ export class SubmissionsController {
   @UseGuards(JwtAuthGuard)
   async publishLab(@Param('labId') labId: string, @Req() req: JwtAuthenticatedRequest) {
     return this.submissionsService.publishLabForTa(labId, req.user.id, req.user.role);
+  }
+
+  @Post(':labId/submissions/:submissionId/findings/:findingId/appeals')
+  @HttpCode(201)
+  @UseGuards(JwtAuthGuard)
+  async submitGradeAppeal(
+    @Param('labId') labId: string,
+    @Param('submissionId') submissionId: string,
+    @Param('findingId') findingId: string,
+    @Body() body: Record<string, unknown>,
+    @Headers('content-type') contentType: string | undefined,
+    @Req() req: JwtAuthenticatedRequest,
+  ) {
+    assertJsonContentType(contentType);
+    const rawReason = body && typeof body.reason === 'string' ? body.reason.trim() : '';
+    const fieldErrors: ValidationFieldError[] = [];
+    if (rawReason.length === 0) {
+      fieldErrors.push({
+        field: 'reason',
+        message:
+          'Field "reason" is required and must explain why the deduction is disputed (FAQ-13).',
+      });
+    } else if (rawReason.length > 2000) {
+      fieldErrors.push({
+        field: 'reason',
+        message: 'Field "reason" must not exceed 2000 characters.',
+      });
+    }
+    if (fieldErrors.length > 0) {
+      throw problemException(
+        HttpStatus.BAD_REQUEST,
+        fieldErrors[0].message,
+        undefined,
+        fieldErrors,
+      );
+    }
+    return this.submissionsService.submitGradeAppealForStudent(
+      labId,
+      submissionId,
+      findingId,
+      req.user.id,
+      req.user.role,
+      rawReason,
+    );
+  }
+
+  @Get(':labId/appeals')
+  @UseGuards(JwtAuthGuard)
+  async listLabAppeals(
+    @Param('labId') labId: string,
+    @Query('status') rawStatus: string | undefined,
+    @Req() req: JwtAuthenticatedRequest,
+  ) {
+    let statusFilter: GradeAppealStatus | undefined;
+    if (rawStatus !== undefined && rawStatus !== '' && rawStatus !== 'ALL') {
+      if (rawStatus !== 'PENDING' && rawStatus !== 'ACCEPTED' && rawStatus !== 'REJECTED') {
+        throw problemException(
+          HttpStatus.BAD_REQUEST,
+          "Query parameter 'status' must be 'ALL', 'PENDING', 'ACCEPTED', or 'REJECTED'.",
+        );
+      }
+      statusFilter = rawStatus;
+    }
+    return this.submissionsService.listGradeAppealsForTa(
+      labId,
+      req.user.id,
+      req.user.role,
+      statusFilter,
+    );
+  }
+
+  @Patch(':labId/appeals/:appealId')
+  @UseGuards(JwtAuthGuard)
+  async resolveGradeAppeal(
+    @Param('labId') labId: string,
+    @Param('appealId') appealId: string,
+    @Body() body: Record<string, unknown>,
+    @Headers('content-type') contentType: string | undefined,
+    @Req() req: JwtAuthenticatedRequest,
+  ) {
+    assertJsonContentType(contentType);
+    const fieldErrors: ValidationFieldError[] = [];
+    const decision =
+      body && (body.decision === 'ACCEPTED' || body.decision === 'REJECTED') ? body.decision : null;
+    if (!decision) {
+      fieldErrors.push({
+        field: 'decision',
+        message: "Field 'decision' is required and must be 'ACCEPTED' or 'REJECTED'.",
+      });
+    }
+    const rawReason = body && typeof body.reason === 'string' ? body.reason.trim() : '';
+    if (rawReason.length === 0) {
+      fieldErrors.push({
+        field: 'reason',
+        message:
+          'Resolving a grade appeal (ACCEPTED or REJECTED) requires a non-empty reason (FAQ-13, FAQ-14).',
+      });
+    } else if (rawReason.length > 2000) {
+      fieldErrors.push({
+        field: 'reason',
+        message: "Field 'reason' must not exceed 2000 characters.",
+      });
+    }
+    if (fieldErrors.length > 0) {
+      throw problemException(
+        HttpStatus.BAD_REQUEST,
+        fieldErrors[0].message,
+        undefined,
+        fieldErrors,
+      );
+    }
+    return this.submissionsService.resolveGradeAppealForTa(
+      labId,
+      appealId,
+      req.user.id,
+      req.user.role,
+      decision!,
+      rawReason,
+    );
   }
 }
 

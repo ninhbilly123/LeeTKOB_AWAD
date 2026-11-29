@@ -284,6 +284,40 @@ export interface TaReviewQueueEntry {
   findings: ConstraintFindingRecord[];
 }
 
+export type GradeAppealStatus = 'PENDING' | 'ACCEPTED' | 'REJECTED';
+
+export interface GradeAppealRecord {
+  id: string;
+  labId: string;
+  submissionId: string;
+  findingId: string;
+  studentId: string;
+  studentReason: string;
+  status: GradeAppealStatus;
+  taDecisionReason: string | null;
+  resolvedBy: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface CreateGradeAppealInput {
+  labId: string;
+  submissionId: string;
+  findingId: string;
+  studentId: string;
+  reason: string;
+  nowMs?: number;
+}
+
+export interface ResolveGradeAppealInput {
+  labId: string;
+  appealId: string;
+  actorId: string;
+  decision: 'ACCEPTED' | 'REJECTED';
+  reason: string;
+  nowMs?: number;
+}
+
 export interface IdempotencyRecord<TBody = SubmissionResponse> {
   key: string;
   studentId: string;

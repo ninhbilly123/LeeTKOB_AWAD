@@ -8,6 +8,7 @@ import { ConstraintVerdictBadge, JudgeVerdictBadge } from '../../components/Verd
 import { Link } from '../../router/router';
 import { useRouter } from '../../router/router-core';
 import { isApiError, type Rfc9457ProblemDetails } from '../../types/problem-details';
+import type { GradeAppealItem, GradeAppealStatus } from '../../types/submission';
 import type {
   ConstraintVerdictDetail,
   FindingReviewStatus,
@@ -145,6 +146,18 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
   const [queueProblem, setQueueProblem] = useState<Rfc9457ProblemDetails | null>(null);
   const [detailProblem, setDetailProblem] = useState<Rfc9457ProblemDetails | null>(null);
 
+  const [mainTab, setMainTab] = useState<'queue' | 'appeals'>('queue');
+  const [appealStatusFilter, setAppealStatusFilter] = useState<GradeAppealStatus | 'ALL'>('ALL');
+  const [appeals, setAppeals] = useState<GradeAppealItem[]>([]);
+  const [pendingAppealsCount, setPendingAppealsCount] = useState(0);
+  const [loadingAppeals, setLoadingAppeals] = useState(false);
+  const [appealsProblem, setAppealsProblem] = useState<Rfc9457ProblemDetails | null>(null);
+  const [appealNotice, setAppealNotice] = useState<string | null>(null);
+  const [appealReasons, setAppealReasons] = useState<Record<string, string>>({});
+  const [appealTouched, setAppealTouched] = useState<Record<string, boolean>>({});
+  const [resolvingAppealId, setResolvingAppealId] = useState<string | null>(null);
+  const appealReasonRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+
   const handleAuthError = useCallback(
     (status: number) => {
       if (status === 401) {
@@ -213,6 +226,37 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
     void loadQueue();
   }, [loadQueue]);
 
+  const loadAppeals = useCallback(
+    async (silent = false) => {
+      if (!session || !api.listLabAppeals) return;
+      if (!silent) {
+        setLoadingAppeals(true);
+        setAppealsProblem(null);
+      }
+      try {
+        const res = await api.listLabAppeals(session.accessToken, labId, appealStatusFilter);
+        setAppeals(res.appeals);
+        setPendingAppealsCount(res.pendingCount);
+      } catch (err) {
+        if (isApiError(err)) {
+          if (handleAuthError(err.status)) return;
+          if (!silent) {
+            setAppealsProblem(err.problem);
+          }
+        }
+      } finally {
+        if (!silent) {
+          setLoadingAppeals(false);
+        }
+      }
+    },
+    [api, appealStatusFilter, handleAuthError, labId, session],
+  );
+
+  useEffect(() => {
+    void loadAppeals();
+  }, [loadAppeals]);
+
   const loadDetail = useCallback(
     async (submissionId: string, silent = false) => {
       if (!session) return;
@@ -251,6 +295,45 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
     },
     [api, handleAuthError, session],
   );
+
+  const handleResolveAppeal = async (
+    appeal: GradeAppealItem,
+    decision: 'ACCEPTED' | 'REJECTED',
+  ) => {
+    if (!session || !api.resolveGradeAppeal) return;
+    setAppealTouched((prev) => ({ ...prev, [appeal.id]: true }));
+    setAppealsProblem(null);
+    setAppealNotice(null);
+
+    const reason = (appealReasons[appeal.id] ?? '').trim();
+    if (reason.length === 0) {
+      appealReasonRefs.current[appeal.id]?.focus();
+      return;
+    }
+
+    setResolvingAppealId(appeal.id);
+    try {
+      await api.resolveGradeAppeal(session.accessToken, labId, appeal.id, decision, reason);
+      setAppealNotice(
+        decision === 'ACCEPTED'
+          ? `Đã CHẤP NHẬN khiếu nại ${appeal.constraintCode} của ${appeal.studentName ?? appeal.studentId} — khoản trừ đã được gỡ và điểm đã cập nhật.`
+          : `Đã BÁC khiếu nại ${appeal.constraintCode} của ${appeal.studentName ?? appeal.studentId} kèm lý do.`,
+      );
+      setAppealReasons((prev) => ({ ...prev, [appeal.id]: '' }));
+      setAppealTouched((prev) => ({ ...prev, [appeal.id]: false }));
+      await Promise.all([loadAppeals(true), loadQueue(true)]);
+      if (selectedId === appeal.submissionId) {
+        await loadDetail(appeal.submissionId, true);
+      }
+    } catch (err) {
+      if (isApiError(err)) {
+        if (handleAuthError(err.status)) return;
+        setAppealsProblem(err.problem);
+      }
+    } finally {
+      setResolvingAppealId(null);
+    }
+  };
 
   useEffect(() => {
     pollCountRef.current = 0;
@@ -601,435 +684,722 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
           {publishNotice}
         </div>
       )}
-      {queueProblem && <ProblemBanner problem={queueProblem} onRetry={() => void loadQueue()} />}
 
-      {loadingQueue ? (
-        <LoadingPanel message="Đang tải hàng chờ soát ràng buộc..." />
-      ) : queue.length === 0 && !selectedId ? (
-        <EmptyPanel
-          title={
-            bucket === 'ALL'
-              ? 'Chưa có bài nộp AC nào trong hàng chờ'
-              : 'Không có bài nộp nào khớp bộ lọc hiện tại'
-          }
-          description={
-            bucket === 'ALL'
-              ? 'Các bài nộp đạt AC của sinh viên sẽ tự động xuất hiện tại đây sau khi Checker hoàn tất, hoặc bạn có thể tra cứu trực tiếp bằng Submission ID ở trên.'
-              : 'Thử chuyển nhóm ưu tiên về "Tất cả nhóm ưu tiên" hoặc chuyển phạm vi sang "Mọi bài nộp AC".'
-          }
-          action={
-            bucket !== 'ALL' ? (
-              <button type="button" className="btn btn-primary" onClick={() => setBucket('ALL')}>
-                Xóa bộ lọc
-              </button>
-            ) : undefined
-          }
-        />
-      ) : (
-        <>
-          <div
-            className={`tablist ${styles.mobileTabs}`}
-            role="tablist"
-            aria-label="Chuyển vùng xem trên màn hình nhỏ"
+      {api.listLabAppeals && (
+        <div
+          className="tablist"
+          role="tablist"
+          aria-label="Chế độ xem hàng chờ và khiếu nại"
+          style={{ marginBottom: '0.85rem' }}
+        >
+          <button
+            type="button"
+            role="tab"
+            className="tab-btn"
+            aria-selected={mainTab === 'queue'}
+            onClick={() => setMainTab('queue')}
           >
-            <button
-              type="button"
-              role="tab"
-              className="tab-btn"
-              aria-selected={mobilePanel === 'queue'}
-              onClick={() => setMobilePanel('queue')}
-            >
-              Hàng chờ ({queue.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="tab-btn"
-              aria-selected={mobilePanel === 'code'}
-              onClick={() => setMobilePanel('code')}
-            >
-              Mã nguồn C++
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="tab-btn"
-              aria-selected={mobilePanel === 'verdicts'}
-              onClick={() => setMobilePanel('verdicts')}
-            >
-              Verdict &amp; Bằng chứng
-            </button>
+            Hàng chờ soát ràng buộc ({queue.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="tab-btn"
+            aria-selected={mainTab === 'appeals'}
+            onClick={() => setMainTab('appeals')}
+          >
+            Khiếu nại của sinh viên ({pendingAppealsCount} chờ)
+          </button>
+        </div>
+      )}
+
+      {mainTab === 'appeals' && api.listLabAppeals ? (
+        <section className="card" aria-label="Danh sách khiếu nại điểm của sinh viên">
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '0.75rem',
+              flexWrap: 'wrap',
+              marginBottom: '0.85rem',
+            }}
+          >
+            <div>
+              <h2 style={{ margin: 0, fontSize: '1.1rem' }}>
+                Khiếu nại khoản trừ của sinh viên (FAQ-13, FAQ-14)
+              </h2>
+              <p className="field-hint" style={{ margin: '0.2rem 0 0' }}>
+                Cả chấp nhận (gỡ khoản trừ, cập nhật điểm ngay) lẫn bác khiếu nại đều bắt buộc ghi
+                lý do. Sinh viên không thể mở lại khiếu nại đã bị bác.
+              </p>
+            </div>
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label htmlFor="appeal-status-filter">Trạng thái khiếu nại</label>
+              <select
+                id="appeal-status-filter"
+                value={appealStatusFilter}
+                onChange={(e) => setAppealStatusFilter(e.target.value as GradeAppealStatus | 'ALL')}
+              >
+                <option value="ALL">Tất cả ({appeals.length})</option>
+                <option value="PENDING">Đang chờ xử lý ({pendingAppealsCount})</option>
+                <option value="ACCEPTED">Đã chấp nhận</option>
+                <option value="REJECTED">Đã bác</option>
+              </select>
+            </div>
           </div>
 
-          <div className={styles.workbench}>
-            {/* Left Column: Queue list */}
-            <aside
-              className={`card ${mobilePanel !== 'queue' ? styles.hiddenMobile : ''}`}
-              aria-label="Danh sách bài chờ soát"
-            >
-              <h2 style={{ marginTop: 0, fontSize: '1rem' }}>Danh sách bài ({queue.length})</h2>
-              {queue.length === 0 ? (
-                <p className="field-hint">
-                  Hàng chờ hiện không có mục khớp bộ lọc — đang mở bài tra cứu trực tiếp.
-                </p>
-              ) : (
-                <ul className={styles.queueList}>
-                  {queue.map((item) => {
-                    const isSelected = item.submissionId === selectedId;
-                    return (
-                      <li key={item.submissionId}>
-                        <button
-                          type="button"
-                          className={`${styles.queueBtn} ${isSelected ? styles.queueBtnActive : ''}`}
-                          aria-current={isSelected ? 'true' : undefined}
-                          onClick={() => {
-                            setSelectedId(item.submissionId);
-                            setMobilePanel('verdicts');
-                          }}
-                        >
-                          <div
-                            style={{
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              gap: '0.4rem',
-                            }}
-                          >
-                            <strong style={{ fontSize: '0.9rem' }}>{item.studentName}</strong>
-                            <JudgeVerdictBadge verdict={item.overallVerdict} />
-                          </div>
-                          <div className="field-hint mono">
-                            {item.submissionId}{' '}
-                            {item.isCountedForGrade ? '• ★ Tính điểm' : '• Lần nộp khác'}
-                          </div>
-                          <div style={{ fontSize: '0.84rem', fontWeight: 600 }}>
-                            {item.checkerStatus === 'PENDING'
-                              ? 'Đang phân tích ràng buộc...'
-                              : item.summaryLabel}
-                          </div>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </aside>
+          {appealsProblem && (
+            <ProblemBanner problem={appealsProblem} onRetry={() => void loadAppeals()} />
+          )}
+          {appealNotice && (
+            <div className="notice-box" role="status" style={{ marginBottom: '0.85rem' }}>
+              {appealNotice}
+            </div>
+          )}
 
-            {/* Center Column: Original C++ Code Viewer */}
-            <section
-              className={mobilePanel !== 'code' ? styles.hiddenMobile : ''}
-              aria-label="Mã nguồn C++ gốc có số dòng"
-            >
-              {loadingDetail ? (
-                <LoadingPanel message="Đang tải mã nguồn bài nộp..." />
-              ) : detailProblem ? (
-                <ProblemBanner
-                  problem={detailProblem}
-                  onRetry={selectedId ? () => void loadDetail(selectedId) : undefined}
-                />
-              ) : detail ? (
-                <div className="card">
-                  <div
+          {loadingAppeals ? (
+            <LoadingPanel message="Đang tải danh sách khiếu nại..." />
+          ) : appeals.length === 0 ? (
+            <EmptyPanel
+              title="Chưa có khiếu nại nào"
+              description="Khi sinh viên gửi khiếu nại cho khoản trừ trong vòng 7 ngày sau công bố điểm, yêu cầu sẽ hiển thị tại đây."
+            />
+          ) : (
+            <div style={{ display: 'grid', gap: '0.85rem' }}>
+              {appeals.map((appeal) => {
+                const draftReason = appealReasons[appeal.id] ?? '';
+                const isInvalid = Boolean(
+                  appealTouched[appeal.id] && draftReason.trim().length === 0,
+                );
+                const hintId = `ta-appeal-hint-${appeal.id}`;
+                const errId = `ta-appeal-err-${appeal.id}`;
+                const isResolving = resolvingAppealId === appeal.id;
+
+                return (
+                  <article
+                    key={appeal.id}
                     style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: 'var(--radius-sm)',
+                      padding: '0.85rem 1rem',
+                      display: 'grid',
                       gap: '0.5rem',
-                      flexWrap: 'wrap',
-                      marginBottom: '0.65rem',
                     }}
                   >
-                    <h2 style={{ margin: 0, fontSize: '1rem' }}>
-                      Mã nguồn C++ gốc — <span className="mono">{detail.submissionId}</span>
-                    </h2>
-                    <span className="field-hint mono">
-                      {detail.overallVerdict ?? 'QUEUED'} • Test: {detail.passedTests}/
-                      {detail.totalTests} AC
-                      {detail.maxTimeMs !== null ? ` • ${detail.maxTimeMs}ms` : ''}
-                    </span>
-                  </div>
-                  <CodeViewer
-                    code={detail.code}
-                    highlightedLines={highlightedLines}
-                    activeLine={activeLine}
-                    caption={`Mã nguồn C++ của ${detail.studentName} (${detail.submissionId})`}
-                  />
-                </div>
-              ) : null}
-            </section>
-
-            {/* Right Column: Per-constraint Verdicts, Evidence Lines, TA Deductions & Decision Form */}
-            <section
-              className={`card ${mobilePanel !== 'verdicts' ? styles.hiddenMobile : ''}`}
-              aria-label="Chi tiết đánh giá theo từng ràng buộc"
-            >
-              <h2 style={{ marginTop: 0, fontSize: '1rem' }}>Verdict theo từng ràng buộc</h2>
-              {reviewActionProblem && <ProblemBanner problem={reviewActionProblem} />}
-              {reviewActionNotice && (
-                <div className="notice-box" role="status" style={{ marginBottom: '0.65rem' }}>
-                  {reviewActionNotice}
-                </div>
-              )}
-
-              {loadingDetail ? (
-                <LoadingPanel message="Đang tải kết quả soát ràng buộc..." />
-              ) : !detail ? null : detail.checkerStatus === 'NOT_APPLICABLE' ? (
-                <div className="notice-box" role="status">
-                  Bài nộp không đạt <code>AC</code> (<code>{detail.overallVerdict ?? 'N/A'}</code>),
-                  nên không chạy soát ràng buộc theo <code>FAQ-04</code> (mặc định 0 điểm).
-                </div>
-              ) : detail.checkerStatus === 'PENDING' ? (
-                <div className="notice-box" role="status">
-                  Checker đang phân tích ràng buộc cho bài nộp này. Kết quả sẽ hiển thị sau giây
-                  lát.
-                </div>
-              ) : (
-                <div className={styles.verdictList} style={{ display: 'grid', gap: '0.85rem' }}>
-                  <div className="notice-box">
-                    <strong>Nguyên tắc Syllabus Rule:</strong> Mọi kết luận vi phạm từ quy tắc cứng
-                    hay LLM đều là đề xuất cho Trợ giảng xem xét — chưa tự động trừ điểm sinh viên
-                    và không có nút duyệt hàng loạt cho cờ LLM.
-                  </div>
-
-                  {detail.constraintVerdicts.map((cv) => {
-                    const draftKey = cv.findingId ?? cv.constraintId;
-                    const draft = drafts[draftKey] ?? buildInitialDraft(cv);
-                    const isSaving = savingFindingId === draftKey;
-
-                    return (
-                      <article
-                        key={draftKey}
-                        className={styles.finding}
-                        style={{
-                          border: '1px solid var(--border-subtle)',
-                          borderRadius: 'var(--radius-sm)',
-                          padding: '0.8rem',
-                          display: 'grid',
-                          gap: '0.45rem',
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: '0.4rem',
-                            flexWrap: 'wrap',
-                          }}
-                        >
-                          <strong className="mono">
-                            {cv.code}{' '}
-                            <span className="field-hint">
-                              ({cv.source === 'HARD_RULE' ? 'Quy tắc cứng' : 'LLM hỗ trợ TA'})
-                            </span>
-                          </strong>
-                          <ConstraintVerdictBadge verdict={cv.verdict} />
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '0.6rem',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <div>
+                        <strong>{appeal.studentName ?? appeal.studentId}</strong> •{' '}
+                        <span className="mono">{appeal.constraintCode}</span> (
+                        <strong className="mono">-{appeal.deduction} điểm</strong>)
+                        <div className="field-hint mono">
+                          Bài nộp: {appeal.submissionId} • Gửi lúc:{' '}
+                          {formatDateTimeVi(appeal.createdAt)}
                         </div>
-
-                        {cv.reviewStatus && (
-                          <div className="field-hint mono" style={{ fontSize: '0.8rem' }}>
-                            Trạng thái duyệt:{' '}
-                            <strong>{REVIEW_STATUS_LABELS[cv.reviewStatus]}</strong>
-                          </div>
-                        )}
-
-                        <p
-                          style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-secondary)' }}
-                        >
-                          {cv.description}
-                        </p>
-
-                        <div
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                        <span
                           className="mono"
                           style={{
-                            fontSize: '0.85rem',
-                            padding: '0.45rem 0.6rem',
+                            padding: '0.2rem 0.55rem',
                             borderRadius: 'var(--radius-sm)',
-                            background: 'var(--bg-subtle)',
+                            fontSize: '0.8rem',
+                            fontWeight: 700,
+                            border: '1px solid var(--border-subtle)',
+                            background:
+                              appeal.status === 'PENDING'
+                                ? 'var(--status-warn-bg)'
+                                : appeal.status === 'ACCEPTED'
+                                  ? 'var(--status-pass-bg)'
+                                  : 'var(--status-fail-bg)',
+                            color:
+                              appeal.status === 'PENDING'
+                                ? 'var(--status-warn-text)'
+                                : appeal.status === 'ACCEPTED'
+                                  ? 'var(--status-pass-text)'
+                                  : 'var(--status-fail-text)',
                           }}
                         >
-                          <div>
-                            Mức trừ TA cấu hình: <strong>-{cv.taConfiguredDeduction} điểm</strong>
-                          </div>
-                          <div>
-                            Khoản trừ đề xuất:{' '}
-                            <strong>
-                              {cv.verdict === 'unsure'
-                                ? '0 điểm (Unsure — TA tự quyết định)'
-                                : `-${cv.proposedDeduction} điểm`}
-                            </strong>
-                          </div>
-                          {cv.taDecision && (
-                            <div>
-                              Mức trừ TA đã đặt:{' '}
-                              <strong>
-                                {cv.taDecision === 'VIOLATION'
-                                  ? `-${cv.taDeduction ?? cv.taConfiguredDeduction} điểm (VIOLATION)`
-                                  : '0 điểm (PASS)'}
-                              </strong>
-                            </div>
+                          {appeal.status === 'PENDING'
+                            ? 'ĐANG CHỜ'
+                            : appeal.status === 'ACCEPTED'
+                              ? 'ĐÃ CHẤP NHẬN'
+                              : 'ĐÃ BÁC'}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => {
+                            setSelectedId(appeal.submissionId);
+                            setMainTab('queue');
+                            setMobilePanel('code');
+                          }}
+                        >
+                          Xem bài &amp; mã nguồn
+                        </button>
+                      </div>
+                    </div>
+
+                    <div style={{ fontSize: '0.88rem' }}>
+                      <strong>Ràng buộc:</strong> {appeal.constraintText}
+                    </div>
+                    {appeal.evidence.length > 0 && (
+                      <div className="mono" style={{ fontSize: '0.82rem' }}>
+                        Bằng chứng đã trừ:{' '}
+                        {appeal.evidence.map((ev) => `Dòng ${ev.line}: ${ev.text}`).join(' | ')}
+                      </div>
+                    )}
+                    <div
+                      style={{
+                        padding: '0.55rem 0.7rem',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--bg-subtle)',
+                        fontSize: '0.88rem',
+                      }}
+                    >
+                      <strong>Giải trình của sinh viên:</strong> {appeal.studentReason}
+                    </div>
+
+                    {appeal.status === 'PENDING' && api.resolveGradeAppeal ? (
+                      <div style={{ display: 'grid', gap: '0.5rem' }}>
+                        <div className="field" style={{ marginBottom: 0 }}>
+                          <label htmlFor={`ta-appeal-reason-${appeal.id}`}>
+                            Lý do phản hồi của TA (bắt buộc cho cả Chấp nhận và Bác — FAQ-13,
+                            FAQ-14)
+                          </label>
+                          <span id={hintId} className="field-hint">
+                            Giải thích rõ vì sao chấp nhận gỡ khoản trừ hoặc vì sao giữ nguyên khoản
+                            trừ để sinh viên nắm rõ.
+                          </span>
+                          <textarea
+                            ref={(el) => {
+                              appealReasonRefs.current[appeal.id] = el;
+                            }}
+                            id={`ta-appeal-reason-${appeal.id}`}
+                            rows={2}
+                            required
+                            aria-invalid={isInvalid ? 'true' : 'false'}
+                            aria-describedby={isInvalid ? `${hintId} ${errId}` : hintId}
+                            value={draftReason}
+                            onChange={(e) =>
+                              setAppealReasons((prev) => ({
+                                ...prev,
+                                [appeal.id]: e.target.value,
+                              }))
+                            }
+                            onBlur={() =>
+                              setAppealTouched((prev) => ({ ...prev, [appeal.id]: true }))
+                            }
+                            placeholder="Nhập lý do phản hồi cho sinh viên..."
+                          />
+                          {isInvalid && (
+                            <span id={errId} className="field-error">
+                              TA bắt buộc nhập lý do trước khi chấp nhận hoặc bác khiếu nại.
+                            </span>
                           )}
                         </div>
-
-                        {cv.verdict === 'unsure' && cv.unsureReason && (
-                          <div
-                            style={{
-                              fontSize: '0.83rem',
-                              padding: '0.45rem 0.6rem',
-                              borderRadius: 'var(--radius-sm)',
-                              background: 'var(--status-warn-bg)',
-                              color: 'var(--status-warn-text)',
-                              border: '1px solid var(--status-warn-border)',
-                            }}
+                        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={isResolving}
+                            aria-busy={isResolving}
+                            onClick={() => void handleResolveAppeal(appeal, 'ACCEPTED')}
                           >
-                            <strong>Lý do Unsure (FAQ-09):</strong> {UNSURE_LABELS[cv.unsureReason]}
-                          </div>
-                        )}
+                            {isResolving ? 'Đang xử lý...' : 'Chấp nhận khiếu nại (Gỡ khoản trừ)'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={isResolving}
+                            aria-busy={isResolving}
+                            onClick={() => void handleResolveAppeal(appeal, 'REJECTED')}
+                          >
+                            {isResolving ? 'Đang xử lý...' : 'Bác khiếu nại'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: '0.88rem', display: 'grid', gap: '0.25rem' }}>
+                        <div>
+                          <strong>Phản hồi TA:</strong> {appeal.taDecisionReason}
+                        </div>
+                        <div className="field-hint">
+                          Đã chốt lúc:{' '}
+                          {appeal.resolvedAt ? formatDateTimeVi(appeal.resolvedAt) : '—'} • Sinh
+                          viên không thể mở lại (<code>FAQ-14</code>); TA vẫn có thể chỉnh tay từng
+                          bài trong hàng chờ nếu cần (<code>FAQ-12</code>).
+                        </div>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      ) : (
+        <>
+          {queueProblem && (
+            <ProblemBanner problem={queueProblem} onRetry={() => void loadQueue()} />
+          )}
 
-                        <p style={{ margin: 0, fontSize: '0.88rem' }}>{cv.rationale}</p>
+          {loadingQueue ? (
+            <LoadingPanel message="Đang tải hàng chờ soát ràng buộc..." />
+          ) : queue.length === 0 && !selectedId ? (
+            <EmptyPanel
+              title={
+                bucket === 'ALL'
+                  ? 'Chưa có bài nộp AC nào trong hàng chờ'
+                  : 'Không có bài nộp nào khớp bộ lọc hiện tại'
+              }
+              description={
+                bucket === 'ALL'
+                  ? 'Các bài nộp đạt AC của sinh viên sẽ tự động xuất hiện tại đây sau khi Checker hoàn tất, hoặc bạn có thể tra cứu trực tiếp bằng Submission ID ở trên.'
+                  : 'Thử chuyển nhóm ưu tiên về "Tất cả nhóm ưu tiên" hoặc chuyển phạm vi sang "Mọi bài nộp AC".'
+              }
+              action={
+                bucket !== 'ALL' ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setBucket('ALL')}
+                  >
+                    Xóa bộ lọc
+                  </button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <>
+              <div
+                className={`tablist ${styles.mobileTabs}`}
+                role="tablist"
+                aria-label="Chuyển vùng xem trên màn hình nhỏ"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  className="tab-btn"
+                  aria-selected={mobilePanel === 'queue'}
+                  onClick={() => setMobilePanel('queue')}
+                >
+                  Hàng chờ ({queue.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  className="tab-btn"
+                  aria-selected={mobilePanel === 'code'}
+                  onClick={() => setMobilePanel('code')}
+                >
+                  Mã nguồn C++
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  className="tab-btn"
+                  aria-selected={mobilePanel === 'verdicts'}
+                  onClick={() => setMobilePanel('verdicts')}
+                >
+                  Verdict &amp; Bằng chứng
+                </button>
+              </div>
 
-                        {cv.evidence.length > 0 && (
-                          <div>
-                            <div
-                              style={{
-                                fontSize: '0.82rem',
-                                fontWeight: 700,
-                                marginBottom: '0.3rem',
+              <div className={styles.workbench}>
+                {/* Left Column: Queue list */}
+                <aside
+                  className={`card ${mobilePanel !== 'queue' ? styles.hiddenMobile : ''}`}
+                  aria-label="Danh sách bài chờ soát"
+                >
+                  <h2 style={{ marginTop: 0, fontSize: '1rem' }}>Danh sách bài ({queue.length})</h2>
+                  {queue.length === 0 ? (
+                    <p className="field-hint">
+                      Hàng chờ hiện không có mục khớp bộ lọc — đang mở bài tra cứu trực tiếp.
+                    </p>
+                  ) : (
+                    <ul className={styles.queueList}>
+                      {queue.map((item) => {
+                        const isSelected = item.submissionId === selectedId;
+                        return (
+                          <li key={item.submissionId}>
+                            <button
+                              type="button"
+                              className={`${styles.queueBtn} ${isSelected ? styles.queueBtnActive : ''}`}
+                              aria-current={isSelected ? 'true' : undefined}
+                              onClick={() => {
+                                setSelectedId(item.submissionId);
+                                setMobilePanel('verdicts');
                               }}
                             >
-                              Dòng bằng chứng (bấm để nhảy tới dòng code):
-                            </div>
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
-                              {cv.evidence.map((ev, idx) => {
-                                const label =
-                                  ev.lineStart === ev.lineEnd
-                                    ? `Dòng ${ev.lineStart}`
-                                    : `Dòng ${ev.lineStart}–${ev.lineEnd}`;
-                                return (
-                                  <button
-                                    key={`${cv.constraintId}-ev-${idx}`}
-                                    type="button"
-                                    className={`${styles.evidenceBtn} mono`}
-                                    onClick={() => {
-                                      setActiveLine(ev.lineStart);
-                                      setMobilePanel('code');
-                                    }}
-                                  >
-                                    <span>{label}:</span>
-                                    <span>{ev.snippet}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  gap: '0.4rem',
+                                }}
+                              >
+                                <strong style={{ fontSize: '0.9rem' }}>{item.studentName}</strong>
+                                <JudgeVerdictBadge verdict={item.overallVerdict} />
+                              </div>
+                              <div className="field-hint mono">
+                                {item.submissionId}{' '}
+                                {item.isCountedForGrade ? '• ★ Tính điểm' : '• Lần nộp khác'}
+                              </div>
+                              <div style={{ fontSize: '0.84rem', fontWeight: 600 }}>
+                                {item.checkerStatus === 'PENDING'
+                                  ? 'Đang phân tích ràng buộc...'
+                                  : item.summaryLabel}
+                              </div>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </aside>
 
-                        {/* Per-finding TA review decision form (FAQ-09, FAQ-10, FAQ-12) */}
-                        {cv.findingId && (
-                          <div
-                            className={styles.decisionForm}
+                {/* Center Column: Original C++ Code Viewer */}
+                <section
+                  className={mobilePanel !== 'code' ? styles.hiddenMobile : ''}
+                  aria-label="Mã nguồn C++ gốc có số dòng"
+                >
+                  {loadingDetail ? (
+                    <LoadingPanel message="Đang tải mã nguồn bài nộp..." />
+                  ) : detailProblem ? (
+                    <ProblemBanner
+                      problem={detailProblem}
+                      onRetry={selectedId ? () => void loadDetail(selectedId) : undefined}
+                    />
+                  ) : detail ? (
+                    <div className="card">
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '0.5rem',
+                          flexWrap: 'wrap',
+                          marginBottom: '0.65rem',
+                        }}
+                      >
+                        <h2 style={{ margin: 0, fontSize: '1rem' }}>
+                          Mã nguồn C++ gốc — <span className="mono">{detail.submissionId}</span>
+                        </h2>
+                        <span className="field-hint mono">
+                          {detail.overallVerdict ?? 'QUEUED'} • Test: {detail.passedTests}/
+                          {detail.totalTests} AC
+                          {detail.maxTimeMs !== null ? ` • ${detail.maxTimeMs}ms` : ''}
+                        </span>
+                      </div>
+                      <CodeViewer
+                        code={detail.code}
+                        highlightedLines={highlightedLines}
+                        activeLine={activeLine}
+                        caption={`Mã nguồn C++ của ${detail.studentName} (${detail.submissionId})`}
+                      />
+                    </div>
+                  ) : null}
+                </section>
+
+                {/* Right Column: Per-constraint Verdicts, Evidence Lines, TA Deductions & Decision Form */}
+                <section
+                  className={`card ${mobilePanel !== 'verdicts' ? styles.hiddenMobile : ''}`}
+                  aria-label="Chi tiết đánh giá theo từng ràng buộc"
+                >
+                  <h2 style={{ marginTop: 0, fontSize: '1rem' }}>Verdict theo từng ràng buộc</h2>
+                  {reviewActionProblem && <ProblemBanner problem={reviewActionProblem} />}
+                  {reviewActionNotice && (
+                    <div className="notice-box" role="status" style={{ marginBottom: '0.65rem' }}>
+                      {reviewActionNotice}
+                    </div>
+                  )}
+
+                  {loadingDetail ? (
+                    <LoadingPanel message="Đang tải kết quả soát ràng buộc..." />
+                  ) : !detail ? null : detail.checkerStatus === 'NOT_APPLICABLE' ? (
+                    <div className="notice-box" role="status">
+                      Bài nộp không đạt <code>AC</code> (
+                      <code>{detail.overallVerdict ?? 'N/A'}</code>), nên không chạy soát ràng buộc
+                      theo <code>FAQ-04</code> (mặc định 0 điểm).
+                    </div>
+                  ) : detail.checkerStatus === 'PENDING' ? (
+                    <div className="notice-box" role="status">
+                      Checker đang phân tích ràng buộc cho bài nộp này. Kết quả sẽ hiển thị sau giây
+                      lát.
+                    </div>
+                  ) : (
+                    <div className={styles.verdictList} style={{ display: 'grid', gap: '0.85rem' }}>
+                      <div className="notice-box">
+                        <strong>Nguyên tắc Syllabus Rule:</strong> Mọi kết luận vi phạm từ quy tắc
+                        cứng hay LLM đều là đề xuất cho Trợ giảng xem xét — chưa tự động trừ điểm
+                        sinh viên và không có nút duyệt hàng loạt cho cờ LLM.
+                      </div>
+
+                      {detail.constraintVerdicts.map((cv) => {
+                        const draftKey = cv.findingId ?? cv.constraintId;
+                        const draft = drafts[draftKey] ?? buildInitialDraft(cv);
+                        const isSaving = savingFindingId === draftKey;
+
+                        return (
+                          <article
+                            key={draftKey}
+                            className={styles.finding}
                             style={{
-                              marginTop: '0.35rem',
-                              paddingTop: '0.55rem',
-                              borderTop: '1px dashed var(--border-subtle)',
+                              border: '1px solid var(--border-subtle)',
+                              borderRadius: 'var(--radius-sm)',
+                              padding: '0.8rem',
                               display: 'grid',
                               gap: '0.45rem',
                             }}
                           >
-                            <div className={styles.decisionFields}>
-                              <div className="field" style={{ marginBottom: 0 }}>
-                                <label htmlFor={`ta-decision-${draftKey}`}>Quyết định của TA</label>
-                                <select
-                                  id={`ta-decision-${draftKey}`}
-                                  value={draft.decision}
-                                  onChange={(e) =>
-                                    updateDraft(draftKey, {
-                                      decision: e.target.value as TaDecision | '',
-                                    })
-                                  }
-                                >
-                                  {draft.decision === '' && (
-                                    <option value="">
-                                      -- Chọn quyết định (bắt buộc với Unsure — FAQ-09) --
-                                    </option>
-                                  )}
-                                  <option value="PASS">PASS — Đạt / Bác đề xuất (0đ)</option>
-                                  <option value="VIOLATION">VIOLATION — Xác nhận vi phạm</option>
-                                </select>
-                              </div>
-
-                              <div className="field" style={{ marginBottom: 0 }}>
-                                <label htmlFor={`ta-deduction-${draftKey}`}>Mức trừ (0–10)</label>
-                                <input
-                                  id={`ta-deduction-${draftKey}`}
-                                  type="number"
-                                  min={0}
-                                  max={10}
-                                  step={0.25}
-                                  disabled={draft.decision !== 'VIOLATION'}
-                                  value={draft.decision === 'VIOLATION' ? draft.deduction : '0'}
-                                  onChange={(e) =>
-                                    updateDraft(draftKey, { deduction: e.target.value })
-                                  }
-                                />
-                              </div>
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                gap: '0.4rem',
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              <strong className="mono">
+                                {cv.code}{' '}
+                                <span className="field-hint">
+                                  ({cv.source === 'HARD_RULE' ? 'Quy tắc cứng' : 'LLM hỗ trợ TA'})
+                                </span>
+                              </strong>
+                              <ConstraintVerdictBadge verdict={cv.verdict} />
                             </div>
 
-                            {draft.decision === 'VIOLATION' && (
-                              <div className="field" style={{ marginBottom: 0 }}>
-                                <label htmlFor={`ta-evidence-${draftKey}`}>
-                                  Số dòng bằng chứng (bắt buộc theo FAQ-09, cách nhau dấu phẩy)
-                                </label>
-                                <input
-                                  id={`ta-evidence-${draftKey}`}
-                                  type="text"
-                                  className="mono"
-                                  placeholder="Ví dụ: 2, 10"
-                                  value={draft.evidenceLinesText}
-                                  onChange={(e) =>
-                                    updateDraft(draftKey, { evidenceLinesText: e.target.value })
-                                  }
-                                />
+                            {cv.reviewStatus && (
+                              <div className="field-hint mono" style={{ fontSize: '0.8rem' }}>
+                                Trạng thái duyệt:{' '}
+                                <strong>{REVIEW_STATUS_LABELS[cv.reviewStatus]}</strong>
                               </div>
                             )}
 
-                            <div className="field" style={{ marginBottom: 0 }}>
-                              <label htmlFor={`ta-reason-${draftKey}`}>
-                                Ghi chú / Lý do TA
-                                {effectivePublishedAt
-                                  ? ' (bắt buộc sau Publish — FAQ-12)'
-                                  : draft.decision === 'VIOLATION' &&
-                                      Number(draft.deduction) !== cv.taConfiguredDeduction
-                                    ? ' (bắt buộc khi đổi mức trừ — FAQ-11)'
-                                    : ''}
-                              </label>
-                              <input
-                                id={`ta-reason-${draftKey}`}
-                                type="text"
-                                placeholder="Ghi lý do ngắn gọn để lưu nhật ký và hiển thị cho SV sau Publish"
-                                value={draft.reason}
-                                onChange={(e) => updateDraft(draftKey, { reason: e.target.value })}
-                              />
+                            <p
+                              style={{
+                                margin: 0,
+                                fontSize: '0.88rem',
+                                color: 'var(--text-secondary)',
+                              }}
+                            >
+                              {cv.description}
+                            </p>
+
+                            <div
+                              className="mono"
+                              style={{
+                                fontSize: '0.85rem',
+                                padding: '0.45rem 0.6rem',
+                                borderRadius: 'var(--radius-sm)',
+                                background: 'var(--bg-subtle)',
+                              }}
+                            >
+                              <div>
+                                Mức trừ TA cấu hình:{' '}
+                                <strong>-{cv.taConfiguredDeduction} điểm</strong>
+                              </div>
+                              <div>
+                                Khoản trừ đề xuất:{' '}
+                                <strong>
+                                  {cv.verdict === 'unsure'
+                                    ? '0 điểm (Unsure — TA tự quyết định)'
+                                    : `-${cv.proposedDeduction} điểm`}
+                                </strong>
+                              </div>
+                              {cv.taDecision && (
+                                <div>
+                                  Mức trừ TA đã đặt:{' '}
+                                  <strong>
+                                    {cv.taDecision === 'VIOLATION'
+                                      ? `-${cv.taDeduction ?? cv.taConfiguredDeduction} điểm (VIOLATION)`
+                                      : '0 điểm (PASS)'}
+                                  </strong>
+                                </div>
+                              )}
                             </div>
 
-                            <button
-                              type="button"
-                              className="btn btn-primary"
-                              disabled={isSaving || draft.decision === ''}
-                              aria-busy={isSaving}
-                              onClick={() => void handleSaveDecision(cv)}
-                            >
-                              {isSaving ? 'Đang lưu...' : `Lưu quyết định ${cv.code}`}
-                            </button>
-                          </div>
-                        )}
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          </div>
+                            {cv.verdict === 'unsure' && cv.unsureReason && (
+                              <div
+                                style={{
+                                  fontSize: '0.83rem',
+                                  padding: '0.45rem 0.6rem',
+                                  borderRadius: 'var(--radius-sm)',
+                                  background: 'var(--status-warn-bg)',
+                                  color: 'var(--status-warn-text)',
+                                  border: '1px solid var(--status-warn-border)',
+                                }}
+                              >
+                                <strong>Lý do Unsure (FAQ-09):</strong>{' '}
+                                {UNSURE_LABELS[cv.unsureReason]}
+                              </div>
+                            )}
+
+                            <p style={{ margin: 0, fontSize: '0.88rem' }}>{cv.rationale}</p>
+
+                            {cv.evidence.length > 0 && (
+                              <div>
+                                <div
+                                  style={{
+                                    fontSize: '0.82rem',
+                                    fontWeight: 700,
+                                    marginBottom: '0.3rem',
+                                  }}
+                                >
+                                  Dòng bằng chứng (bấm để nhảy tới dòng code):
+                                </div>
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                                  {cv.evidence.map((ev, idx) => {
+                                    const label =
+                                      ev.lineStart === ev.lineEnd
+                                        ? `Dòng ${ev.lineStart}`
+                                        : `Dòng ${ev.lineStart}–${ev.lineEnd}`;
+                                    return (
+                                      <button
+                                        key={`${cv.constraintId}-ev-${idx}`}
+                                        type="button"
+                                        className={`${styles.evidenceBtn} mono`}
+                                        onClick={() => {
+                                          setActiveLine(ev.lineStart);
+                                          setMobilePanel('code');
+                                        }}
+                                      >
+                                        <span>{label}:</span>
+                                        <span>{ev.snippet}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Per-finding TA review decision form (FAQ-09, FAQ-10, FAQ-12) */}
+                            {cv.findingId && (
+                              <div
+                                className={styles.decisionForm}
+                                style={{
+                                  marginTop: '0.35rem',
+                                  paddingTop: '0.55rem',
+                                  borderTop: '1px dashed var(--border-subtle)',
+                                  display: 'grid',
+                                  gap: '0.45rem',
+                                }}
+                              >
+                                <div className={styles.decisionFields}>
+                                  <div className="field" style={{ marginBottom: 0 }}>
+                                    <label htmlFor={`ta-decision-${draftKey}`}>
+                                      Quyết định của TA
+                                    </label>
+                                    <select
+                                      id={`ta-decision-${draftKey}`}
+                                      value={draft.decision}
+                                      onChange={(e) =>
+                                        updateDraft(draftKey, {
+                                          decision: e.target.value as TaDecision | '',
+                                        })
+                                      }
+                                    >
+                                      {draft.decision === '' && (
+                                        <option value="">
+                                          -- Chọn quyết định (bắt buộc với Unsure — FAQ-09) --
+                                        </option>
+                                      )}
+                                      <option value="PASS">PASS — Đạt / Bác đề xuất (0đ)</option>
+                                      <option value="VIOLATION">
+                                        VIOLATION — Xác nhận vi phạm
+                                      </option>
+                                    </select>
+                                  </div>
+
+                                  <div className="field" style={{ marginBottom: 0 }}>
+                                    <label htmlFor={`ta-deduction-${draftKey}`}>
+                                      Mức trừ (0–10)
+                                    </label>
+                                    <input
+                                      id={`ta-deduction-${draftKey}`}
+                                      type="number"
+                                      min={0}
+                                      max={10}
+                                      step={0.25}
+                                      disabled={draft.decision !== 'VIOLATION'}
+                                      value={draft.decision === 'VIOLATION' ? draft.deduction : '0'}
+                                      onChange={(e) =>
+                                        updateDraft(draftKey, { deduction: e.target.value })
+                                      }
+                                    />
+                                  </div>
+                                </div>
+
+                                {draft.decision === 'VIOLATION' && (
+                                  <div className="field" style={{ marginBottom: 0 }}>
+                                    <label htmlFor={`ta-evidence-${draftKey}`}>
+                                      Số dòng bằng chứng (bắt buộc theo FAQ-09, cách nhau dấu phẩy)
+                                    </label>
+                                    <input
+                                      id={`ta-evidence-${draftKey}`}
+                                      type="text"
+                                      className="mono"
+                                      placeholder="Ví dụ: 2, 10"
+                                      value={draft.evidenceLinesText}
+                                      onChange={(e) =>
+                                        updateDraft(draftKey, { evidenceLinesText: e.target.value })
+                                      }
+                                    />
+                                  </div>
+                                )}
+
+                                <div className="field" style={{ marginBottom: 0 }}>
+                                  <label htmlFor={`ta-reason-${draftKey}`}>
+                                    Ghi chú / Lý do TA
+                                    {effectivePublishedAt
+                                      ? ' (bắt buộc sau Publish — FAQ-12)'
+                                      : draft.decision === 'VIOLATION' &&
+                                          Number(draft.deduction) !== cv.taConfiguredDeduction
+                                        ? ' (bắt buộc khi đổi mức trừ — FAQ-11)'
+                                        : ''}
+                                  </label>
+                                  <input
+                                    id={`ta-reason-${draftKey}`}
+                                    type="text"
+                                    placeholder="Ghi lý do ngắn gọn để lưu nhật ký và hiển thị cho SV sau Publish"
+                                    value={draft.reason}
+                                    onChange={(e) =>
+                                      updateDraft(draftKey, { reason: e.target.value })
+                                    }
+                                  />
+                                </div>
+
+                                <button
+                                  type="button"
+                                  className="btn btn-primary"
+                                  disabled={isSaving || draft.decision === ''}
+                                  aria-busy={isSaving}
+                                  onClick={() => void handleSaveDecision(cv)}
+                                >
+                                  {isSaving ? 'Đang lưu...' : `Lưu quyết định ${cv.code}`}
+                                </button>
+                              </div>
+                            )}
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              </div>
+            </>
+          )}
         </>
       )}
     </div>

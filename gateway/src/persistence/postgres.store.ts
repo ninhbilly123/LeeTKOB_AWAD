@@ -9,12 +9,16 @@ import {
   CheckerCompletionInput,
   ClassRecord,
   ConstraintFindingRecord,
+  CreateGradeAppealInput,
   DEFAULT_SUBMISSION_LIMITS,
+  GradeAppealRecord,
+  GradeAppealStatus,
   JudgeCompletionInput,
   JudgeVerdict,
   Lab,
   LabConstraint,
   LabTestCase,
+  ResolveGradeAppealInput,
   StoredUser,
   Submission,
   SubmissionJob,
@@ -2067,6 +2071,355 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
       );
       await client.query('COMMIT');
       return publishedAt;
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Ignore rollback failure
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  private mapGradeAppealRow(row: Record<string, unknown>): GradeAppealRecord {
+    return {
+      id: String(row.id),
+      labId: String(row.lab_id),
+      submissionId: String(row.submission_id),
+      findingId: String(row.finding_id),
+      studentId: String(row.student_id),
+      studentReason: String(row.student_reason),
+      status: String(row.status) as GradeAppealStatus,
+      taDecisionReason: row.ta_decision_reason ? String(row.ta_decision_reason) : null,
+      resolvedBy: row.resolved_by ? String(row.resolved_by) : null,
+      createdAt: toIsoString(row.created_at),
+      resolvedAt: row.resolved_at ? toIsoString(row.resolved_at) : null,
+    };
+  }
+
+  async createGradeAppeal(input: CreateGradeAppealInput): Promise<GradeAppealRecord> {
+    const appealWindowMs = 7 * 24 * 60 * 60 * 1000;
+    const nowMs = input.nowMs ?? Date.now();
+    const trimmedReason = input.reason.trim();
+    const client = await this.requirePool().connect();
+    try {
+      await client.query('BEGIN');
+
+      const labRes = await client.query<{ published_at: Date | string | null }>(
+        'SELECT published_at FROM labs WHERE id = $1',
+        [input.labId],
+      );
+      const labRow = labRes.rows[0];
+      if (!labRow) {
+        throw problemException(
+          HttpStatus.NOT_FOUND,
+          `The requested lab '${input.labId}' does not exist.`,
+        );
+      }
+      if (!labRow.published_at) {
+        throw problemException(
+          HttpStatus.CONFLICT,
+          'Appeals can only be submitted after lab grades are published (FAQ-13).',
+          'lab-not-published',
+        );
+      }
+      const publishedMs = Date.parse(toIsoString(labRow.published_at));
+      if (nowMs > publishedMs + appealWindowMs) {
+        throw problemException(
+          HttpStatus.CONFLICT,
+          'The 7-day appeal window for this lab has expired (FAQ-13).',
+          'appeal-window-expired',
+        );
+      }
+
+      const subRes = await client.query<{
+        id: string;
+        lab_id: string;
+        student_id: string;
+        is_counting: boolean;
+        overall_verdict: string | null;
+        manual_score_centipoints: number | string | null;
+      }>(
+        `SELECT id, lab_id, student_id, is_counting, overall_verdict, manual_score_centipoints
+         FROM submissions
+         WHERE id = $1 AND lab_id = $2`,
+        [input.submissionId, input.labId],
+      );
+      const subRow = subRes.rows[0];
+      if (!subRow) {
+        throw problemException(
+          HttpStatus.NOT_FOUND,
+          `Submission '${input.submissionId}' was not found in lab '${input.labId}'.`,
+        );
+      }
+      if (String(subRow.student_id) !== input.studentId) {
+        throw problemException(
+          HttpStatus.FORBIDDEN,
+          'Students may only appeal deductions on their own submissions.',
+        );
+      }
+      if (
+        !subRow.is_counting ||
+        String(subRow.overall_verdict ?? '') !== 'AC' ||
+        subRow.manual_score_centipoints !== null
+      ) {
+        throw problemException(
+          HttpStatus.CONFLICT,
+          'Only constraint deductions on counted AC submissions without manual scores can be appealed (FAQ-13).',
+          'appeal-not-eligible',
+        );
+      }
+
+      const findingRes = await client.query<{
+        id: string;
+        review_status: string;
+        ta_decision: string | null;
+      }>(
+        `SELECT id, review_status, ta_decision
+         FROM constraint_findings
+         WHERE id = $1 AND submission_id = $2
+         FOR UPDATE`,
+        [input.findingId, input.submissionId],
+      );
+      const findingRow = findingRes.rows[0];
+      if (!findingRow) {
+        throw problemException(
+          HttpStatus.NOT_FOUND,
+          `Constraint finding '${input.findingId}' was not found for submission '${input.submissionId}'.`,
+        );
+      }
+      if (
+        String(findingRow.review_status) !== 'APPROVED_VIOLATION' ||
+        String(findingRow.ta_decision ?? '') !== 'VIOLATION'
+      ) {
+        throw problemException(
+          HttpStatus.CONFLICT,
+          'Only confirmed constraint deductions can be appealed (FAQ-13).',
+          'finding-not-deducted',
+        );
+      }
+
+      const existingRes = await client.query<{ id: string }>(
+        'SELECT id FROM grade_appeals WHERE finding_id = $1',
+        [input.findingId],
+      );
+      if (existingRes.rows.length > 0) {
+        throw problemException(
+          HttpStatus.CONFLICT,
+          'An appeal has already been submitted for this deduction and cannot be reopened (FAQ-14).',
+          'appeal-already-exists',
+        );
+      }
+
+      const appealId = `apl_${randomUUID()}`;
+      const createdAt = new Date(nowMs).toISOString();
+      const inserted = await client.query(
+        `INSERT INTO grade_appeals (
+           id, lab_id, submission_id, finding_id, student_id, student_reason, status, created_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', $7)
+         RETURNING *`,
+        [
+          appealId,
+          input.labId,
+          input.submissionId,
+          input.findingId,
+          input.studentId,
+          trimmedReason,
+          createdAt,
+        ],
+      );
+
+      await client.query(
+        `INSERT INTO audit_logs (id, lab_id, submission_id, actor_id, action, after_state, reason)
+         VALUES ($1, $2, $3, $4, 'SUBMIT_GRADE_APPEAL', $5::jsonb, $6)`,
+        [
+          `aud_${randomUUID()}`,
+          input.labId,
+          input.submissionId,
+          input.studentId,
+          JSON.stringify({
+            appealId,
+            findingId: input.findingId,
+            status: 'PENDING',
+            createdAt,
+          }),
+          trimmedReason,
+        ],
+      );
+
+      await client.query('COMMIT');
+      return this.mapGradeAppealRow(inserted.rows[0]);
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Ignore rollback failure
+      }
+      const pgErr = err as { code?: string };
+      if (pgErr?.code === '23505') {
+        throw problemException(
+          HttpStatus.CONFLICT,
+          'An appeal has already been submitted for this deduction and cannot be reopened (FAQ-14).',
+          'appeal-already-exists',
+        );
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async listGradeAppealsForSubmission(submissionId: string): Promise<GradeAppealRecord[]> {
+    const res = await this.requirePool().query(
+      `SELECT * FROM grade_appeals
+       WHERE submission_id = $1
+       ORDER BY created_at DESC, id DESC`,
+      [submissionId],
+    );
+    return res.rows.map((row) => this.mapGradeAppealRow(row));
+  }
+
+  async listGradeAppealsForLab(
+    labId: string,
+    status?: GradeAppealStatus,
+  ): Promise<GradeAppealRecord[]> {
+    const params: unknown[] = [labId];
+    let statusClause = '';
+    if (status) {
+      params.push(status);
+      statusClause = `AND status = $${params.length}`;
+    }
+    const res = await this.requirePool().query(
+      `SELECT * FROM grade_appeals
+       WHERE lab_id = $1 ${statusClause}
+       ORDER BY
+         CASE WHEN status = 'PENDING' THEN 0 ELSE 1 END ASC,
+         created_at DESC,
+         id DESC`,
+      params,
+    );
+    return res.rows.map((row) => this.mapGradeAppealRow(row));
+  }
+
+  async resolveGradeAppeal(input: ResolveGradeAppealInput): Promise<GradeAppealRecord> {
+    const nowMs = input.nowMs ?? Date.now();
+    const resolvedAt = new Date(nowMs).toISOString();
+    const trimmedReason = input.reason.trim();
+    const client = await this.requirePool().connect();
+    try {
+      await client.query('BEGIN');
+
+      const appealRes = await client.query(
+        `SELECT * FROM grade_appeals
+         WHERE id = $1 AND lab_id = $2
+         FOR UPDATE`,
+        [input.appealId, input.labId],
+      );
+      const appealRow = appealRes.rows[0];
+      if (!appealRow) {
+        throw problemException(
+          HttpStatus.NOT_FOUND,
+          `Grade appeal '${input.appealId}' was not found in lab '${input.labId}'.`,
+        );
+      }
+      const beforeStatus = String(appealRow.status);
+      if (beforeStatus !== 'PENDING') {
+        throw problemException(
+          HttpStatus.CONFLICT,
+          `Grade appeal '${input.appealId}' has already been resolved (${beforeStatus}) and cannot be re-decided (FAQ-14).`,
+          'appeal-already-resolved',
+        );
+      }
+
+      const submissionId = String(appealRow.submission_id);
+      const findingId = String(appealRow.finding_id);
+
+      const updatedAppealRes = await client.query(
+        `UPDATE grade_appeals
+         SET status = $2,
+             ta_decision_reason = $3,
+             resolved_by = $4,
+             resolved_at = $5
+         WHERE id = $1
+         RETURNING *`,
+        [input.appealId, input.decision, trimmedReason, input.actorId, resolvedAt],
+      );
+
+      let findingBefore: Record<string, unknown> | null = null;
+      let findingAfter: Record<string, unknown> | null = null;
+
+      if (input.decision === 'ACCEPTED') {
+        const prevFindingRes = await client.query(
+          `SELECT review_status, ta_decision, ta_deduction_centipoints, ta_reason
+           FROM constraint_findings
+           WHERE id = $1 AND submission_id = $2
+           FOR UPDATE`,
+          [findingId, submissionId],
+        );
+        const prev = prevFindingRes.rows[0];
+        if (prev) {
+          findingBefore = {
+            reviewStatus: String(prev.review_status),
+            taDecision: prev.ta_decision ? String(prev.ta_decision) : null,
+            taDeduction:
+              prev.ta_deduction_centipoints != null
+                ? Number(prev.ta_deduction_centipoints) / 100
+                : null,
+            taReason: prev.ta_reason ? String(prev.ta_reason) : null,
+          };
+        }
+
+        await client.query(
+          `UPDATE constraint_findings
+           SET review_status = 'DISMISSED_PASS',
+               ta_decision = 'PASS',
+               ta_deduction_centipoints = 0,
+               ta_reason = $2,
+               reviewed_by = $3,
+               reviewed_at = $4
+           WHERE id = $1 AND submission_id = $5`,
+          [findingId, trimmedReason, input.actorId, resolvedAt, submissionId],
+        );
+
+        findingAfter = {
+          reviewStatus: 'DISMISSED_PASS',
+          taDecision: 'PASS',
+          taDeduction: 0,
+          taReason: trimmedReason,
+        };
+      }
+
+      await client.query(
+        `INSERT INTO audit_logs (id, lab_id, submission_id, actor_id, action, before_state, after_state, reason)
+         VALUES ($1, $2, $3, $4, 'RESOLVE_GRADE_APPEAL', $5::jsonb, $6::jsonb, $7)`,
+        [
+          `aud_${randomUUID()}`,
+          input.labId,
+          submissionId,
+          input.actorId,
+          JSON.stringify({
+            appealId: input.appealId,
+            findingId,
+            status: beforeStatus,
+            finding: findingBefore,
+          }),
+          JSON.stringify({
+            appealId: input.appealId,
+            findingId,
+            status: input.decision,
+            resolvedBy: input.actorId,
+            resolvedAt,
+            finding: findingAfter,
+          }),
+          trimmedReason,
+        ],
+      );
+
+      await client.query('COMMIT');
+      return this.mapGradeAppealRow(updatedAppealRes.rows[0]);
     } catch (err) {
       try {
         await client.query('ROLLBACK');

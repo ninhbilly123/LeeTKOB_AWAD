@@ -12,8 +12,12 @@ import { LabsStore } from '../labs/labs.store';
 import {
   CheckerCompletionInput,
   ConstraintFindingRecord,
+  CreateGradeAppealInput,
+  GradeAppealRecord,
+  GradeAppealStatus,
   IdempotencyRecord,
   JudgeCompletionInput,
+  ResolveGradeAppealInput,
   Submission,
   SubmissionJob,
   SubmissionJobStage,
@@ -28,7 +32,8 @@ export interface InMemoryAuditLogEntry {
   labId: string;
   submissionId: string | null;
   actorId: string;
-  action: 'TA_REVIEW_FINDING' | 'PUBLISH_LAB_GRADES';
+  action:
+    'TA_REVIEW_FINDING' | 'PUBLISH_LAB_GRADES' | 'SUBMIT_GRADE_APPEAL' | 'RESOLVE_GRADE_APPEAL';
   beforeState: Record<string, unknown> | null;
   afterState: Record<string, unknown> | null;
   reason: string | null;
@@ -41,6 +46,7 @@ export class SubmissionStore {
   private readonly submissions = new Map<string, Submission>();
   private readonly testResults = new Map<string, SubmissionTestResult[]>();
   private readonly findings = new Map<string, ConstraintFindingRecord[]>();
+  private readonly appeals = new Map<string, GradeAppealRecord>();
   private readonly jobs = new Map<string, SubmissionJob>();
   private readonly idempotencyRecords = new Map<string, IdempotencyRecord<unknown>>();
   private readonly auditLogs: InMemoryAuditLogEntry[] = [];
@@ -59,6 +65,7 @@ export class SubmissionStore {
     this.submissions.clear();
     this.testResults.clear();
     this.findings.clear();
+    this.appeals.clear();
     this.jobs.clear();
     this.idempotencyRecords.clear();
     this.auditLogs.length = 0;
@@ -549,6 +556,230 @@ export class SubmissionStore {
     }
 
     return { labId, approvedCount: findingIds.length, findingIds };
+  }
+
+  // --- Grade Appeals (FAQ-13, FAQ-14) ---
+
+  async createGradeAppealAsync(input: CreateGradeAppealInput): Promise<GradeAppealRecord> {
+    if (this.usePostgres) {
+      return this.postgres!.createGradeAppeal(input);
+    }
+    const appealWindowMs = 7 * 24 * 60 * 60 * 1000;
+    const nowMs = input.nowMs ?? Date.now();
+    const lab = this.labsStore.getLab(input.labId);
+    if (!lab) {
+      throw problemException(
+        HttpStatus.NOT_FOUND,
+        `The requested lab '${input.labId}' does not exist.`,
+      );
+    }
+    if (!lab.isPublished || !lab.publishedAt) {
+      throw problemException(
+        HttpStatus.CONFLICT,
+        'Appeals can only be submitted after lab grades are published (FAQ-13).',
+        'lab-not-published',
+      );
+    }
+    if (nowMs > Date.parse(lab.publishedAt) + appealWindowMs) {
+      throw problemException(
+        HttpStatus.CONFLICT,
+        'The 7-day appeal window for this lab has expired (FAQ-13).',
+        'appeal-window-expired',
+      );
+    }
+
+    const sub = this.submissions.get(input.submissionId);
+    if (!sub || sub.labId !== input.labId) {
+      throw problemException(
+        HttpStatus.NOT_FOUND,
+        `Submission '${input.submissionId}' was not found in lab '${input.labId}'.`,
+      );
+    }
+    if (sub.studentId !== input.studentId) {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Students may only appeal deductions on their own submissions.',
+      );
+    }
+    if (!sub.isCounting || sub.overallVerdict !== 'AC' || sub.manualScore != null) {
+      throw problemException(
+        HttpStatus.CONFLICT,
+        'Only constraint deductions on counted AC submissions without manual scores can be appealed (FAQ-13).',
+        'appeal-not-eligible',
+      );
+    }
+
+    const finding = (this.findings.get(input.submissionId) ?? []).find(
+      (f) => f.id === input.findingId,
+    );
+    if (!finding) {
+      throw problemException(
+        HttpStatus.NOT_FOUND,
+        `Constraint finding '${input.findingId}' was not found for submission '${input.submissionId}'.`,
+      );
+    }
+    if (finding.reviewStatus !== 'APPROVED_VIOLATION' || finding.taDecision !== 'VIOLATION') {
+      throw problemException(
+        HttpStatus.CONFLICT,
+        'Only confirmed constraint deductions can be appealed (FAQ-13).',
+        'finding-not-deducted',
+      );
+    }
+
+    const duplicate = [...this.appeals.values()].find((a) => a.findingId === input.findingId);
+    if (duplicate) {
+      throw problemException(
+        HttpStatus.CONFLICT,
+        'An appeal has already been submitted for this deduction and cannot be reopened (FAQ-14).',
+        'appeal-already-exists',
+      );
+    }
+
+    const createdAt = new Date(nowMs).toISOString();
+    const record: GradeAppealRecord = {
+      id: `apl_${randomUUID()}`,
+      labId: input.labId,
+      submissionId: input.submissionId,
+      findingId: input.findingId,
+      studentId: input.studentId,
+      studentReason: input.reason.trim(),
+      status: 'PENDING',
+      taDecisionReason: null,
+      resolvedBy: null,
+      createdAt,
+      resolvedAt: null,
+    };
+    this.appeals.set(record.id, record);
+    this.auditLogs.push({
+      id: `aud_${randomUUID()}`,
+      labId: input.labId,
+      submissionId: input.submissionId,
+      actorId: input.studentId,
+      action: 'SUBMIT_GRADE_APPEAL',
+      beforeState: null,
+      afterState: {
+        appealId: record.id,
+        findingId: record.findingId,
+        status: 'PENDING',
+        createdAt,
+      },
+      reason: record.studentReason,
+      createdAt,
+    });
+    return { ...record };
+  }
+
+  async listGradeAppealsForSubmissionAsync(submissionId: string): Promise<GradeAppealRecord[]> {
+    if (this.usePostgres) {
+      return this.postgres!.listGradeAppealsForSubmission(submissionId);
+    }
+    return [...this.appeals.values()]
+      .filter((a) => a.submissionId === submissionId)
+      .sort((a, b) => compareDescTimestampId(a.createdAt, a.id, b.createdAt, b.id))
+      .map((a) => ({ ...a }));
+  }
+
+  async listGradeAppealsForLabAsync(
+    labId: string,
+    status?: GradeAppealStatus,
+  ): Promise<GradeAppealRecord[]> {
+    if (this.usePostgres) {
+      return this.postgres!.listGradeAppealsForLab(labId, status);
+    }
+    return [...this.appeals.values()]
+      .filter((a) => a.labId === labId && (!status || a.status === status))
+      .sort((a, b) => {
+        const aRank = a.status === 'PENDING' ? 0 : 1;
+        const bRank = b.status === 'PENDING' ? 0 : 1;
+        if (aRank !== bRank) return aRank - bRank;
+        return compareDescTimestampId(a.createdAt, a.id, b.createdAt, b.id);
+      })
+      .map((a) => ({ ...a }));
+  }
+
+  async resolveGradeAppealAsync(input: ResolveGradeAppealInput): Promise<GradeAppealRecord> {
+    if (this.usePostgres) {
+      return this.postgres!.resolveGradeAppeal(input);
+    }
+    const appeal = this.appeals.get(input.appealId);
+    if (!appeal || appeal.labId !== input.labId) {
+      throw problemException(
+        HttpStatus.NOT_FOUND,
+        `Grade appeal '${input.appealId}' was not found in lab '${input.labId}'.`,
+      );
+    }
+    if (appeal.status !== 'PENDING') {
+      throw problemException(
+        HttpStatus.CONFLICT,
+        `Grade appeal '${input.appealId}' has already been resolved (${appeal.status}) and cannot be re-decided (FAQ-14).`,
+        'appeal-already-resolved',
+      );
+    }
+
+    const nowMs = input.nowMs ?? Date.now();
+    const resolvedAt = new Date(nowMs).toISOString();
+    const trimmedReason = input.reason.trim();
+    const beforeStatus = appeal.status;
+
+    appeal.status = input.decision;
+    appeal.taDecisionReason = trimmedReason;
+    appeal.resolvedBy = input.actorId;
+    appeal.resolvedAt = resolvedAt;
+
+    let findingBefore: Record<string, unknown> | null = null;
+    let findingAfter: Record<string, unknown> | null = null;
+
+    if (input.decision === 'ACCEPTED') {
+      const target = (this.findings.get(appeal.submissionId) ?? []).find(
+        (f) => f.id === appeal.findingId,
+      );
+      if (target) {
+        findingBefore = {
+          reviewStatus: target.reviewStatus,
+          taDecision: target.taDecision,
+          taDeduction: target.taDeduction,
+          taReason: target.taReason,
+        };
+        target.reviewStatus = 'DISMISSED_PASS';
+        target.taDecision = 'PASS';
+        target.taDeduction = 0;
+        target.taReason = trimmedReason;
+        target.reviewedBy = input.actorId;
+        target.reviewedAt = resolvedAt;
+        findingAfter = {
+          reviewStatus: target.reviewStatus,
+          taDecision: target.taDecision,
+          taDeduction: target.taDeduction,
+          taReason: target.taReason,
+        };
+      }
+    }
+
+    this.auditLogs.push({
+      id: `aud_${randomUUID()}`,
+      labId: input.labId,
+      submissionId: appeal.submissionId,
+      actorId: input.actorId,
+      action: 'RESOLVE_GRADE_APPEAL',
+      beforeState: {
+        appealId: appeal.id,
+        findingId: appeal.findingId,
+        status: beforeStatus,
+        finding: findingBefore,
+      },
+      afterState: {
+        appealId: appeal.id,
+        findingId: appeal.findingId,
+        status: appeal.status,
+        resolvedBy: input.actorId,
+        resolvedAt,
+        finding: findingAfter,
+      },
+      reason: trimmedReason,
+      createdAt: resolvedAt,
+    });
+
+    return { ...appeal };
   }
 
   // --- Idempotency ---
