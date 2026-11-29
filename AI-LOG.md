@@ -991,3 +991,22 @@ Team Members:
 - **Validation**:
   - **4 Offline Quality Gates + 3 Builds:** `npm run lint` (PASSED), `npm run format:check` (PASSED), `npm run typecheck` (PASSED), `npm run test` (**248/248 passed**: Gateway 23 suites / 136 tests, Web 11 files / 38 tests, Judge 7 suites / 27 tests, Checker 47 tests), `npm run build` for `gateway`, `web`, and `judge` (PASSED).
   - **Live Docker Compose + Nginx + PostgreSQL 16 + Playwright (`http://127.0.0.1:8080`, `MODEL_OFF=0`):** Verified `nginx -t` syntax OK; verified IDOR `403` on SSE and unbuffered SSE streaming via Nginx (`snapshot` `JUDGING` at `t = 114ms`, `update` `COMPLETED`/`AC` `2/2` + `done` at `t = 4044ms`, `0` leaked code/findings); verified real Chrome student submit opened a single `GET /api/submissions/.../events => [200] OK` stream with zero polling fallback requests and updated live to `AC (2/2)` (`AC T1 7ms`, `AC T2 8ms`).
+
+
+---
+
+## 2026-11-29 — PA#3 Submission Handover Documentation, Rubric Audit & Packaging (`docs/pa3-submission-handover`)
+
+- **Tool**: Antigravity (Pre-submission rubric audit, offline Docker `MODEL_OFF=1` verification, handover docs & ZIP packaging).
+- **Asked for**: Complete the PA#3 milestone handover (`PA3.md`, `SELF_ASSESSMENT_REPORT.md`, README/task sync, `pa3` tag CI verification, and clean submission ZIP `23120244-23120285-23120314_95.zip`) after all PA#3 code PRs (#1–#49) merged to `main`.
+- **Kept**: Byte-identical official dev set (`leetkob-eval/`), committed real-model evidence (`docs/evidence/pa3-real-run/`), team cases (`leetkob-eval-team/`), historical `PA2.md`, zero edits to application or test code, and local-only untracked files (`docs/remaining-gaps.md`, `docs/rubric/PA2_rubric.md`) excluded from git and submission ZIP.
+- **Changed**:
+  - Created root `PA3.md` covering deployment status (honestly recording local Docker Compose only — no public URL hosted yet), all 5 seeded demo accounts (`admin`, `ta1`, `ta2`, `student1`, `student2`), Gemini API Free-tier cost controls & 80-submission arithmetic (`$0.00` actual / `~$0.011 USD` paid est.), `pa3` tag CI links (Quality Gate + 9-minimum Docker Sandbox Security Suite), Checker CLI + Docker `MODEL_OFF=1` commands, committed real-model dev-set run (`docs/evidence/pa3-real-run/`), `leetkob-eval-team/`, and honest backup-recording status.
+  - Replaced `SELF_ASSESSMENT_REPORT.md` with the 8-row PA#3 rubric self-assessment (**`95 / 100`** claimed: Criterion 1 honestly calibrated to `10/15` for local-only deployment without public URL/recording; Criteria 2–8 at `85/85` with concrete file/PR/commit/CI links) plus a clear *What we did not manage* section.
+  - Synced outdated PA#2 placeholder wording in `README.md` Sections 3, 5, and 6 to reflect PA#3 runtime reality (`0001`–`0004` migrations, real Gemini checker, standalone judge worker, sandbox, SSE) and checked off completed PA#3 tasks in `docs/task/pa3-team-tasks.md`.
+- **Rejected**: Fabricating a public deployment URL or screen-recording link, inflating Criterion 1 to `15/15` without a live public URL (which risks an Honesty Adjustment penalty), or including untracked local-only notes/`node_modules`/`.env` in the submission archive.
+- **Validation**:
+  - Verified dev-set SHA-256 integrity (`eval.mjs`: `C836EDD8713521BB...`, `labels.jsonl`: `262CDA7B0EF5612E...`) and `0` dev-set ID leaks in `checker/src/*.py`.
+  - Re-scored `docs/evidence/pa3-real-run/predictions.jsonl` via unmodified `leetkob-eval/eval.mjs` (`PASS`, `exit 0`, `0` wrongful, `100.0%` recall `37/37`, `1.0%` unsure `1/102`, `38/39` `OK` calls with real provider `requestId`s).
+  - Built `leetkob-checker` Docker image and ran `docker run --rm --network none --memory 512m --pids-limit 64 -e MODEL_OFF=1` on both `leetkob-eval/` (`exit 1`, `0` wrongful, `55/55` ban-list pairs decided) and `leetkob-eval-team/` (`exit 1`, `0` wrongful, `8/8` ban-list pairs decided) — caught & fixed Windows PowerShell UTF-8 BOM on redirected stdout during local validation.
+  - Verified all 4 canonical offline quality gates (`npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run test` — `248/248` passed).
