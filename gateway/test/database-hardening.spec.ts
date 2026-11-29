@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { loadGatewayConfig } from '../src/common/config';
 import { centipointsToPoints, pointsToCentipoints } from '../src/persistence/mappers';
 import {
+  LATEST_MIGRATION_VERSION,
   listMigrationPairs,
   REQUIRED_MIGRATION_VERSION,
   rollbackLastMigration,
@@ -164,13 +165,17 @@ describe('Database Hardening: Migrations, Config, Centipoints & Worker Outbox', 
       };
 
       const firstRun = await runMigrationsUp(pool);
-      expect(firstRun).toEqual([REQUIRED_MIGRATION_VERSION]);
+      expect(firstRun).toEqual([REQUIRED_MIGRATION_VERSION, LATEST_MIGRATION_VERSION]);
 
       const secondRun = await runMigrationsUp(pool);
       expect(secondRun).toEqual([]);
 
-      const rolledBack = await rollbackLastMigration(pool);
-      expect(rolledBack).toBe(REQUIRED_MIGRATION_VERSION);
+      const rolledBackLatest = await rollbackLastMigration(pool);
+      expect(rolledBackLatest).toBe(LATEST_MIGRATION_VERSION);
+      expect(appliedVersions).toEqual([REQUIRED_MIGRATION_VERSION]);
+
+      const rolledBackInitial = await rollbackLastMigration(pool);
+      expect(rolledBackInitial).toBe(REQUIRED_MIGRATION_VERSION);
       expect(appliedVersions).toEqual([]);
     });
 

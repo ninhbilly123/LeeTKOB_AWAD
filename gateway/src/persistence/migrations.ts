@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import type { PgPoolLike } from './pg.types';
 
 export const REQUIRED_MIGRATION_VERSION = '0001_init_pa3_schema';
+export const LATEST_MIGRATION_VERSION = '0002_harden_schema_and_indexes';
 
 export interface MigrationPair {
   version: string;
@@ -135,24 +136,30 @@ export async function rollbackLastMigration(
 
 export async function assertMigrationsApplied(
   pool: PgPoolLike,
-  requiredVersion: string = REQUIRED_MIGRATION_VERSION,
+  requiredVersion?: string,
 ): Promise<void> {
-  try {
-    const res = await pool.query<{ version: string }>(
-      'SELECT version FROM schema_migrations WHERE version = $1',
-      [requiredVersion],
-    );
-    if (res.rows.length === 0) {
+  const versionsToCheck = requiredVersion
+    ? [requiredVersion]
+    : [REQUIRED_MIGRATION_VERSION, LATEST_MIGRATION_VERSION];
+
+  for (const version of versionsToCheck) {
+    try {
+      const res = await pool.query<{ version: string }>(
+        'SELECT version FROM schema_migrations WHERE version = $1',
+        [version],
+      );
+      if (res.rows.length === 0) {
+        throw new Error(
+          `Database schema migration '${version}' has not been applied. Run 'npm run db:migrate --workspace=gateway' before starting Gateway.`,
+        );
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('schema_migrations')) {
+        throw err;
+      }
       throw new Error(
-        `Database schema migration '${requiredVersion}' has not been applied. Run 'npm run db:migrate --workspace=gateway' before starting Gateway.`,
+        `Database migration verification failed for '${version}'. Ensure Postgres is reachable and run 'npm run db:migrate --workspace=gateway'. Cause: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
-  } catch (err) {
-    if (err instanceof Error && err.message.includes('schema_migrations')) {
-      throw err;
-    }
-    throw new Error(
-      `Database migration verification failed for '${requiredVersion}'. Ensure Postgres is reachable and run 'npm run db:migrate --workspace=gateway'. Cause: ${err instanceof Error ? err.message : String(err)}`,
-    );
   }
 }
