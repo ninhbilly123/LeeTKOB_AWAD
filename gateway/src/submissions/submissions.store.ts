@@ -58,6 +58,7 @@ export class SubmissionStore {
   private readonly idempotencyRecords = new Map<string, IdempotencyRecord<unknown>>();
   private readonly auditLogs: InMemoryAuditLogEntry[] = [];
   private readonly localUpdateListeners = new Set<(submissionId: string) => void>();
+  private randomIndexFn: (maxExclusive: number) => number = randomInt;
 
   constructor(
     private readonly labsStore: LabsStore,
@@ -90,6 +91,26 @@ export class SubmissionStore {
     this.jobs.clear();
     this.idempotencyRecords.clear();
     this.auditLogs.length = 0;
+    this.randomIndexFn = randomInt;
+  }
+
+  /**
+   * Configures a deterministic PRNG (Mulberry32) for in-memory 10% pass sampling tests (PA#4 Criterion 4).
+   * Pass `undefined` to restore Node crypto.randomInt.
+   */
+  setPassSamplingSeed(seed?: number): void {
+    if (seed === undefined) {
+      this.randomIndexFn = randomInt;
+      return;
+    }
+    let state = seed >>> 0;
+    this.randomIndexFn = (maxExclusive: number): number => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      const unit = ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      return Math.floor(unit * maxExclusive);
+    };
   }
 
   getAuditLogs(): InMemoryAuditLogEntry[] {
@@ -100,6 +121,10 @@ export class SubmissionStore {
 
   saveSubmission(submission: Submission): void {
     this.submissions.set(submission.id, submission);
+  }
+
+  seedFindingsForTest(submissionId: string, records: ConstraintFindingRecord[]): void {
+    this.findings.set(submissionId, records);
   }
 
   getSubmission(id: string): Submission | undefined {
@@ -339,7 +364,7 @@ export class SubmissionStore {
     return 'RETRYING';
   }
 
-  private rebalanceLabPassSampleInMemory(labId: string): void {
+  rebalanceLabPassSampleInMemory(labId: string): void {
     const countingSubs = [...this.submissions.values()].filter(
       (s) => s.labId === labId && s.isCounting && s.overallVerdict === 'AC',
     );
@@ -354,7 +379,7 @@ export class SubmissionStore {
     // Fisher-Yates random shuffle among unsampled pass findings (FAQ-10)
     const unsampled = allPassFindings.filter((f) => !f.isSampledPass);
     for (let i = unsampled.length - 1; i > 0; i -= 1) {
-      const j = randomInt(i + 1);
+      const j = this.randomIndexFn(i + 1);
       [unsampled[i], unsampled[j]] = [unsampled[j], unsampled[i]];
     }
     for (const pf of unsampled) {
