@@ -1047,3 +1047,19 @@ Team Members:
     3. `gateway/src/persistence/postgres.store.ts` & `gateway/src/submissions/submissions.store.ts` (`rebalanceLabPassSample`) sample incrementally on arrival, biasing selection 100% toward the first `pass` submission instead of a seeded uniform server-side 10% draw with a fixed-seed test (`PA4_rubric.md` §4).
 - **Rejected**: Leaving generic high-level task descriptions without inspecting `guardrails.py`, `postgres.store.ts`, `llm_client.py`, and `.github/workflows/ci.yml` first, which would have missed the three subtle rubric mismatches above.
 - **Validation**: Verified `0` broken local Markdown links in `docs/task/pa4-team-tasks.md` and ran `npm run lint` + `npm run format:check` before opening the PR.
+
+---
+
+## 2026-12-01 — PA#4 Seeded `HMAC-SHA256` 10% Pass Sampling, Migration `0005` & Human Gate Contract Tests (`feat/pa4-seeded-pass-sample-and-human-gate`)
+
+- **Tool**: Antigravity (Contract First authoring, PostgreSQL expand-migrate-contract SQL migration, NestJS/Supertest contract testing, Docker Compose local PostgreSQL verification).
+- **Asked for**: Complete PA#4 Task `D2` (`pa4-team-tasks.md`): eliminate first-submission bias in 10% `pass` review sampling across both PostgreSQL and in-memory stores using a per-lab server `sampleSeed` + `HMAC-SHA256`, verify `COST_CAP_EXCEEDED` visibility to TAs, and add `gateway/test/pa4-human-gate.contract.spec.ts`.
+- **Kept**: Zero weakening of existing tests, `sampleSeed` never exposed to students, preserved `taDecision !== null` reviews during rebalancing, strict `409`/`403` RFC 9457 refusals on `POST /labs/:labId/publish`, and `guide/` kept untracked/local-only.
+- **Changed**:
+  - **Contract & Migration (`docs/contract/reviews-and-results.md`, `gateway/migrations/0005_add_lab_sample_seed.{up,down}.sql`, `gateway/src/persistence/migrations.ts`):** Documented seeded `HMAC-SHA256(sampleSeed, findingId)` sampling, added `labs.sample_seed` (`NOT NULL`, non-empty `CHECK`) with safe backfill, and updated `LATEST_MIGRATION_VERSION` to `0005_add_lab_sample_seed`.
+  - **Uniform Seeded Sampling (`gateway/src/submissions/pass-sampling.ts`, `submissions.store.ts`, `postgres.store.ts`):** Extracted shared `computeSeededPassSampleUpdates` ranking unreviewed counting `AC` `pass` findings uniformly by `HMAC-SHA256(sampleSeed, findingId)` and toggling top `ceil(0.10 * total_pass)`, eliminating sequential first-submission bias.
+  - **Tests (`gateway/test/pa4-human-gate.contract.spec.ts`, `gateway/test/database-hardening.spec.ts`):** Added 3 contract tests covering sequential 20-submission fixed-seed sampling (`pa4-fixed-seed-2026`), direct `POST /labs/:labId/publish` refusals (`409` TA pending, `403` student, `403` other-class TA), Guardrail 5 score isolation, pre-publish redaction, and `COST_CAP_EXCEEDED` TA surface; updated migration/rebalance assertions in `database-hardening.spec.ts`.
+- **Rejected**: Keeping incremental `ORDER BY RANDOM() LIMIT deficit` sampling (which always sampled the first `pass` submission 100% of the time and violated PA#4 Criterion 4 *"not the first ones"*).
+- **Validation**:
+  - **4 Offline Quality Gates:** `npm run lint` (PASSED), `npm run format:check` (PASSED), `npm run typecheck` (PASSED), `npm run test` (**PASSED**: Gateway 24/24 suites, Web 11/11 files / 38 tests, Judge 7/7 suites / 27 tests, Checker 47/47 tests).
+  - **Local Docker Compose (`gateway-migrate` + `gateway`):** Verified `0005_add_lab_sample_seed.up.sql` applied cleanly (`Exited 0`) against local PostgreSQL 16 and `gateway` started cleanly.
