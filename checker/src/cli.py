@@ -11,7 +11,12 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TextIO
 
-from src.llm_client import DEFAULT_GEMINI_MODEL, DEFAULT_TIMEOUT_SECONDS, LlmTransport
+from src.llm_client import (
+    DEFAULT_GEMINI_MODEL,
+    DEFAULT_TIMEOUT_SECONDS,
+    GeminiHttpTransport,
+    LlmTransport,
+)
 from src.models import ConstraintInput
 from src.semantic_checker import check_submission
 
@@ -63,6 +68,10 @@ def run_dataset(
 
     cpp_files = sorted(solutions_dir.glob("*/*.cpp"))
     problem_cache: dict[str, tuple[str, list[ConstraintInput]]] = {}
+    # Share one transport instance across the dataset so CHECKER_MIN_INTERVAL_MS pacing persists.
+    shared_transport: LlmTransport | None = (
+        transport if transport is not None else (None if model_off else GeminiHttpTransport())
+    )
 
     prediction_lines: list[str] = []
     call_log_lines: list[str] = []
@@ -84,7 +93,7 @@ def run_dataset(
             statement=statement,
             source_code=source_code,
             constraints=constraints,
-            transport=transport,
+            transport=shared_transport,
             model=model,
             timeout_seconds=timeout_seconds,
             model_off=model_off,

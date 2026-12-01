@@ -4,17 +4,24 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import threading
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any, Protocol
 
 DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite-preview"
-DEFAULT_TIMEOUT_SECONDS = 20.0
-DEFAULT_MAX_TRANSIENT_RETRIES = 2
+DEFAULT_GEMINI_HOST = "generativelanguage.googleapis.com"
+DEFAULT_TIMEOUT_SECONDS = 30.0
+DEFAULT_MAX_TRANSIENT_RETRIES = 3
+DEFAULT_MIN_INTERVAL_MS = 3000
 _RETRYABLE_HTTP_CODES = frozenset({429, 502, 503, 504})
+_RETRY_DELAY_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*(ms|s)$", re.IGNORECASE)
 
 # Reference paid-tier USD rates per 1M tokens for cost estimation (free-tier actual spend is $0).
 _ESTIMATED_RATES_PER_1M: dict[str, tuple[float, float]] = {
@@ -61,11 +68,68 @@ def _parse_retry_after_seconds(headers: Any) -> float | None:
     raw = headers.get("Retry-After") or headers.get("retry-after")
     if raw is None:
         return None
+    text = str(raw).strip()
     try:
-        parsed = float(str(raw).strip())
+        parsed = float(text)
         return parsed if parsed >= 0 else None
     except ValueError:
+        pass
+    try:
+        target = parsedate_to_datetime(text)
+    except (TypeError, ValueError):
         return None
+    if target.tzinfo is None:
+        target = target.replace(tzinfo=UTC)
+    delta = (target - datetime.now(UTC)).total_seconds()
+    return max(0.0, delta)
+
+
+def _find_retry_delay_value(node: Any) -> str | None:
+    if isinstance(node, dict):
+        if isinstance(node.get("retryDelay"), str):
+            return str(node["retryDelay"])
+        for value in node.values():
+            found = _find_retry_delay_value(value)
+            if found is not None:
+                return found
+    elif isinstance(node, list):
+        for item in node:
+            found = _find_retry_delay_value(item)
+            if found is not None:
+                return found
+    return None
+
+
+def _parse_retry_delay_seconds(raw_body: str) -> float | None:
+    """Extract RetryInfo.retryDelay (e.g. '4.5s' or '1500ms') from Gemini JSON error body."""
+    if not raw_body.strip():
+        return None
+    try:
+        parsed = json.loads(raw_body)
+    except json.JSONDecodeError:
+        return None
+    raw_delay = _find_retry_delay_value(parsed)
+    if raw_delay is None:
+        return None
+    match = _RETRY_DELAY_RE.match(raw_delay.strip())
+    if not match:
+        return None
+    value = float(match.group(1))
+    unit = match.group(2).lower()
+    seconds = value / 1000.0 if unit == "ms" else value
+    return seconds if seconds >= 0 else None
+
+
+def _resolve_min_interval_ms(explicit: int | None) -> int:
+    if explicit is not None:
+        return max(0, explicit)
+    raw = os.environ.get("CHECKER_MIN_INTERVAL_MS", "").strip()
+    if not raw:
+        return DEFAULT_MIN_INTERVAL_MS
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return DEFAULT_MIN_INTERVAL_MS
 
 
 class GeminiHttpTransport:
@@ -77,19 +141,47 @@ class GeminiHttpTransport:
         base_url: str | None = None,
         *,
         max_transient_retries: int = DEFAULT_MAX_TRANSIENT_RETRIES,
+        min_interval_ms: int | None = None,
         opener: Callable[[urllib.request.Request, float], Any] | None = None,
         sleep_fn: Callable[[float], None] = time.sleep,
+        time_fn: Callable[[], float] = time.monotonic,
     ) -> None:
         self._api_key = api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")
         self._base_url = (
             base_url
-            or os.environ.get(
-                "GEMINI_API_BASE_URL", "https://generativelanguage.googleapis.com/v1beta"
-            )
+            or os.environ.get("GEMINI_API_BASE_URL", f"https://{DEFAULT_GEMINI_HOST}/v1beta")
         ).rstrip("/")
         self._max_transient_retries = max(0, max_transient_retries)
+        self._min_interval_seconds = _resolve_min_interval_ms(min_interval_ms) / 1000.0
         self._opener = opener
         self._sleep_fn = sleep_fn
+        self._time_fn = time_fn
+        self._pacing_lock = threading.Lock()
+        self._next_allowed_at: float | None = None
+
+    def _wait_for_pacing_slot(self, deadline: float) -> None:
+        if self._min_interval_seconds <= 0:
+            return
+        sleep_seconds = 0.0
+        with self._pacing_lock:
+            now = self._time_fn()
+            if self._next_allowed_at is None or now >= self._next_allowed_at:
+                self._next_allowed_at = now + self._min_interval_seconds
+            else:
+                sleep_seconds = self._next_allowed_at - now
+                if now + sleep_seconds >= deadline - 0.05:
+                    raise TimeoutError("Gemini request exceeded total timeout budget while pacing")
+                self._next_allowed_at = self._next_allowed_at + self._min_interval_seconds
+        if sleep_seconds > 0:
+            self._sleep_fn(sleep_seconds)
+
+    def _bump_pacing_after_retry(self, delay_seconds: float) -> None:
+        if self._min_interval_seconds <= 0:
+            return
+        with self._pacing_lock:
+            target = self._time_fn() + max(delay_seconds, self._min_interval_seconds)
+            if self._next_allowed_at is None or target > self._next_allowed_at:
+                self._next_allowed_at = target
 
     def _open_request(self, req: urllib.request.Request, timeout_seconds: float) -> Any:
         if self._opener is not None:
@@ -110,13 +202,15 @@ class GeminiHttpTransport:
         }
         body_bytes = json.dumps(payload).encode("utf-8")
 
-        started = time.monotonic()
+        started = self._time_fn()
         deadline = started + max(0.05, timeout_seconds)
         raw_bytes = b""
         resp_headers: dict[str, str] = {}
 
+        self._wait_for_pacing_slot(deadline)
+
         for attempt in range(self._max_transient_retries + 1):
-            remaining = deadline - time.monotonic()
+            remaining = deadline - self._time_fn()
             if remaining <= 0.05:
                 raise TimeoutError("Gemini request exceeded total timeout budget")
 
@@ -136,12 +230,25 @@ class GeminiHttpTransport:
                     resp_headers = {k.lower(): v for k, v in resp.headers.items()}
                 break
             except urllib.error.HTTPError as exc:
-                detail = exc.read().decode("utf-8", errors="replace")[:300]
+                raw_error_body = exc.read(8192).decode("utf-8", errors="replace")
+                detail = raw_error_body[:300]
                 if exc.code in _RETRYABLE_HTTP_CODES and attempt < self._max_transient_retries:
                     retry_after = _parse_retry_after_seconds(exc.headers)
-                    backoff = float(1 << attempt) if retry_after is None else retry_after
-                    remaining_after_err = deadline - time.monotonic()
+                    retry_delay = _parse_retry_delay_seconds(raw_error_body)
+                    if retry_after is not None and retry_delay is not None:
+                        backoff = max(retry_after, retry_delay)
+                    elif retry_after is not None:
+                        backoff = retry_after
+                    elif retry_delay is not None:
+                        backoff = retry_delay
+                    elif exc.code == 429:
+                        backoff = float(2 * (1 << attempt))
+                    else:
+                        backoff = float(1 << attempt)
+
+                    remaining_after_err = deadline - self._time_fn()
                     if remaining_after_err > backoff + 0.25:
+                        self._bump_pacing_after_retry(backoff)
                         self._sleep_fn(backoff)
                         continue
                 raise RuntimeError(f"Gemini HTTP {exc.code}: {detail}") from exc
@@ -150,7 +257,7 @@ class GeminiHttpTransport:
                     raise TimeoutError("Gemini request timed out") from exc
                 raise RuntimeError(f"Gemini network error: {exc.reason}") from exc
 
-        latency_ms = int((time.monotonic() - started) * 1000)
+        latency_ms = int((self._time_fn() - started) * 1000)
         parsed = json.loads(raw_bytes.decode("utf-8"))
 
         candidates = parsed.get("candidates") or []

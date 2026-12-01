@@ -1,0 +1,206 @@
+"""Offline tests for GeminiHttpTransport 429 retryDelay, pacing, and HTTPS_PROXY."""
+
+from __future__ import annotations
+
+import io
+import json
+import socket
+import threading
+import urllib.error
+import urllib.request
+from email.message import Message
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from src.cli import main
+from src.llm_client import (
+    DEFAULT_GEMINI_HOST,
+    GeminiHttpTransport,
+    _parse_retry_delay_seconds,
+)
+
+
+class _FakeOkResponse:
+    def __init__(self, body: dict[str, Any]) -> None:
+        self._raw = json.dumps(body).encode("utf-8")
+        self.headers = {"x-goog-request-id": "req_429_ok"}
+
+    def read(self) -> bytes:
+        return self._raw
+
+    def __enter__(self) -> _FakeOkResponse:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+
+def _ok_body() -> dict[str, Any]:
+    return {
+        "responseId": "req_429_ok",
+        "modelVersion": "gemini-3.1-flash-lite-preview",
+        "candidates": [{"content": {"parts": [{"text": '{"results":[]}'}]}}],
+        "usageMetadata": {"promptTokenCount": 25, "candidatesTokenCount": 8},
+    }
+
+
+def test_parse_retry_delay_seconds_handles_seconds_and_milliseconds() -> None:
+    """Gemini RetryInfo JSON payloads parse cleanly into float seconds."""
+    sec_body = json.dumps(
+        {
+            "error": {
+                "code": 429,
+                "details": [
+                    {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "4.5s"}
+                ],
+            }
+        }
+    )
+    ms_body = json.dumps({"error": {"details": [{"retryDelay": "1500ms"}]}})
+    assert _parse_retry_delay_seconds(sec_body) == pytest.approx(4.5)
+    assert _parse_retry_delay_seconds(ms_body) == pytest.approx(1.5)
+    assert _parse_retry_delay_seconds("not-json") is None
+
+
+def test_gemini_transport_uses_json_retry_delay_and_exponential_429_backoff() -> None:
+    """HTTP 429 honors Gemini JSON retryDelay (or Retry-After) and falls back to 2s/4s."""
+    sleeps: list[float] = []
+    attempts = 0
+    seen_urls: list[str] = []
+
+    def fake_opener(req: urllib.request.Request, timeout: float) -> _FakeOkResponse:
+        nonlocal attempts
+        attempts += 1
+        seen_urls.append(req.full_url)
+        if attempts == 1:
+            hdrs = Message()
+            hdrs["Retry-After"] = "0.2"
+            err_body = json.dumps(
+                {
+                    "error": {
+                        "code": 429,
+                        "status": "RESOURCE_EXHAUSTED",
+                        "details": [{"retryDelay": "0.45s"}],
+                    }
+                }
+            ).encode("utf-8")
+            raise urllib.error.HTTPError(
+                req.full_url, 429, "Too Many Requests", hdrs, io.BytesIO(err_body)
+            )
+        if attempts == 2:
+            # No Retry-After and no retryDelay -> exponential 429 backoff on attempt=1 -> 4.0s
+            raise urllib.error.HTTPError(
+                req.full_url, 429, "Too Many Requests", Message(), io.BytesIO(b"rate limit")
+            )
+        return _FakeOkResponse(_ok_body())
+
+    transport = GeminiHttpTransport(
+        api_key="offline-test-key",
+        opener=fake_opener,
+        sleep_fn=sleeps.append,
+        min_interval_ms=0,
+        max_transient_retries=3,
+    )
+    resp = transport.generate("prompt", "gemini-3.1-flash-lite-preview", timeout_seconds=20.0)
+    assert attempts == 3
+    assert sleeps == [0.45, 4.0]
+    assert resp.request_id == "req_429_ok"
+    assert all(url.startswith(f"https://{DEFAULT_GEMINI_HOST}/v1beta/models/") for url in seen_urls)
+
+
+def test_gemini_transport_pacing_respects_checker_min_interval_ms(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CHECKER_MIN_INTERVAL_MS paces consecutive requests without double-sleeping."""
+    monkeypatch.setenv("CHECKER_MIN_INTERVAL_MS", "2500")
+    now = 100.0
+    sleeps: list[float] = []
+
+    def fake_time() -> float:
+        return now
+
+    def fake_sleep(seconds: float) -> None:
+        nonlocal now
+        sleeps.append(round(seconds, 3))
+        now += seconds
+
+    def fake_opener(req: urllib.request.Request, timeout: float) -> _FakeOkResponse:
+        return _FakeOkResponse(_ok_body())
+
+    transport = GeminiHttpTransport(
+        api_key="offline-test-key",
+        opener=fake_opener,
+        sleep_fn=fake_sleep,
+        time_fn=fake_time,
+    )
+    transport.generate("p1", "gemini-3.1-flash-lite-preview", timeout_seconds=20.0)
+    # 1.0s elapsed naturally -> should sleep remaining 1.5s
+    now += 1.0
+    transport.generate("p2", "gemini-3.1-flash-lite-preview", timeout_seconds=20.0)
+    # 3.0s elapsed already (>= 2.5s) -> should sleep 0s
+    now += 3.0
+    transport.generate("p3", "gemini-3.1-flash-lite-preview", timeout_seconds=20.0)
+
+    assert sleeps == [1.5]
+
+
+def test_gemini_transport_honors_https_proxy_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """urllib.request.urlopen honors HTTPS_PROXY and requests CONNECT to generativelanguage host."""
+    captured_connect: list[str] = []
+    server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server_sock.bind(("127.0.0.1", 0))
+    server_sock.listen(1)
+    proxy_port = server_sock.getsockname()[1]
+
+    def _accept_once() -> None:
+        conn, _ = server_sock.accept()
+        with conn:
+            data = conn.recv(1024).decode("ascii", errors="replace")
+            captured_connect.append(data.splitlines()[0] if data else "")
+            conn.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+
+    thread = threading.Thread(target=_accept_once, daemon=True)
+    thread.start()
+    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{proxy_port}")
+    monkeypatch.setenv("https_proxy", f"http://127.0.0.1:{proxy_port}")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.setattr(urllib.request, "_opener", None)
+
+    transport = GeminiHttpTransport(
+        api_key="offline-test-key",
+        min_interval_ms=0,
+        max_transient_retries=0,
+    )
+    try:
+        with pytest.raises(RuntimeError):
+            transport.generate("prompt", "gemini-3.1-flash-lite-preview", timeout_seconds=3.0)
+    finally:
+        thread.join(timeout=2.0)
+        server_sock.close()
+
+    assert captured_connect
+    assert f"CONNECT {DEFAULT_GEMINI_HOST}:443" in captured_connect[0]
+
+
+def test_cli_emits_valid_jsonl_when_api_key_missing_offline(tmp_path: Path) -> None:
+    """Missing key degrades semantic pairs to unsure/PROVIDER_ERROR without corrupting JSONL."""
+    dataset = tmp_path / "ds"
+    prob = dataset / "problems" / "p1"
+    sol = dataset / "solutions" / "p1"
+    prob.mkdir(parents=True)
+    sol.mkdir(parents=True)
+    (prob / "statement.md").write_text("# P1\nImplement merge sort.\n", encoding="utf-8")
+    (prob / "constraints.json").write_text(
+        json.dumps([{"id": "C1", "text": "Use merge sort."}]), encoding="utf-8"
+    )
+    (sol / "s01.cpp").write_text("int main() { return 0; }\n", encoding="utf-8")
+    out_file = tmp_path / "preds.jsonl"
+
+    code = main(["--data", str(dataset), "--output", str(out_file)], env={})
+    assert code == 0
+    rows = [json.loads(line) for line in out_file.read_text(encoding="utf-8").splitlines() if line]
+    assert len(rows) == 1
+    assert rows[0]["verdict"] == "unsure"
