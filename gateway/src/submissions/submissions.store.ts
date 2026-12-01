@@ -1,5 +1,5 @@
 import { HttpStatus, Injectable, Optional } from '@nestjs/common';
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { AuthStore } from '../auth/auth.store';
 import { problemException } from '../common/http-problems';
 import { compareDescTimestampId, isAfterDescKeyset, KeysetCursor } from '../common/pagination';
@@ -9,6 +9,7 @@ import {
   buildSubmissionJob,
 } from '../persistence/postgres.store';
 import { LabsStore } from '../labs/labs.store';
+import { computeSeededPassSampleUpdates, generateLabSampleSeed } from './pass-sampling';
 import {
   CheckerCompletionInput,
   ConstraintFindingRecord,
@@ -58,7 +59,8 @@ export class SubmissionStore {
   private readonly idempotencyRecords = new Map<string, IdempotencyRecord<unknown>>();
   private readonly auditLogs: InMemoryAuditLogEntry[] = [];
   private readonly localUpdateListeners = new Set<(submissionId: string) => void>();
-  private randomIndexFn: (maxExclusive: number) => number = randomInt;
+  private readonly labSampleSeeds = new Map<string, string>();
+  private overrideSampleSeed?: string;
 
   constructor(
     private readonly labsStore: LabsStore,
@@ -91,26 +93,34 @@ export class SubmissionStore {
     this.jobs.clear();
     this.idempotencyRecords.clear();
     this.auditLogs.length = 0;
-    this.randomIndexFn = randomInt;
+    this.labSampleSeeds.clear();
+    this.overrideSampleSeed = undefined;
+  }
+
+  private getOrCreateLabSampleSeed(labId: string): string {
+    const existing = this.labSampleSeeds.get(labId);
+    if (existing) {
+      return existing;
+    }
+    const created = generateLabSampleSeed();
+    this.labSampleSeeds.set(labId, created);
+    return created;
   }
 
   /**
-   * Configures a deterministic PRNG (Mulberry32) for in-memory 10% pass sampling tests (PA#4 Criterion 4).
-   * Pass `undefined` to restore Node crypto.randomInt.
+   * Configures a deterministic sample seed for 10% pass sampling tests (PA#4 Criterion 4).
+   * Pass `undefined` to restore per-lab server-generated random seeds.
    */
-  setPassSamplingSeed(seed?: number): void {
-    if (seed === undefined) {
-      this.randomIndexFn = randomInt;
+  setPassSamplingSeed(seed?: number | string): void {
+    this.overrideSampleSeed = seed === undefined ? undefined : String(seed);
+  }
+
+  async setLabSampleSeedAsync(labId: string, sampleSeed: string): Promise<void> {
+    if (this.usePostgres) {
+      await this.postgres!.setLabSampleSeed(labId, sampleSeed);
       return;
     }
-    let state = seed >>> 0;
-    this.randomIndexFn = (maxExclusive: number): number => {
-      state = (state + 0x6d2b79f5) >>> 0;
-      let t = Math.imul(state ^ (state >>> 15), 1 | state);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      const unit = ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-      return Math.floor(unit * maxExclusive);
-    };
+    this.labSampleSeeds.set(labId, sampleSeed);
   }
 
   getAuditLogs(): InMemoryAuditLogEntry[] {
@@ -371,24 +381,18 @@ export class SubmissionStore {
     const allPassFindings = countingSubs.flatMap((s) =>
       (this.findings.get(s.id) ?? []).filter((f) => f.verdict === 'pass'),
     );
-    const requiredSampled = Math.ceil(0.1 * allPassFindings.length);
-    let currentSampled = allPassFindings.filter((f) => f.isSampledPass).length;
-    if (currentSampled >= requiredSampled) {
+    const sampleSeed = this.overrideSampleSeed ?? this.getOrCreateLabSampleSeed(labId);
+    const updates = computeSeededPassSampleUpdates(allPassFindings, sampleSeed);
+    if (updates.length === 0) {
       return;
     }
-    // Fisher-Yates random shuffle among unsampled pass findings (FAQ-10)
-    const unsampled = allPassFindings.filter((f) => !f.isSampledPass);
-    for (let i = unsampled.length - 1; i > 0; i -= 1) {
-      const j = this.randomIndexFn(i + 1);
-      [unsampled[i], unsampled[j]] = [unsampled[j], unsampled[i]];
-    }
-    for (const pf of unsampled) {
-      if (currentSampled >= requiredSampled) break;
-      pf.isSampledPass = true;
-      if (pf.reviewStatus === 'NOT_QUEUED') {
-        pf.reviewStatus = 'PENDING_REVIEW';
+    const byId = new Map(allPassFindings.map((f) => [f.id, f]));
+    for (const upd of updates) {
+      const finding = byId.get(upd.id);
+      if (finding) {
+        finding.isSampledPass = upd.isSampledPass;
+        finding.reviewStatus = upd.reviewStatus;
       }
-      currentSampled += 1;
     }
   }
 
