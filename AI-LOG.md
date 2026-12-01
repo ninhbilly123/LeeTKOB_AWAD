@@ -1027,3 +1027,18 @@ Team Members:
     3. `gateway/src/persistence/postgres.store.ts` & `gateway/src/submissions/submissions.store.ts` (`rebalanceLabPassSample`) sample incrementally on arrival, biasing selection 100% toward the first `pass` submission instead of a seeded uniform server-side 10% draw with a fixed-seed test (`PA4_rubric.md` §4).
 - **Rejected**: Leaving generic high-level task descriptions without inspecting `guardrails.py`, `postgres.store.ts`, `llm_client.py`, and `.github/workflows/ci.yml` first, which would have missed the three subtle rubric mismatches above.
 - **Validation**: Verified `0` broken local Markdown links in `docs/task/pa4-team-tasks.md` and ran `npm run lint` + `npm run format:check` before opening the PR.
+
+---
+
+## 2026-12-01 — Harden Held-Out HTTP 429 Pacing, Proxy Verification & `marking.env` Ignore (`K2`, `feat/pa4-heldout-pacing`)
+
+- **Tool**: Antigravity.
+- **Asked for**: Harden `checker/src/llm_client.py` and `checker/src/cli.py` for the PA#4 held-out run under restricted `HTTPS_PROXY` containers without manual `--delay-ms`, ignore `marking.env` in `.gitignore`, and document the outbound model host in `README.md`.
+- **Kept**: Zero new Python dependencies, strict `urllib.request.urlopen` usage (automatically respects `HTTPS_PROXY`/`HTTP_PROXY`), `GEMINI_API_KEY` read solely from environment, and byte-identical `leetkob-eval/` and `leetkob-eval-team/`.
+- **Changed**:
+  - **`checker/src/llm_client.py`:** Raised `DEFAULT_TIMEOUT_SECONDS` to `30.0` and `DEFAULT_MAX_TRANSIENT_RETRIES` to `3`; added `_parse_retry_delay_seconds` for Gemini JSON `RetryInfo.retryDelay` hints alongside numeric/HTTP-date `Retry-After` headers and `2s`/`4s`/`8s` fallback backoff for `HTTP 429`; added thread-safe `CHECKER_MIN_INTERVAL_MS` (default `3000` ms) request pacing; extracted `DEFAULT_GEMINI_HOST = "generativelanguage.googleapis.com"`.
+  - **`checker/src/cli.py`:** Reused one shared `GeminiHttpTransport` across `run_dataset` so `CHECKER_MIN_INTERVAL_MS` pacing persists across all files when `--delay-ms` is omitted.
+  - **`checker/tests/test_llm_client.py`:** Added 5 offline tests covering `RetryInfo.retryDelay` parsing, `HTTP 429` retry/backoff, `CHECKER_MIN_INTERVAL_MS` pacing, `HTTPS_PROXY` `CONNECT generativelanguage.googleapis.com:443` routing against an ephemeral local socket server, and safe JSONL emission (`exit 0`) when API key is missing.
+  - **`.gitignore`, `.env.example`, `README.md`:** Added `marking.env` / `marking.*.env` to `.gitignore`, added `CHECKER_MIN_INTERVAL_MS=` to `.env.example`, and documented `generativelanguage.googleapis.com`, `MAX_LLM_CALLS_PER_LAB`, `CHECKER_MIN_INTERVAL_MS`, and `429` backoff in `README.md`.
+- **Rejected**: Hardcoding `--delay-ms 4500` in CLI only (which would miss `docker run` invocations that only pass `--data`/`--output`), or bypassing Python's default proxy-aware `urllib.request.urlopen`.
+- **Validation**: `ruff format --check checker` (PASSED — 20 files), `ruff check checker` (PASSED), `mypy checker/src checker/tests` (PASSED — 20 files), `pytest checker` (**52/52 passed**).
