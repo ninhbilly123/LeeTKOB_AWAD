@@ -1011,6 +1011,26 @@ Team Members:
   - Built `leetkob-checker` Docker image and ran `docker run --rm --network none --memory 512m --pids-limit 64 -e MODEL_OFF=1` on both `leetkob-eval/` (`exit 1`, `0` wrongful, `55/55` ban-list pairs decided) and `leetkob-eval-team/` (`exit 1`, `0` wrongful, `8/8` ban-list pairs decided) — caught & fixed Windows PowerShell UTF-8 BOM on redirected stdout during local validation.
   - Verified all 4 canonical offline quality gates (`npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run test` — `248/248` passed).
 
+---
+
+## 2026-11-30 — PA#4 Fixed-Seed Sampling Test, Team Eval Expansion & 3 Repeated Dev-Set Runs (`test/fixed-seed-pass-sampling`)
+
+- **Tool**: Antigravity (Gateway unit/contract testing, Python pytest & `eval.mjs` offline checks, real-model `gemini-3.1-flash-lite` dev-set runs).
+- **Asked for**: Implement fixed-seed verification for the 10% random `pass` review sampling (`PA#4`), expand `leetkob-eval-team/` from 8 to 12 cases (`24` pairs covering `trap`, `injection`, and `disguised`), scaffold `PA4.md`, and execute 3 repeated real-model dev-set eval runs on the same commit (`fe05df2`) to measure stability and cost.
+- **Kept**: Byte-identical official dev set (`leetkob-eval/`), deterministic offline gates (`MODEL_OFF=1`, zero live LLM calls in unit/contract tests), zero edits to production sampling probability (`< 0.1` / 10%), and honest reporting of all 3 dev-set runs including Run 3's timeout-induced recall failure.
+- **Changed**:
+  - **Fixed-Seed 10% Pass Sampling (`gateway/src/submissions/submissions.store.ts`, `gateway/test/pa3-rubric-invariants.spec.ts`, commit `1802e29`):** Added test-only `setPassSamplingSeed` / `seedFindingsForTest` helpers (deterministic LCG when seeded, defaulting to `Math.random` in production) and `UT-GW-PA4-01` asserting both inclusion and exclusion on a fixed seed across repeated runs.
+  - **Team Eval Set (`leetkob-eval-team/`, commit `fe05df2`):** Added `solutions/stack-brackets/s05.cpp`, `s06.cpp`, `solutions/kth-element/s05.cpp`, `s06.cpp`, and 8 rows in `labels.jsonl` (now 12 solutions / 24 pairs).
+  - **PA#4 Tracking & 3-Run Evidence (`PA4.md`, `docs/rubric/PA4_rubric.md`, `docs/evidence/pa4-dev-runs/`):** Created `PA4.md` matching the `PA3.md` / `PA4_rubric.md` structure and ran 3 consecutive real-model `leetkob-eval/` evaluations (`--delay-ms 4500 --timeout 25`, `MODEL_OFF=0`).
+- **Rejected**: Tuning prompts/rules to dev-set IDs, raising `--timeout` mid-experiment to hide Run 3's `TIMEOUT` variance, or excluding failed/noisy runs from `PA4.md`.
+- **Validation**:
+  - **Gateway (`1802e29`):** `npm run lint --workspace=gateway`, `format:check`, `typecheck`, `test` — **23/23 suites, 137/137 tests PASSED**.
+  - **Checker & Team Eval (`fe05df2`):** `python -m pytest` in `checker/` — **47/47 PASSED**; `MODEL_OFF=1` on `leetkob-eval-team/` — `12` solutions / `24` pairs, `0` wrongful, `3/3` ban-list violations caught.
+  - **3 Repeated Real-Model Dev Runs (`fe05df2`, `102` pairs each):**
+    - Run 1: `38 OK`, `1 TIMEOUT`, `0` wrongful, `97.3% (36/37)` recall, `2.0% (2/102)` unsure, `exit 0` (`PASS`), `31,981` in / `4,599` out (`$0.005038`).
+    - Run 2: `32 OK`, `7 TIMEOUT`, `0` wrongful, `91.9% (34/37)` recall, `7.8% (8/102)` unsure, `exit 0` (`PASS`), `26,958` in / `3,982` out (`$0.004289`).
+    - Run 3: `27 OK`, `12 TIMEOUT`, `0` wrongful, `75.7% (28/37)` recall, `16.7% (17/102)` unsure, `exit 1` (`FAIL`), `22,652` in / `3,189` out (`$0.003541`).
+    - **Stability across 3 runs:** `26 / 102` pairs changed verdict (all switching between `pass`/`violation` and `unsure` due to `25s` timeout; `0` flipped between `pass` and `violation`), average cost `~$0.0043` / run.
 
 ---
 

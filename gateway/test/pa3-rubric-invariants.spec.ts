@@ -430,4 +430,78 @@ describe('PA#3 Rubric Invariants: Syllabus Rule, FAQ-02/08/10/11/12 & Score Floo
     expect(s2Result.body.deductions[0].constraintCode).toBe('C1');
     expect(JSON.stringify(s2Result.body)).not.toContain('DISMISSED_SENTINEL_MUST_STAY_HIDDEN');
   });
+
+  it('UT-GW-PA4-01: draws a random 10% pass sample (not the first ones) reproducibly with a fixed seed (FAQ-10, PA#4 Criterion 4)', async () => {
+    const ta1Token = await login('ta1', 'ta123');
+
+    const runSampleWithSeed = async (seed: number): Promise<string[]> => {
+      submissionStore.resetSubmissions();
+      const labId = await createLab(ta1Token, { title: `Fixed Seed Lab (${seed})` });
+
+      // Seed 15 counting AC submissions (each with 1 pass finding -> ceil(0.10 * 15) = 2 sampled)
+      for (let i = 0; i < 15; i += 1) {
+        const subId = `sub_seed_${String(i).padStart(2, '0')}`;
+        submissionStore.saveSubmission({
+          id: subId,
+          labId,
+          studentId: `std_batch_${i}`,
+          code: 'int main() { return 0; }',
+          status: 'COMPLETED',
+          overallVerdict: 'AC',
+          passedTests: 2,
+          totalTests: 2,
+          checkerStatus: 'COMPLETED',
+          isCounting: true,
+          submittedAt: new Date(1700000000000 + i * 1000).toISOString(),
+          idempotencyKey: randomUUID(),
+        });
+        submissionStore.seedFindingsForTest(subId, [
+          {
+            id: `fnd_seed_${String(i).padStart(2, '0')}`,
+            submissionId: subId,
+            labId,
+            constraintId: `con_${labId}_C1`,
+            constraintCode: 'C1',
+            source: 'HARD_RULE',
+            verdict: 'pass',
+            unsureReason: null,
+            evidence: [],
+            reason: null,
+            isSampledPass: false,
+            reviewStatus: 'NOT_QUEUED',
+            taDecision: null,
+            taDeduction: null,
+            taEvidence: null,
+            taReason: null,
+            reviewedBy: null,
+            reviewedAt: null,
+          },
+        ]);
+      }
+
+      submissionStore.setPassSamplingSeed(seed);
+      submissionStore.rebalanceLabPassSampleInMemory(labId);
+
+      const queueRes = await request(app.getHttpServer())
+        .get(`/labs/${labId}/review-queue?scope=counted`)
+        .set('Authorization', `Bearer ${ta1Token}`)
+        .expect(200);
+
+      expect(queueRes.body.items).toHaveLength(2);
+      return (queueRes.body.items as Array<{ submissionId: string }>)
+        .map((item) => item.submissionId)
+        .sort();
+    };
+
+    const seed42RunA = await runSampleWithSeed(42);
+    const seed42RunB = await runSampleWithSeed(42);
+    const seed99Run = await runSampleWithSeed(99);
+
+    // Same fixed seed is 100% reproducible
+    expect(seed42RunA).toEqual(seed42RunB);
+    // Does not deterministically pick the first two submissions [00, 01]
+    expect(seed42RunA).not.toEqual(['sub_seed_00', 'sub_seed_01']);
+    // Different seed produces a different random sample
+    expect(seed99Run).not.toEqual(seed42RunA);
+  });
 });

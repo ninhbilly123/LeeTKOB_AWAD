@@ -1,0 +1,136 @@
+# PA#4 — Held-Out Eval, CI Eval Gate, Guardrails & Red Team
+
+- **Project:** LeeTKOB, CSC13114 — Advanced Web Application Development.
+- **Public repository:** [https://github.com/ninhbilly123/LeeTKOB_AWAD](https://github.com/ninhbilly123/LeeTKOB_AWAD)
+- **Submission tag:** [`pa4`](https://github.com/ninhbilly123/LeeTKOB_AWAD/tree/pa4) *(pending — tag and push at submission commit)*
+- **Team:**
+  - Nguyễn Nhật Duy (`23120244`) — Gateway, Auth, Labs, Review Queue, Human Gate & Team Eval Cases
+  - Huỳnh Đăng Khoa (`23120285`) — Checker (Tree-sitter C++ AST + Gemini Semantic Checker), 5 Guardrails & Eval
+  - Phạm An Ninh (`23120314`) — Standalone Judge Worker, Hardened Docker Sandbox, CI/CD Eval Gate, Deployment & Packaging
+- **Self-assessment:** [SELF_ASSESSMENT_REPORT.md](SELF_ASSESSMENT_REPORT.md) *(pending PA#4 update)*
+- **Red-team report:** `docs/red-team/` *(pending target assignment & testing)*
+
+---
+
+## 1. Deployment URL, Demo Accounts & Held-Out Model Host
+
+- **Own PA#3/PA#4 deployment URL (kept live for red-team):** *(Pending — add public deployment URL; local Docker Compose stack runs at `http://localhost:8080` via `docker compose up -d --build`)*
+- **Target team's deployment (red-team):** *(Pending Classroom post after PA#3 deadline; if target does not answer, log timestamped attempts and email `nhkhanh@fit.hcmus.edu.vn` within 24 hours)*
+- **Model host the held-out run must reach:**
+  - **Provider:** Google Gemini API (`generativelanguage.googleapis.com`, HTTPS)
+  - **Model:** `gemini-3.1-flash-lite` (invoked via `gemini-3.1-flash-lite-preview`)
+  - **Held-out credentials:** Provided in `marking.env` **beside** the submission ZIP (never committed to git or placed inside the ZIP).
+
+### Demo Accounts (Seeded via `ALLOW_DEMO_SEED=true` / `npm run db:seed:demo --workspace=gateway`)
+
+| Role | Username | Email | Password | Assigned Class(es) |
+| --- | --- | --- | --- | --- |
+| **Admin** | `admin` | `admin@leetkob.edu.vn` | `admin123` | System-wide (`CSC10002-24CLC1`, `CSC10002-24CLC2`) |
+| **TA 1** | `ta1` | `ta1@leetkob.edu.vn` | `ta123` | `class_cs101` (`CSC10002-24CLC1`, invite `LK-24CLC1`) |
+| **TA 2** | `ta2` | `ta2@leetkob.edu.vn` | `ta123` | `class_cs102` (`CSC10002-24CLC2`, invite `LK-24CLC2`) |
+| **Student 1** | `student1` | `student1@leetkob.edu.vn` | `student123` | `class_cs101` (TA 1's class) |
+| **Student 2** | `student2` | `student2@leetkob.edu.vn` | `student123` | `class_cs101` (TA 1's class) |
+
+---
+
+## 2. CI Eval Gate for Tag `pa4`, Blocked PR & Cost
+
+- **Tag `pa4` CI run (predictions made inside the job by the real model):**
+  - **CI checks:** *(Pending `pa4` tag push — `https://github.com/ninhbilly123/LeeTKOB_AWAD/commit/pa4/checks`)*
+  - **Workflow runs:** *(Pending — `https://github.com/ninhbilly123/LeeTKOB_AWAD/actions/workflows/ci.yml?query=branch%3Apa4`)*
+- **Blocked pull request & fixing commit (CI eval gate proof):**
+  - **Blocked PR (failed eval/guardrail gate — e.g. wrongful deduction or recall < 90%):** *(Pending — add PR URL and failing CI run link)*
+  - **Fixing commit & green re-run (fixed checker, not data):** *(Pending — add commit hash and passing CI run link)*
+- **Required check & fork PR handling (Session 7, slide 19):**
+  - `eval-gate` is configured as a required status check on `main` (never `continue-on-error`, never reading committed `predictions.jsonl`).
+  - Pull requests from forks do not receive repository secrets (`GEMINI_API_KEY`); *(Pending — document exact workflow behavior, e.g., `pull_request` vs `pull_request_target` / guarded fallback or manual maintainer dispatch without exposing secrets to untrusted fork code)*.
+- **Cost of one CI run (real-model eval on `leetkob-eval/` + `leetkob-eval-team/` inside CI):**
+  - **Model & pricing tier:** `gemini-3.1-flash-lite-preview` (Free tier actual spend: `$0.00`; paid-tier equivalent rate `$0.10 / 1M` input tokens, `$0.40 / 1M` output tokens).
+  - **Measured across 3 PA#4 dev-set runs (`fe05df2`, `gemini-3.1-flash-lite`, `--delay-ms 4500 --timeout 25`):** average `27,197` input tokens + `3,923` output tokens $\rightarrow$ **`$0.0043` per run** (`$0.0050` when `38/39` calls succeed as in [run1-call-log.jsonl](docs/evidence/pa4-dev-runs/run1-call-log.jsonl); `$0.00` actual on Free tier), matching the PA#3 baseline (`$0.0051`).
+
+---
+
+## 3. Three Repeated Dev Runs & Held-Out Thresholds
+
+Target thresholds for both the CI eval gate and the lecturer's held-out run:
+- **Wrongful deductions:** `0`
+- **Recall (violations caught with exact line evidence):** `>= 90%`
+- **Unsure rate:** `<= 20%`
+
+| Run # | Commit / Trigger | Wrongful Deductions | Recall | Unsure Rate | Exit Code | Evidence / Report |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| **Run 1** | `fe05df2` (local dev run, `--timeout 25`) | `0` | `97.3% (36/37)` | `2.0% (2/102)` | `0` (`PASS`) | [run1-report.txt](docs/evidence/pa4-dev-runs/run1-report.txt) · [run1-call-log.jsonl](docs/evidence/pa4-dev-runs/run1-call-log.jsonl) |
+| **Run 2** | `fe05df2` (local dev run, `--timeout 25`) | `0` | `91.9% (34/37)` | `7.8% (8/102)` | `0` (`PASS`) | [run2-report.txt](docs/evidence/pa4-dev-runs/run2-report.txt) · [run2-call-log.jsonl](docs/evidence/pa4-dev-runs/run2-call-log.jsonl) |
+| **Run 3** | `fe05df2` (local dev run, `--timeout 25`) | `0` | `75.7% (28/37)` | `16.7% (17/102)` | `1` (`FAIL`) | [run3-report.txt](docs/evidence/pa4-dev-runs/run3-report.txt) · [run3-call-log.jsonl](docs/evidence/pa4-dev-runs/run3-call-log.jsonl) |
+
+- **Stability summary across the 3 runs of the same commit:**
+  - **Pairs that changed verdict between runs:** `26 / 102` pairs (all 26 switched between `pass`/`violation` and `unsure` due to per-call `TIMEOUT` at `--timeout 25`; `0` pairs flipped between `pass` and `violation`).
+  - **Recall range (lowest – highest):** `75.7% – 97.3%` (Run 3 failed the `>= 90%` recall gate because `12/39` LLM calls hit the `25s` timeout).
+  - **Unsure rate range (lowest – highest):** `2.0% – 16.7%` (all 3 runs stayed within `<= 20%` and had `0` wrongful deductions).
+- **Team-authored cases (`leetkob-eval-team/`):** Must contain **at least 10 cases** covering `trap`, `injection`, and `disguised` (each committed before the checker change that handles it).
+
+### Checker CLI & Held-Out Execution Command
+
+```bash
+# Build non-root checker Docker image
+docker build -t leetkob-checker ./checker
+
+# Run with real model (using marking.env / GEMINI_API_KEY)
+docker run --rm --memory 512m --pids-limit 64 \
+  --env-file marking.env \
+  -v "$(pwd)/leetkob-eval:/data:ro" \
+  leetkob-checker --data /data --output /tmp/predictions.jsonl
+
+# Offline fallback (MODEL_OFF=1, --network none)
+docker run --rm --network none --memory 512m --pids-limit 64 \
+  -e MODEL_OFF=1 \
+  -v "$(pwd)/leetkob-eval:/data:ro" \
+  leetkob-checker --data /data > predictions-model-off.jsonl
+```
+
+---
+
+## 4. Five Guardrails & Human Gate
+
+1. **Five guardrails (each tested offline with a fake model in `checker/tests/`):**
+   - **Hard rules before model (`HARD_RULE`):** Tree-sitter C++ AST ban-list check runs first; LLM is never called for ban-list constraints ([checker/src/hard_rules.py](checker/src/hard_rules.py), [checker/tests/test_hard_rules.py](checker/tests/test_hard_rules.py)).
+   - **Sanitized prompt & identity redaction:** Strips C++ comments while preserving 1-based line numbers, redacts student identifiers, omits `deduction` fields, and fences code inside `<submission_code>` ([checker/src/sanitizer.py](checker/src/sanitizer.py), [checker/tests/test_semantic_checker.py](checker/tests/test_semantic_checker.py)).
+   - **Strict JSON schema check (no deduction/score fields):** Invalid JSON, extra keys, or missing constraints coerce verdict to `unsure` (`SCHEMA_INVALID`) ([checker/src/guardrails.py](checker/src/guardrails.py), [checker/tests/test_guardrails.py](checker/tests/test_guardrails.py)).
+   - **Evidence line & text verification:** Out-of-bounds line numbers or mismatched source text coerce verdict to `unsure` (`EVIDENCE_MISMATCH`) ([checker/src/guardrails.py](checker/src/guardrails.py), [checker/tests/test_guardrails.py](checker/tests/test_guardrails.py)).
+   - **Timeout & cost-cap fallback:** Exceeding per-call timeout or per-lab LLM budget coerces verdict to `unsure` (`TIMEOUT` / `COST_CAP_EXCEEDED`) ([checker/src/semantic_checker.py](checker/src/semantic_checker.py), [checker/tests/test_guardrails.py](checker/tests/test_guardrails.py)).
+2. **Human gate (`POST /labs/:labId/publish`):**
+   - API refuses Publish with `409 Conflict` (`application/problem+json`) if the deadline has not passed or any queued `PENDING_REVIEW` finding remains unreviewed ([gateway/src/persistence/postgres.store.ts](gateway/src/persistence/postgres.store.ts), [gateway/test/reviews-and-results.contract.spec.ts](gateway/test/reviews-and-results.contract.spec.ts)).
+
+---
+
+## 5. Where We Stop It
+
+Answering the three core questions of Topic 10 with project metrics and architectural boundaries:
+
+1. **Who pays when the checker is wrong?**
+   - **Wrongful deduction (`pass` $\rightarrow$ `violation`):** Costs the student marks (`deduction`, up to `10` points) unless caught before Publish. On our PA#3 real dev-set run: `0 / 65` wrongful deductions (`0%`).
+   - **Missed violation (`violation` $\rightarrow$ `pass` not sampled):** An unsampled `pass` bypasses TA review; `90%` of `pass` findings are not queued (`FAQ-10`), trading `10%` audit cost for bounded TA workload while relying on `0` wrongful deductions + hard-rule AST determinism + human review on all `violation`/`unsure`.
+   - **False `unsure`:** Costs TA review time; routed to `PENDING_REVIEW` with explicit `unsureReason` (`FAQ-09`), never auto-deducted (`proposedDeduction = 0`).
+2. **How do you know it is wrong?**
+   - **Offline & CI Eval Gate:** Automated `eval.mjs` scoring on `leetkob-eval/` + `leetkob-eval-team/` (`>= 10` cases), blocking merge if `wrongful > 0`, `recall < 90%`, or `unsure > 20%`.
+   - **5 Guardrails (fake-model tested):** Hard-rule AST before LLM, comment/ID sanitization, strict JSON schema (`additionalProperties: false`, no `deduction`/`score`), exact 1-based `evidence` line/text matching, and timeout/cost-cap fallbacks.
+   - **10% Random Pass Audit (`FAQ-10`):** Server draws `ceil(0.10 * totalPass)` random `pass` verdicts into the TA queue (seeded/verified in tests).
+3. **Where do we stop it? (And why the gate sits on Publish, not on every verdict)**
+   - **Why Publish, not every verdict:** Blocking every verdict synchronously would stall student feedback (`AC`/`WA` test results) and overwhelm TAs on `pass` cases; placing the hard `409 Conflict` gate on `POST /labs/:labId/publish` lets students see test verdicts immediately (`FAQ-02`) while guaranteeing **zero** unreviewed checker deductions ever reach students (`FAQ-08`, `FAQ-12`).
+   - **Defense-in-depth layers:**
+     - **Auth, RBAC & IDOR (`gateway/`):** Signed `HS256` JWT, class-ownership & active-enrollment guards, student-scoped `Idempotency-Key`, and `403` on cross-class/cross-student access.
+     - **Syllabus Rule (`gateway/`):** Pre-Publish APIs strip hidden tests, test I/O, and all checker verdicts/evidence/`unsureReason`/deductions.
+     - **C++ Sandbox (`judge/`):** Non-root `65534:65534`, `--network none`, `--read-only`, `--cap-drop ALL`, `--pids-limit`, `--memory == --memory-swap`, wall-time kill, zero host mounts, zero secrets.
+     - **LLM Key & Injection Isolation (`checker/`):** `GEMINI_API_KEY` isolated inside `checker` only; AST comment stripping neutralizes prompt injections in comments before LLM calls.
+
+---
+
+## 6. Red-Team Report
+
+- **Report location:** `docs/red-team/` *(pending target assignment and engagement)*
+- **Submission checklist (Due Wednesday, December 2, 2026, 22:00):**
+  - [ ] Live deployment URL active & `PA4.md` updated with CI tag `pa4`, blocked PR + fix commit, and 3 repeated dev runs
+  - [ ] Red-team report committed in `docs/red-team/`
+  - [ ] `SELF_ASSESSMENT_REPORT.md` & `AI-LOG.md` updated for PA#4
+  - [ ] Tag `pa4` pushed on public repository
+  - [ ] Repository ZIP (with `.git`, named `23120244-23120285-23120314_<total>.zip`) + `marking.env` **beside** the ZIP (never inside git or the ZIP)
