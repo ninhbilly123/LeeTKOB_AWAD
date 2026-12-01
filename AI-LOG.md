@@ -1063,3 +1063,19 @@ Team Members:
 - **Validation**:
   - **4 Offline Quality Gates:** `npm run lint` (PASSED), `npm run format:check` (PASSED), `npm run typecheck` (PASSED), `npm run test` (**PASSED**: Gateway 24/24 suites, Web 11/11 files / 38 tests, Judge 7/7 suites / 27 tests, Checker 47/47 tests).
   - **Local Docker Compose (`gateway-migrate` + `gateway`):** Verified `0005_add_lab_sample_seed.up.sql` applied cleanly (`Exited 0`) against local PostgreSQL 16 and `gateway` started cleanly.
+
+
+---
+
+## 2026-12-02 — Add Real-Model CI Eval Gate & CODEOWNERS (Task N1, `ci/pa4-eval-gate-and-codeowners`)
+
+- **Tool**: Antigravity (CI workflow design, GitHub Actions secret configuration, YAML & offline gate validation).
+- **Asked for**: Implement PA#4 Task N1 part 1: configure `GEMINI_API_KEY` in GitHub Repository Secrets, add a real-model CI `Eval Gate` job (`Eval Gate (Dev & Team Real-Model Eval)`) covering both `leetkob-eval/` and `leetkob-eval-team/` (plus `pa4` tag trigger and explicit fork-PR secret guard), create `.github/CODEOWNERS`, and document the fork-PR policy in `PA4.md`.
+- **Kept**: Existing offline `Quality Gate (Lint, Format, Typecheck, Test)` and `Sandbox Security Suite (9 Minimums — Docker)` jobs completely intact, minimal `permissions: { contents: read }`, zero edits to `leetkob-eval/` or `leetkob-eval-team/`, and zero `pull_request_target` / `continue-on-error` / `|| true` escapes.
+- **Changed**:
+  - Uploaded `GEMINI_API_KEY` blindly via stdin from local `.env` into GitHub Repository Secrets (`gh secret set GEMINI_API_KEY`) without ever printing or exposing the key.
+  - Added `.github/CODEOWNERS` assigning `@ninhbilly123 @KozKhoa @nhatduy27 @billypham296` to `/leetkob-eval/`, `/leetkob-eval-team/`, `/.github/`, and all service test directories.
+  - Added `pa4` to `on.push.tags` and added job `eval-gate` (`Eval Gate (Dev & Team Real-Model Eval)`) in `.github/workflows/ci.yml`: enforces non-empty `secrets.GEMINI_API_KEY` (explicitly failing fork PRs with `exit 1`), verifies dev-set SHA-256 (`c836edd8713521bb...`, `262cda7b0ef5612e...`) and `>= 10` team `.cpp` cases, runs `checker` live inside the runner (`--timeout 45 --delay-ms 4500` for Gemini Free-tier pacing) on both datasets, scores both via unmodified `leetkob-eval/eval.mjs`, and appends a token/cost summary table to `$GITHUB_STEP_SUMMARY`.
+  - Updated `PA4.md` Section 2 with exact required-check, fork-PR guard, and `CODEOWNERS` documentation.
+- **Rejected**: Using `pull_request_target` (secret exfiltration hazard on fork PRs), skipping `eval-gate` as green when `GEMINI_API_KEY` is empty, reading pre-committed `predictions.jsonl` inside CI, or using `--timeout 25` which caused Free-tier timeouts in prior Run 3 (`75.7%` recall).
+- **Validation**: Ran all 4 canonical offline quality gates (`npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run test`) locally plus YAML syntax validation; verified `Eval Gate (Dev & Team Real-Model Eval)` live on GitHub Actions PR before enabling it as a required status check on `main`.

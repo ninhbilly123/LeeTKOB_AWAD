@@ -1,0 +1,10 @@
+# Code Owners for LeeTKOB quality gates, CI workflows, eval datasets, and tests
+# (PA#4 Criterion 1 & Session 07 Slide 22 — prevents unreviewed edits to eval targets, tests, or CI gates).
+
+/leetkob-eval/ @ninhbilly123 @KozKhoa @nhatduy27 @billypham296
+/leetkob-eval-team/ @ninhbilly123 @KozKhoa @nhatduy27 @billypham296
+/.github/ @ninhbilly123 @KozKhoa @nhatduy27 @billypham296
+/gateway/test/ @ninhbilly123 @KozKhoa @nhatduy27 @billypham296
+/judge/test/ @ninhbilly123 @KozKhoa @nhatduy27 @billypham296
+/checker/tests/ @ninhbilly123 @KozKhoa @nhatduy27 @billypham296
+/web/src/**/*.spec.* @ninhbilly123 @KozKhoa @nhatduy27 @billypham296
