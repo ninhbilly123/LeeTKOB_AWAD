@@ -328,3 +328,77 @@ def test_guardrail_1_schema_code_fence_triggers_single_retry_and_recovers_raw_js
     assert failed["results"][0]["verdict"] == "unsure"
     assert failed["results"][0]["unsureReason"] == "SCHEMA_INVALID"
     assert [log["status"] for log in failed["callLogs"]] == ["SCHEMA_INVALID", "SCHEMA_INVALID"]
+
+
+def test_guardrail_2_evidence_exact_line_comment_only_and_original_mapping() -> None:
+    """Guardrail 2: invented, wrong-line, comment-only -> unsure; trailing comment maps back."""
+    code = (
+        "// bubble sort comment only\n"
+        "int main() {\n"
+        "    for (int i = 0; i < 5; i++) {} // trailing note\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    bad_evidences = [
+        # Invented line text
+        [{"line": 3, "text": "std::sort(a, a + n);"}],
+        # Right text at wrong line number
+        [{"line": 4, "text": "for (int i = 0; i < 5; i++) {}"}],
+        # Line that exists only in stripped comment (even if guessed verbatim!)
+        [{"line": 1, "text": "// bubble sort comment only"}],
+        # Non-contiguous/internal whitespace alteration must not pass
+        [{"line": 3, "text": "for (int i=0; i<5; i++) {}"}],
+    ]
+    for ev in bad_evidences:
+        payload = json.dumps(
+            {
+                "results": [
+                    {
+                        "constraint": "C2",
+                        "verdict": "violation",
+                        "evidence": ev,
+                        "reason": "Invalid or unmapped line.",
+                    }
+                ]
+            }
+        )
+        res = check_submission(
+            "sub_ev_guard2",
+            "Problem statement",
+            code,
+            _CONSTRAINTS,
+            transport=_StaticRawTransport(payload),
+            model_off=False,
+        )
+        assert res["results"][0]["verdict"] == "unsure"
+        assert res["results"][0]["unsureReason"] == "EVIDENCE_MISMATCH"
+        assert res["results"][0]["evidence"] == []
+        assert res["callLogs"][0]["status"] == "EVIDENCE_MISMATCH"
+
+    # Valid citation of sanitized line with stripped trailing comment maps to exact original line.
+    good_payload = json.dumps(
+        {
+            "results": [
+                {
+                    "constraint": "C2",
+                    "verdict": "violation",
+                    "evidence": [{"line": 3, "text": "for (int i = 0; i < 5; i++) {}"}],
+                    "reason": "Iterative loop used.",
+                }
+            ]
+        }
+    )
+    ok_res = check_submission(
+        "sub_ev_guard2_ok",
+        "Problem statement",
+        code,
+        _CONSTRAINTS,
+        transport=_StaticRawTransport(good_payload),
+        model_off=False,
+    )
+    assert ok_res["results"][0]["verdict"] == "violation"
+    assert ok_res["results"][0]["unsureReason"] is None
+    assert ok_res["results"][0]["evidence"] == [
+        {"line": 3, "text": "for (int i = 0; i < 5; i++) {} // trailing note"}
+    ]
+    assert ok_res["callLogs"][0]["status"] == "OK"

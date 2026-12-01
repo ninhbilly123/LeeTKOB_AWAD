@@ -139,8 +139,8 @@ def test_ac2_sanitizer_preserves_cpp_keywords_and_neutralizes_prompt_fence_break
     assert "[TAG_REDACTED]" in prompt
 
 
-def test_ac3_guardrails_normalizes_whitespace_and_strips_line_prefix() -> None:
-    """Normalized whitespace / matching '<line>:' prefix maps to exact original line text."""
+def test_ac3_guardrails_exact_line_match_and_strips_line_prefix() -> None:
+    """Exact line text with matching '<line>:' prefix maps to original; altered spaces fail."""
     orig_lines = [
         "int main() {",
         "    for (int  i = 0;  i < n;  ++i) {",
@@ -154,7 +154,7 @@ def test_ac3_guardrails_normalizes_whitespace_and_strips_line_prefix() -> None:
                 {
                     "constraint": "C2",
                     "verdict": "violation",
-                    "evidence": [{"line": 2, "text": "2: for (int i = 0; i < n; ++i) {"}],
+                    "evidence": [{"line": 2, "text": "2: for (int  i = 0;  i < n;  ++i) {"}],
                     "reason": "Iterative loop used.",
                 }
             ]
@@ -170,6 +170,28 @@ def test_ac3_guardrails_normalizes_whitespace_and_strips_line_prefix() -> None:
     assert findings[0]["verdict"] == "violation"
     assert findings[0]["evidence"] == [{"line": 2, "text": "for (int  i = 0;  i < n;  ++i) {"}]
 
+    # Altered internal whitespace MUST fail as EVIDENCE_MISMATCH (PA4 §3.2 exact match)
+    altered_ws = json.dumps(
+        {
+            "results": [
+                {
+                    "constraint": "C2",
+                    "verdict": "violation",
+                    "evidence": [{"line": 2, "text": "2: for (int i = 0; i < n; ++i) {"}],
+                    "reason": "Collapsed whitespace.",
+                }
+            ]
+        }
+    )
+    ws_findings, ws_status = validate_and_map_llm_output(
+        altered_ws,
+        constraints,
+        original_lines=orig_lines,
+        sanitized_lines=orig_lines,
+    )
+    assert ws_status == "EVIDENCE_MISMATCH"
+    assert ws_findings[0]["verdict"] == "unsure"
+
     # Mismatched prefix line number MUST still fail as EVIDENCE_MISMATCH
     wrong_prefix = json.dumps(
         {
@@ -177,7 +199,7 @@ def test_ac3_guardrails_normalizes_whitespace_and_strips_line_prefix() -> None:
                 {
                     "constraint": "C2",
                     "verdict": "violation",
-                    "evidence": [{"line": 2, "text": "99: for (int i = 0; i < n; ++i) {"}],
+                    "evidence": [{"line": 2, "text": "99: for (int  i = 0;  i < n;  ++i) {"}],
                     "reason": "Wrong prefix.",
                 }
             ]

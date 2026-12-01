@@ -43,10 +43,6 @@ def make_unsure_findings(
     return [_unsure_finding(c["id"], unsure_reason, reason) for c in semantic_constraints]
 
 
-def _normalize_whitespace(line: str) -> str:
-    return " ".join(line.split())
-
-
 def _strip_matching_line_prefix(text: str, line_no: int) -> str:
     """Strip an accidental '<line_no>:' prefix copied from numbered_code for the same line."""
     prefix = f"{line_no}:"
@@ -87,12 +83,13 @@ def _validate_evidence_list(
         san_line = (
             sanitized_lines[line_no - 1].strip() if line_no <= len(sanitized_lines) else orig_line
         )
-        norm_candidate = _normalize_whitespace(candidate)
-        valid_normalized = {
-            _normalize_whitespace(orig_line),
-            _normalize_whitespace(san_line),
-        }
-        if not norm_candidate or norm_candidate not in valid_normalized:
+        if not san_line:
+            return (
+                None,
+                "EVIDENCE_MISMATCH",
+                f"Evidence line {line_no} contains only stripped comment or whitespace.",
+            )
+        if not candidate or candidate not in {orig_line, san_line}:
             return (
                 None,
                 "EVIDENCE_MISMATCH",
