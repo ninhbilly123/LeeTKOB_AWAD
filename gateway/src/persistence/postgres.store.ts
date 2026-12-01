@@ -7,6 +7,11 @@ import type { KeysetCursor } from '../common/pagination';
 import { deriveConstraintMetadataFromText } from '../labs/constraint-metadata.util';
 import { computeConstraintRevisionPlan } from '../labs/constraint-revisions.util';
 import {
+  computeSeededPassSampleUpdates,
+  generateLabSampleSeed,
+} from '../submissions/pass-sampling';
+import type { ReviewStatus } from '../submissions/submissions.types';
+import {
   CheckerCompletionInput,
   ClassRecord,
   ConstraintFindingRecord,
@@ -773,8 +778,8 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
         `INSERT INTO labs (
            id, class_id, title, statement, opened_at, deadline,
            cpu_time_limit_sec, memory_limit_mb, max_payload_bytes,
-           is_active, published_at, created_by
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+           is_active, published_at, created_by, sample_seed
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          ON CONFLICT (id) DO UPDATE SET
            title = EXCLUDED.title,
            statement = EXCLUDED.statement,
@@ -797,6 +802,7 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
           lab.isActive,
           publishedAt,
           lab.createdBy ?? null,
+          generateLabSampleSeed(),
         ],
       );
 
@@ -1481,46 +1487,65 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async setLabSampleSeed(labId: string, sampleSeed: string): Promise<void> {
+    await this.requirePool().query(`UPDATE labs SET sample_seed = $2 WHERE id = $1`, [
+      labId,
+      sampleSeed,
+    ]);
+  }
+
   /**
-   * Rebalances the FAQ-10 10% pass sampling queue across all counting AC submissions in a lab.
+   * Rebalances the FAQ-10 10% pass sampling queue across all counting AC submissions in a lab
+   * using deterministic HMAC-SHA256(labs.sample_seed, finding_id) ranking (PA#4 Criterion 4).
    * Called after recordCheckerResult(), after a non-AC submission supersedes a prior AC one,
    * and immediately before checking PENDING_REVIEW in publishLabAtomic().
    */
   private async rebalanceLabPassSample(client: PgClientLike, labId: string): Promise<void> {
-    await client.query(
-      `WITH pass_stats AS (
-         SELECT
-           COUNT(*) AS total_pass,
-           COUNT(*) FILTER (WHERE cf.is_sampled_pass = TRUE) AS sampled_pass
-         FROM constraint_findings cf
-         INNER JOIN submissions s ON s.id = cf.submission_id
-         WHERE s.lab_id = $1
-           AND s.is_counting = TRUE
-           AND s.overall_verdict = 'AC'
-           AND cf.verdict = 'pass'
-       ),
-       needed AS (
-         SELECT GREATEST(0, CEIL(0.10 * total_pass)::int - sampled_pass::int) AS deficit
-         FROM pass_stats
-       ),
-       candidates AS (
-         SELECT cf.id
-         FROM constraint_findings cf
-         INNER JOIN submissions s ON s.id = cf.submission_id
-         WHERE s.lab_id = $1
-           AND s.is_counting = TRUE
-           AND s.overall_verdict = 'AC'
-           AND cf.verdict = 'pass'
-           AND cf.is_sampled_pass = FALSE
-         ORDER BY RANDOM()
-         LIMIT (SELECT deficit FROM needed)
-       )
-       UPDATE constraint_findings
-       SET is_sampled_pass = TRUE,
-           review_status = CASE WHEN review_status = 'NOT_QUEUED' THEN 'PENDING_REVIEW' ELSE review_status END
-       WHERE id IN (SELECT id FROM candidates)`,
+    const labRes = await client.query<{ sample_seed: string }>(
+      `SELECT sample_seed FROM labs WHERE id = $1 FOR UPDATE`,
       [labId],
     );
+    const sampleSeed = labRes.rows[0]?.sample_seed;
+    if (!sampleSeed) {
+      return;
+    }
+
+    const passRes = await client.query<{
+      id: string;
+      is_sampled_pass: boolean;
+      ta_decision: ConstraintFindingRecord['taDecision'];
+      review_status: ReviewStatus;
+    }>(
+      `SELECT cf.id, cf.is_sampled_pass, cf.ta_decision, cf.review_status
+       FROM constraint_findings cf
+       INNER JOIN submissions s ON s.id = cf.submission_id
+       WHERE s.lab_id = $1
+         AND s.is_counting = TRUE
+         AND s.overall_verdict = 'AC'
+         AND cf.verdict = 'pass'
+       FOR UPDATE OF cf`,
+      [labId],
+    );
+
+    const updates = computeSeededPassSampleUpdates(
+      passRes.rows.map((row) => ({
+        id: row.id,
+        isSampledPass: Boolean(row.is_sampled_pass),
+        taDecision: row.ta_decision,
+        reviewStatus: row.review_status,
+      })),
+      sampleSeed,
+    );
+
+    for (const upd of updates) {
+      await client.query(
+        `UPDATE constraint_findings
+         SET is_sampled_pass = $2,
+             review_status = $3
+         WHERE id = $1`,
+        [upd.id, upd.isSampledPass, upd.reviewStatus],
+      );
+    }
   }
 
   async recordJudgeResult(input: JudgeCompletionInput): Promise<void> {
