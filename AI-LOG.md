@@ -1010,3 +1010,20 @@ Team Members:
   - Re-scored `docs/evidence/pa3-real-run/predictions.jsonl` via unmodified `leetkob-eval/eval.mjs` (`PASS`, `exit 0`, `0` wrongful, `100.0%` recall `37/37`, `1.0%` unsure `1/102`, `38/39` `OK` calls with real provider `requestId`s).
   - Built `leetkob-checker` Docker image and ran `docker run --rm --network none --memory 512m --pids-limit 64 -e MODEL_OFF=1` on both `leetkob-eval/` (`exit 1`, `0` wrongful, `55/55` ban-list pairs decided) and `leetkob-eval-team/` (`exit 1`, `0` wrongful, `8/8` ban-list pairs decided) — caught & fixed Windows PowerShell UTF-8 BOM on redirected stdout during local validation.
   - Verified all 4 canonical offline quality gates (`npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run test` — `248/248` passed).
+
+
+---
+
+## 2026-12-01 — Audit PA#4 Rubric Against Codebase & Create PA#4 Team Task Plan (`docs/add-pa4-rubric-and-tasks`)
+
+- **Tool**: Antigravity (Codebase + Rubric gap audit & task breakdown).
+- **Asked for**: Carefully audit all documentation and current `main` (`3b04bb3` / tag `pa3`) source code against `docs/rubric/PA4_rubric.md`, divide PA#4 tasks evenly across the three team members, save the plan under `docs/task/`, and open a PR for the team.
+- **Kept**: Zero changes to application/test code, byte-identical `leetkob-eval/`, and local-only untracked notes (`docs/remaining-gaps.md`, `docs/rubric/PA2_rubric.md`) excluded from git.
+- **Changed**:
+  - Added `docs/rubric/PA4_rubric.md` and created `docs/task/pa4-team-tasks.md` mapping all 6 PA#4 criteria (100 points) to concrete current-state findings, decoupled owner tasks (`Khoa 23120285`: `K1`–`K3`; `Duy 23120244`: `D1`–`D3`; `Ninh 23120314`: `N1`–`N3`), dependency timeline (`01/12 – 02/12/2026`), and pre-submission cross-check items.
+  - Documented three concrete code-level gaps uncovered during the audit so the team addresses them directly:
+    1. `checker/src/guardrails.py` (`_extract_json_text`) currently strips markdown code fences instead of rejecting JSON inside code fences/prose to `unsure` (`PA4_rubric.md` §3.1).
+    2. `checker/src/guardrails.py` (`_validate_evidence_list`) currently accepts `orig_line` even when `sanitized_lines[line_no - 1]` is empty (comment-only lines stripped before prompting) and collapses internal whitespace (`PA4_rubric.md` §3.2).
+    3. `gateway/src/persistence/postgres.store.ts` & `gateway/src/submissions/submissions.store.ts` (`rebalanceLabPassSample`) sample incrementally on arrival, biasing selection 100% toward the first `pass` submission instead of a seeded uniform server-side 10% draw with a fixed-seed test (`PA4_rubric.md` §4).
+- **Rejected**: Leaving generic high-level task descriptions without inspecting `guardrails.py`, `postgres.store.ts`, `llm_client.py`, and `.github/workflows/ci.yml` first, which would have missed the three subtle rubric mismatches above.
+- **Validation**: Verified `0` broken local Markdown links in `docs/task/pa4-team-tasks.md` and ran `npm run lint` + `npm run format:check` before opening the PR.
