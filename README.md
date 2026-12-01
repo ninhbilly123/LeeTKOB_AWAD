@@ -114,8 +114,8 @@ npm run format:check
 
 - **Secrets:** Credentials belong in environment variables. `.env.example` contains variable names with empty values. The Gitleaks history scan and its limits are recorded in [docs/evidence/secret-scan.md](docs/evidence/secret-scan.md); a scan does not prove the absence of every possible credential. `GEMINI_API_KEY` is scoped strictly to the internal `checker` service and is never exposed to the browser, `judge-worker`, or C++ sandbox containers.
 - **Current plan:** **Gemini API free tier** (Google AI Studio, project LeeTKOB; see [docs/evidence/free-tier.md](docs/evidence/free-tier.md)). Offline test suites (`npm run test`) use fake transports and make zero real model calls (`$0.00`).
-- **Model and measured PA#3 cost:** `gemini-3.1-flash-lite` (invoked via `gemini-3.1-flash-lite-preview`). Actual spend on Free tier is **$0.00**; estimated paid-tier equivalent measured from the committed real dev-set run is **`~$0.011 USD` per 80-submission lab** (full arithmetic in Section 7 below and [AI-LOG.md](AI-LOG.md)).
-- **Cost controls:** Application-level per-lab call cap (`CHECKER_LAB_MAX_LLM_CALLS`) and per-call timeout (`CHECKER_LLM_TIMEOUT_SEC`) safely route excess/timed-out checks to `unsure`, alongside provider Free-tier quotas. No paid billing account or configured provider monetary cap is claimed; any future switch to paid usage requires setting a deliberate spending control first. See [Gemini billing](https://ai.google.dev/gemini-api/docs/billing).
+- **Model and measured PA#3 cost:** `gemini-3.1-flash-lite` (invoked via `gemini-3.1-flash-lite-preview` against host **`generativelanguage.googleapis.com`**). Actual spend on Free tier is **$0.00**; estimated paid-tier equivalent measured from the committed real dev-set run is **`~$0.011 USD` per 80-submission lab** (full arithmetic in Section 7 below and [AI-LOG.md](AI-LOG.md)).
+- **Cost controls:** Application-level per-lab call cap (`MAX_LLM_CALLS_PER_LAB`), per-call timeout (`DEFAULT_TIMEOUT_SECONDS = 30.0`, `CHECKER_TIMEOUT_MS`), and request pacing (`CHECKER_MIN_INTERVAL_MS`, default `3000` ms) safely route excess/timed-out checks to `unsure`, alongside provider Free-tier quotas. No paid billing account or configured provider monetary cap is claimed; any future switch to paid usage requires setting a deliberate spending control first. See [Gemini billing](https://ai.google.dev/gemini-api/docs/billing).
 
 ## 6. Runtime & Security Architecture (PA#3)
 
@@ -125,9 +125,12 @@ npm run format:check
 
 ---
 
-## 7. Checker CLI & Docker Usage (PA#3)
+## 7. Checker CLI & Docker Usage (PA#3 / PA#4 Held-Out)
 
 The Python constraint checker reads `problems/<id>/statement.md`, `problems/<id>/constraints.json`, and `solutions/<id>/*.cpp` without reading labels or requiring per-problem settings.
+
+- **Held-out outbound model host:** `generativelanguage.googleapis.com` (`https://generativelanguage.googleapis.com/v1beta`, invoked via Python `urllib.request.urlopen`, which honors `HTTPS_PROXY` / `HTTP_PROXY` inside restricted marking containers).
+- **Rate-limit & pacing controls:** `GeminiHttpTransport` defaults to `CHECKER_MIN_INTERVAL_MS=3000` (`3.0s` spacing across calls in a CLI run), `DEFAULT_TIMEOUT_SECONDS=30.0`, and retries transient `HTTP 429`/`502`/`503`/`504` up to 3 times honoring both `Retry-After` headers and Gemini JSON `retryDelay` hints. Pass `marking.env` externally (never commit `marking.env` to git or include it in submission ZIPs).
 
 ### Run locally (from `checker/`)
 
