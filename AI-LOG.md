@@ -1027,3 +1027,26 @@ Team Members:
     3. `gateway/src/persistence/postgres.store.ts` & `gateway/src/submissions/submissions.store.ts` (`rebalanceLabPassSample`) sample incrementally on arrival, biasing selection 100% toward the first `pass` submission instead of a seeded uniform server-side 10% draw with a fixed-seed test (`PA4_rubric.md` §4).
 - **Rejected**: Leaving generic high-level task descriptions without inspecting `guardrails.py`, `postgres.store.ts`, `llm_client.py`, and `.github/workflows/ci.yml` first, which would have missed the three subtle rubric mismatches above.
 - **Validation**: Verified `0` broken local Markdown links in `docs/task/pa4-team-tasks.md` and ran `npm run lint` + `npm run format:check` before opening the PR.
+
+---
+
+## 2026-12-01 — Harden Five LLM Guardrails in Five Separate Commits + Mutation Checks (`K1`, `feat/pa4-five-guardrails`)
+
+- **Tool**: Antigravity.
+- **Asked for**: Complete Task `K1` on branch `feat/pa4-five-guardrails` with 5 strictly independent guardrail+test commits (Schema, Evidence, Timeout, Cost cap per lab, No deduction from model) and verify every guardrail via mutation testing.
+- **Kept**: Tree-sitter AST hard rules always decide ban-list (`Do not use/call`) constraints before LLM evaluation (including when `cost_cap_exceeded=True`), zero real LLM network calls in tests (all offline fake transports), and byte-identical `leetkob-eval/` and `leetkob-eval-team/`.
+- **Changed**:
+  - **Commit 1 (`64b3d7a` — Guardrail 1 `Schema`):** Removed `_CODE_FENCE_RE` and `_extract_json_text` in `checker/src/guardrails.py` so JSON wrapped in markdown code fences (` ```json ... ``` `) or prose is strictly rejected as `SCHEMA_INVALID` → `unsure` (with single schema-repair retry compatibility in `semantic_checker.py`), verified in `checker/tests/test_guardrails.py`.
+  - **Commit 2 (`6a2ddda` — Guardrail 2 `Evidence`):** Removed `_normalize_whitespace` and enforced exact `san_line`/`orig_line` match while rejecting any line where `sanitized_lines[line_no - 1].strip() == ""` (comment-only stripped lines) as `EVIDENCE_MISMATCH` → `unsure`, mapping valid trailing-comment lines back to exact `original_lines[line_no - 1].strip()`. Updated `test_ac3_guardrails_exact_line_match_and_strips_line_prefix` in `checker/tests/test_checker_hardening.py` and added 4-case evidence tests in `checker/tests/test_guardrails.py`.
+  - **Commit 3 (`d9ded87` — Guardrail 3 `Timeout`):** Added post-call wall-clock deadline check (`time.monotonic() > total_deadline`) in `checker/src/semantic_checker.py` so slow transports that exceed budget without raising `TimeoutError` still degrade to `TIMEOUT` → `unsure`, plus retry-budget timeout tests in `checker/tests/test_guardrails.py`.
+  - **Commit 4 (`75c5237` — Guardrail 4 `Cost cap per lab`):** Clarified TA explanation on `COST_CAP_EXCEEDED` in `checker/src/semantic_checker.py` and added independent offline test proving AST hard rules still evaluate ban-list constraints while semantic constraints become `unsure` (`COST_CAP_EXCEEDED`) with `0` LLM requests.
+  - **Commit 5 (`7ef0783` — Guardrail 5 `No deduction from the model`):** Added explicit `_FORBIDDEN_MARK_KEYS` (`deduction`, `deductions`, `penalty`, `score`, `points`, `marks`, `mark`) rejection at item and top level in `checker/src/guardrails.py` plus bidirectional tests (mark fields → `SCHEMA_INVALID`/`unsure`, prose mark instructions in `reason` → zero mark fields emitted).
+- **Rejected**: Stripping markdown code fences around JSON (violates PA#4 §3.1), collapsing internal whitespace or accepting comment-only evidence lines (violates PA#4 §3.2), or squashing the 5 guardrails into a single commit.
+- **Validation**:
+  - **Checker Quality Gates:** `ruff check checker` (PASSED), `ruff format --check checker` (PASSED — 19 files), `mypy checker/src checker/tests` (PASSED — 19 files), `pytest checker` (**53/53 passed**).
+  - **Mutation Checks (`python -B -m pytest checker/tests/test_guardrails.py` with each guardrail temporarily disabled one by one, then restored):**
+    - Guardrail 1 (`Schema` — re-enabled code-fence stripping): **FAILED** (`2 failed, 11 deselected`).
+    - Guardrail 2 (`Evidence` — disabled `if not san_line:`): **FAILED** (`1 failed, 12 deselected`).
+    - Guardrail 3 (`Timeout` — disabled wall-clock deadline check): **FAILED** (`1 failed, 12 deselected`).
+    - Guardrail 4 (`Cost cap` — disabled `if cost_cap_exceeded:`): **FAILED** (`1 failed, 12 deselected`).
+    - Guardrail 5 (`No deduction` — disabled `_FORBIDDEN_MARK_KEYS` and extra-key checks): **FAILED** (`1 failed, 12 deselected`).
