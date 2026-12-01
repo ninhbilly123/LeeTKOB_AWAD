@@ -1097,3 +1097,19 @@ Team Members:
   - Updated `PA4.md` Section 2 with all verified PR/commit/run links and exact live 1-CI-run cost, and updated `docs/task/pa4-team-tasks.md`.
 - **Rejected**: Silencing the single team-set timeout on PR #54 with `continue-on-error` or weakening `eval.mjs` thresholds; instead tuned Free-tier pacing cleanly (`--timeout 60 --delay-ms 5000`) and verified `51/51` OK calls across consecutive live runs.
 - **Validation**: Verified Ruleset `26341754` live via GitHub API, verified PR #55 `mergeStateStatus` transition `BLOCKED` (`7d6687c` / `46760817600`) → `CLEAN` (`e868aab` / `46761906962`), verified `0` broken local Markdown links in `PA4.md`, and ran `npm run lint` + `npm run format:check`.
+
+
+---
+
+## 2026-12-02 — Add Production Deployment Overlay, Caddy HTTPS/SSE Config & Handover Runbook for Task N2 (`chore/pa4-deploy-config`)
+
+- **Tool**: Antigravity (Docker Compose production hardening, Caddy v2 TLS/SSE proxy, deploy script & handover runbook).
+- **Asked for**: Prepare all required production deployment configurations for Task N2 so Khoa can deploy LeeTKOB publicly for PA#4 grading and Red-Team testing.
+- **Kept**: Base `docker-compose.yml` untouched for local development, non-root runtime images across all 5 services/sandbox, empty-valued env template (`deploy/.env.prod.example`) with zero real secrets, and `GEMINI_API_KEY` isolated exclusively to `checker`.
+- **Changed**:
+  - Added `docker-compose.prod.yml` overlay: closes public port `3000` on `gateway` (`ports: !override []`), binds `web` strictly to `127.0.0.1:8080`, configures JSON log rotation (`10m` × 3 files), sets PA#4 Red-Team-safe defaults (`MAX_LLM_CALLS_PER_LAB=25`, `CHECKER_TIMEOUT_MS=45000`, `CHECKER_MIN_INTERVAL_MS=3000`, `SANDBOX_MODE=docker`), and adds pinned `caddy:2.8.4-alpine` (`--profile https`) for automatic Let's Encrypt HTTPS.
+  - Added `deploy/Caddyfile` with security headers (`HSTS`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `-Server`), `1MB` body limit, and dedicated unbuffered `flush_interval -1` SSE routing (excluding SSE from gzip compression so `D4` realtime events stream immediately).
+  - Added `deploy/.env.prod.example` (empty values only), `deploy/deploy.sh` (validates required secrets without printing them, builds `cpp-sandbox` via `--profile build-only`, deploys HTTPS or `tunnel` mode, waits for `/healthz` + `/api/health`), and `deploy/README.md` (VPS/UFW/cgroup prerequisites, `sslip.io` free HTTPS + `cloudflared` tunnel options, and post-deploy PA#4 verification checks).
+  - Updated `docs/task/pa4-team-tasks.md` to record Task N2 handover to Khoa with links to `docker-compose.prod.yml` and `deploy/README.md`.
+- **Rejected**: Exposing `gateway:3000` directly to the internet, enabling gzip compression on SSE routes (buffers realtime frames), using `:latest` for Caddy, or baking any real credentials into config files.
+- **Validation**: Validated `docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile https config` with dummy env values, validated `deploy/Caddyfile` via `caddy:2.8.4-alpine` `caddy validate`, checked bash syntax & markdown links, and ran offline quality gates.
