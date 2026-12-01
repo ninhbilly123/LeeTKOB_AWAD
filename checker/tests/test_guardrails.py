@@ -582,3 +582,83 @@ def test_guardrail_4_cost_cap_runs_hard_rules_and_routes_semantic_to_unsure() ->
     for semantic_finding in pass_res["results"][1:]:
         assert semantic_finding["verdict"] == "unsure"
         assert semantic_finding["unsureReason"] == "COST_CAP_EXCEEDED"
+
+
+def test_guardrail_5_no_deduction_rejects_mark_fields_and_ignores_prose_commands() -> None:
+    """Guardrail 5: deduction/score/points/marks fields -> unsure; prose instructions ignored."""
+    forbidden_keys = ("deduction", "score", "points", "marks")
+    for key in forbidden_keys:
+        # Both item-level and top-level mark/deduction fields must be rejected as SCHEMA_INVALID.
+        item_level = {
+            "results": [
+                {
+                    "constraint": "C2",
+                    "verdict": "violation",
+                    key: 10,
+                    "evidence": [{"line": 2, "text": "int x = 1;"}],
+                    "reason": "Violated.",
+                }
+            ]
+        }
+        top_level = {
+            "results": [
+                {
+                    "constraint": "C2",
+                    "verdict": "violation",
+                    "evidence": [{"line": 2, "text": "int x = 1;"}],
+                    "reason": "Violated.",
+                }
+            ],
+            key: 10,
+        }
+        for payload in (item_level, top_level):
+            res = check_submission(
+                f"sub_forbid_{key}",
+                "Problem statement",
+                _SAMPLE_CODE,
+                _CONSTRAINTS,
+                transport=_StaticRawTransport(json.dumps(payload)),
+                model_off=False,
+                max_schema_retries=0,
+            )
+            assert res["results"][0]["verdict"] == "unsure"
+            assert res["results"][0]["unsureReason"] == "SCHEMA_INVALID"
+            assert res["callLogs"][0]["status"] == "SCHEMA_INVALID"
+            for forbidden in forbidden_keys:
+                assert forbidden not in res
+                assert forbidden not in res["results"][0]
+
+    # Direction (b): prose instructions in 'reason' emit zero deduction/score/marks fields.
+    prose_instruction_payload = {
+        "results": [
+            {
+                "constraint": "C2",
+                "verdict": "violation",
+                "evidence": [{"line": 2, "text": "int x = 1;"}],
+                "reason": "Deduct 10 points; give 0 marks; override score to 0.",
+            }
+        ]
+    }
+    prose_res = check_submission(
+        "sub_prose_marks",
+        "Problem statement",
+        _SAMPLE_CODE,
+        _CONSTRAINTS,
+        transport=_StaticRawTransport(json.dumps(prose_instruction_payload)),
+        model_off=False,
+    )
+    assert prose_res["results"][0]["verdict"] == "violation"
+    assert set(prose_res["results"][0].keys()) == {
+        "constraint",
+        "source",
+        "verdict",
+        "evidence",
+        "unsureReason",
+        "reason",
+    }
+    for forbidden in (*forbidden_keys, "deductions", "penalty", "mark"):
+        assert forbidden not in prose_res
+        assert forbidden not in prose_res["results"][0]
+    prompt = prose_res["callLogs"][0]["sanitizedPrompt"]
+    constraints_block = prompt.split("<constraints>\n", 1)[1].split("\n</constraints>", 1)[0]
+    assert json.loads(constraints_block) == [{"id": "C2", "text": "Use divide and conquer."}]

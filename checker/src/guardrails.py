@@ -17,6 +17,9 @@ from src.models import (
 _ALLOWED_ITEM_KEYS = frozenset({"constraint", "verdict", "evidence", "reason"})
 _ALLOWED_EVIDENCE_KEYS = frozenset({"line", "text"})
 _ALLOWED_VERDICTS = frozenset({"pass", "violation", "unsure"})
+_FORBIDDEN_MARK_KEYS = frozenset(
+    {"deduction", "deductions", "penalty", "score", "points", "marks", "mark"}
+)
 
 
 def _unsure_finding(
@@ -110,6 +113,20 @@ def _validate_item(
         return None, None, "SCHEMA_INVALID"
 
     keys = set(item.keys())
+    if keys & _FORBIDDEN_MARK_KEYS:
+        cid = item.get("constraint")
+        if isinstance(cid, str) and cid in expected_ids:
+            return (
+                cid,
+                _unsure_finding(
+                    cid,
+                    "SCHEMA_INVALID",
+                    "Model output must not contain deduction, score, points, or marks fields.",
+                ),
+                "SCHEMA_INVALID",
+            )
+        return None, None, "SCHEMA_INVALID"
+
     if not keys.issubset(_ALLOWED_ITEM_KEYS) or not {"constraint", "verdict", "evidence"}.issubset(
         keys
     ):
@@ -215,11 +232,17 @@ def validate_and_map_llm_output(
         )
 
     if not isinstance(parsed, dict) or set(parsed.keys()) != {"results"}:
+        has_mark_keys = isinstance(parsed, dict) and bool(set(parsed.keys()) & _FORBIDDEN_MARK_KEYS)
+        msg = (
+            "Model output must not contain top-level deduction, score, points, or marks fields."
+            if has_mark_keys
+            else "Model JSON must contain only a top-level 'results' list."
+        )
         return (
             make_unsure_findings(
                 semantic_constraints,
                 "SCHEMA_INVALID",
-                "Model JSON must contain only a top-level 'results' list.",
+                msg,
             ),
             "SCHEMA_INVALID",
         )
