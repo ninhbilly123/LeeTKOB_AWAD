@@ -1079,3 +1079,21 @@ Team Members:
   - Updated `PA4.md` Section 2 with exact required-check, fork-PR guard, and `CODEOWNERS` documentation.
 - **Rejected**: Using `pull_request_target` (secret exfiltration hazard on fork PRs), skipping `eval-gate` as green when `GEMINI_API_KEY` is empty, reading pre-committed `predictions.jsonl` inside CI, or using `--timeout 25` which caused Free-tier timeouts in prior Run 3 (`75.7%` recall).
 - **Validation**: Ran all 4 canonical offline quality gates (`npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run test`) locally plus YAML syntax validation; verified `Eval Gate (Dev & Team Real-Model Eval)` live on GitHub Actions PR before enabling it as a required status check on `main`.
+
+
+---
+
+## 2026-12-02 — Enforce Eval Gate Required Check on `main` & Prove Blocked Red PR → Checker Fix Green (Task N1, PR #55)
+
+- **Tool**: Antigravity (GitHub Ruleset API update, live CI Eval Gate verification, evidence capture).
+- **Asked for**: Enforce `Eval Gate (Dev & Team Real-Model Eval)` as a required status check on `main` (Ruleset `26341754`, Phương án B), prove with a real PR that the gate blocks a merge when the checker fails and unlocks only after fixing the checker (not eval data/labels), and record all verified links + 1-CI-run cost in `PA4.md` and `docs/evidence/main-ruleset.json`.
+- **Kept**: Byte-identical `leetkob-eval/` and untouched `leetkob-eval-team/`, strict non-bypassed `Eval Gate` required check on `main`, and zero edits to any eval labels or tests.
+- **Changed**:
+  - Updated GitHub Ruleset `Protect main branch` (`26341754`) to require both `Quality Gate (Lint, Format, Typecheck, Test)` and `Eval Gate (Dev & Team Real-Model Eval)` and saved the live snapshot to `docs/evidence/main-ruleset.json`.
+  - On **PR #54** (`ci/pa4-eval-gate-and-codeowners`), first run (`46756023256`) passed `leetkob-eval` (`100.0%` recall, `0` wrongful) but failed `leetkob-eval-team` (`88.9%`, `8/9`) due to a single Free-tier timeout at `--timeout 45 --delay-ms 4500`; increased CI pacing to `--timeout 60 --delay-ms 5000` + added non-OK call status logging (`f82e6e0`) → run `46757668984` passed `51/51` OK calls (`100.0%` recall, `0` wrongful, `0.0%` unsure on both datasets) and merged (`e5f14b0`).
+  - On **PR #55** (`fix/pa4-eval-gate-blocked-proof`):
+    - Initial mild prompt tweak (`5ddd81c`) still passed real Gemini eval (`46759503779`); replaced with an overly strict loop-rejection prompt bug (`7d6687c`, `checker/src/sanitizer.py`) that passed all 47 offline unit tests (`Quality Gate` & `Sandbox Security Suite` GREEN) while failing `Eval Gate` ([run `46760817600`](https://github.com/ninhbilly123/LeeTKOB_AWAD/actions/runs/46760817600)) with **`FAIL (7 wrongful deduction(s))`** and forcing **`mergeStateStatus: BLOCKED`** on `main`.
+    - Pushed pure checker-only fix commit [`e868aab`](https://github.com/ninhbilly123/LeeTKOB_AWAD/commit/e868aaba7e59aa35d7b7dd8fcb5d637523c0d442) (`checker/src/sanitizer.py`: `1 file changed, 2 deletions(-)`) → [run `46761906962`](https://github.com/ninhbilly123/LeeTKOB_AWAD/actions/runs/46761906962) passed all 3 jobs (`51/51` OK calls, `0` wrongful, `100.0%` recall, `0.0%` unsure on both `leetkob-eval` and `leetkob-eval-team`, `$0.006954` paid-tier est. / `$0.00` Free tier actual) and unlocked **`mergeStateStatus: CLEAN`**.
+  - Updated `PA4.md` Section 2 with all verified PR/commit/run links and exact live 1-CI-run cost, and updated `docs/task/pa4-team-tasks.md`.
+- **Rejected**: Silencing the single team-set timeout on PR #54 with `continue-on-error` or weakening `eval.mjs` thresholds; instead tuned Free-tier pacing cleanly (`--timeout 60 --delay-ms 5000`) and verified `51/51` OK calls across consecutive live runs.
+- **Validation**: Verified Ruleset `26341754` live via GitHub API, verified PR #55 `mergeStateStatus` transition `BLOCKED` (`7d6687c` / `46760817600`) → `CLEAN` (`e868aab` / `46761906962`), verified `0` broken local Markdown links in `PA4.md`, and ran `npm run lint` + `npm run format:check`.
