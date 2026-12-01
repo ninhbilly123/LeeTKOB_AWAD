@@ -143,8 +143,8 @@ jobs:
             --data ../leetkob-eval \
             --output /tmp/dev-predictions.jsonl \
             --call-log /tmp/dev-call-log.jsonl \
-            --timeout 45 \
-            --delay-ms 4500)
+            --timeout 60 \
+            --delay-ms 5000)
           node leetkob-eval/eval.mjs \
             --data leetkob-eval \
             --predictions /tmp/dev-predictions.jsonl \
@@ -155,13 +155,13 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           MODEL_OFF: "0"
         run: |
-          sleep 5
+          sleep 6
           (cd checker && python -m src \
             --data ../leetkob-eval-team \
             --output /tmp/team-predictions.jsonl \
             --call-log /tmp/team-call-log.jsonl \
-            --timeout 45 \
-            --delay-ms 4500)
+            --timeout 60 \
+            --delay-ms 5000)
           node leetkob-eval/eval.mjs \
             --data leetkob-eval-team \
             --predictions /tmp/team-predictions.jsonl \
@@ -174,21 +174,32 @@ jobs:
           const fs = require('node:fs');
           const readJson = (p) => (fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : null);
           const readLogs = (p) => {
-            if (!fs.existsSync(p)) return { calls: 0, ok: 0, inTok: 0, outTok: 0, cost: 0 };
+            if (!fs.existsSync(p)) return { calls: 0, ok: 0, inTok: 0, outTok: 0, cost: 0, byStatus: {} };
             const rows = fs.readFileSync(p, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+            const byStatus = {};
+            for (const r of rows) {
+              const st = String(r.status || 'UNKNOWN');
+              byStatus[st] = (byStatus[st] || 0) + 1;
+            }
             return {
               calls: rows.length,
               ok: rows.filter((r) => r.status === 'OK').length,
               inTok: rows.reduce((s, r) => s + (Number(r.inputTokens) || 0), 0),
               outTok: rows.reduce((s, r) => s + (Number(r.outputTokens) || 0), 0),
               cost: rows.reduce((s, r) => s + (Number(r.estimatedCostUsd) || 0), 0),
+              byStatus,
             };
           };
+          const fmtStatuses = (byStatus) => {
+            const nonOk = Object.entries(byStatus).filter(([k]) => k !== 'OK');
+            return nonOk.length ? ` (${nonOk.map(([k, v]) => `${k}:${v}`).join(', ')})` : '';
+          };
           const fmtRow = (label, sum, log) => {
-            if (!sum) return `| ${label} | _(not completed)_ | - | - | ${log.ok}/${log.calls} | ${log.inTok} / ${log.outTok} | $${log.cost.toFixed(6)} |`;
+            const callCol = `${log.ok}/${log.calls}${fmtStatuses(log.byStatus)}`;
+            if (!sum) return `| ${label} | _(not completed)_ | - | - | ${callCol} | ${log.inTok} / ${log.outTok} | $${log.cost.toFixed(6)} |`;
             const rec = `${(sum.recall * 100).toFixed(1)}% (${sum.caught}/${sum.violationLabels})`;
             const uns = `${(sum.unsureRate * 100).toFixed(1)}% (${sum.unsure}/${sum.pairs})`;
-            return `| ${label} | ${sum.pass ? 'PASS' : 'FAIL'} | ${sum.wrongful} | ${rec} · unsure ${uns} | ${log.ok}/${log.calls} | ${log.inTok} / ${log.outTok} | $${log.cost.toFixed(6)} |`;
+            return `| ${label} | ${sum.pass ? 'PASS' : 'FAIL'} | ${sum.wrongful} | ${rec} · unsure ${uns} | ${callCol} | ${log.inTok} / ${log.outTok} | $${log.cost.toFixed(6)} |`;
           };
           const devSum = readJson('/tmp/dev-summary.json');
           const devLog = readLogs('/tmp/dev-call-log.jsonl');
