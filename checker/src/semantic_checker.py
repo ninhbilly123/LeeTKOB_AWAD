@@ -103,7 +103,8 @@ def check_submission(
         for f in make_unsure_findings(
             semantic_constraints,
             "COST_CAP_EXCEEDED",
-            "Lab cost cap exceeded; routed to TA manual review.",
+            "Lab LLM cost cap exceeded; remaining semantic constraints skipped and "
+            "routed to TA manual review.",
         ):
             findings_by_id[f["constraint"]] = f
         return {

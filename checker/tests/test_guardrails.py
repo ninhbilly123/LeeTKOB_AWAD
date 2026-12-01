@@ -491,3 +491,94 @@ def test_guardrail_3_timeout_slow_transport_and_retry_budget() -> None:
     assert retry_res["results"][0]["verdict"] == "unsure"
     assert retry_res["results"][0]["unsureReason"] == "TIMEOUT"
     assert [log["status"] for log in retry_res["callLogs"]] == ["SCHEMA_INVALID", "TIMEOUT"]
+
+
+class _CountingPassTransport:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def generate(self, prompt: str, model: str, timeout_seconds: float) -> LlmRawResponse:
+        self.calls += 1
+        return LlmRawResponse(
+            text=json.dumps(
+                {
+                    "results": [
+                        {
+                            "constraint": "C2",
+                            "verdict": "pass",
+                            "evidence": [],
+                            "reason": "Should never be reached when cost cap is exceeded.",
+                        },
+                        {
+                            "constraint": "C3",
+                            "verdict": "pass",
+                            "evidence": [],
+                            "reason": "Should never be reached when cost cap is exceeded.",
+                        },
+                    ]
+                }
+            ),
+            request_id=f"req_unexpected_{self.calls}",
+            model=model,
+            input_tokens=100,
+            output_tokens=20,
+            latency_ms=10,
+        )
+
+
+def test_guardrail_4_cost_cap_runs_hard_rules_and_routes_semantic_to_unsure() -> None:
+    """Guardrail 4: cost_cap_exceeded keeps AST hard rules, skips LLM, explains to TA."""
+    mixed_constraints: list[ConstraintInput] = [
+        {"id": "C1", "text": "Do not call `std::sort`.", "deduction": 4},
+        {"id": "C2", "text": "Use recursive merge sort.", "deduction": 3},
+        {"id": "C3", "text": "Use O(n log n) time complexity.", "deduction": 3},
+    ]
+    violating_code = (
+        "#include <algorithm>\n"
+        "int main() {\n"
+        "    int a[2] = {2, 1};\n"
+        "    std::sort(a, a + 2);\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    compliant_code = "int main() {\n    return 0;\n}\n"
+
+    transport = _CountingPassTransport()
+    viol_res = check_submission(
+        "sub_cap_viol",
+        "Sort numbers.",
+        violating_code,
+        mixed_constraints,
+        transport=transport,
+        cost_cap_exceeded=True,
+        model_off=False,
+    )
+    assert transport.calls == 0
+    assert viol_res["callLogs"] == []
+    assert viol_res["model"] is None
+    assert viol_res["results"][0]["source"] == "HARD_RULE"
+    assert viol_res["results"][0]["verdict"] == "violation"
+    assert viol_res["results"][0]["evidence"] == [{"line": 4, "text": "std::sort(a, a + 2);"}]
+    for semantic_finding in viol_res["results"][1:]:
+        assert semantic_finding["verdict"] == "unsure"
+        assert semantic_finding["unsureReason"] == "COST_CAP_EXCEEDED"
+        assert semantic_finding["evidence"] == []
+        assert semantic_finding["reason"] is not None
+        assert "cost cap" in semantic_finding["reason"].lower()
+
+    pass_res = check_submission(
+        "sub_cap_pass",
+        "Sort numbers.",
+        compliant_code,
+        mixed_constraints,
+        transport=transport,
+        cost_cap_exceeded=True,
+        model_off=False,
+    )
+    assert transport.calls == 0
+    assert pass_res["callLogs"] == []
+    assert pass_res["results"][0]["source"] == "HARD_RULE"
+    assert pass_res["results"][0]["verdict"] == "pass"
+    for semantic_finding in pass_res["results"][1:]:
+        assert semantic_finding["verdict"] == "unsure"
+        assert semantic_finding["unsureReason"] == "COST_CAP_EXCEEDED"
