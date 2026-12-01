@@ -123,7 +123,8 @@ def check_submission(
     semantic_findings: list[ConstraintFinding] = []
     actual_model = resolved_model
     max_attempts = max(0, max_schema_retries) + 1
-    total_deadline = time.monotonic() + max(0.05, timeout_seconds)
+    effective_timeout = max(0.05, timeout_seconds)
+    total_deadline = time.monotonic() + effective_timeout
 
     for attempt in range(max_attempts):
         if attempt > 0:
@@ -132,7 +133,7 @@ def check_submission(
                 break
             attempt_timeout = remaining_budget
         else:
-            attempt_timeout = timeout_seconds
+            attempt_timeout = effective_timeout
 
         attempt_prompt = prompt if attempt == 0 else f"{prompt}\n\n{_SCHEMA_RETRY_SUFFIX}"
         started = time.monotonic()
@@ -146,6 +147,10 @@ def check_submission(
 
         try:
             raw_resp = active_transport.generate(attempt_prompt, resolved_model, attempt_timeout)
+            if time.monotonic() > total_deadline:
+                raise TimeoutError(
+                    f"Model call exceeded total {effective_timeout}s timeout budget."
+                )
             request_id = raw_resp.request_id
             actual_model = raw_resp.model
             raw_response_text = raw_resp.text[:_MAX_RAW_RESPONSE_CHARS]

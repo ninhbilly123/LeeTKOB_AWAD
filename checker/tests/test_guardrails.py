@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 from src.guardrails import validate_and_map_llm_output
 from src.llm_client import LlmRawResponse
@@ -402,3 +403,91 @@ def test_guardrail_2_evidence_exact_line_comment_only_and_original_mapping() -> 
         {"line": 3, "text": "for (int i = 0; i < 5; i++) {} // trailing note"}
     ]
     assert ok_res["callLogs"][0]["status"] == "OK"
+
+
+class _SlowOverBudgetTransport:
+    def __init__(self, delay_seconds: float, response_text: str) -> None:
+        self._delay_seconds = delay_seconds
+        self._response_text = response_text
+        self.observed_timeouts: list[float] = []
+
+    def generate(self, prompt: str, model: str, timeout_seconds: float) -> LlmRawResponse:
+        self.observed_timeouts.append(timeout_seconds)
+        time.sleep(self._delay_seconds)
+        return LlmRawResponse(
+            text=self._response_text,
+            request_id="req_slow_over_budget",
+            model=model,
+            input_tokens=50,
+            output_tokens=15,
+            latency_ms=int(self._delay_seconds * 1000),
+        )
+
+
+class _RetryTimeoutTransport:
+    def __init__(self, first_response: str) -> None:
+        self._first_response = first_response
+        self.observed_timeouts: list[float] = []
+
+    def generate(self, prompt: str, model: str, timeout_seconds: float) -> LlmRawResponse:
+        self.observed_timeouts.append(timeout_seconds)
+        if len(self.observed_timeouts) == 1:
+            time.sleep(0.05)
+            return LlmRawResponse(
+                text=self._first_response,
+                request_id="req_attempt_1",
+                model=model,
+                input_tokens=60,
+                output_tokens=10,
+                latency_ms=50,
+            )
+        raise TimeoutError("Simulated retry timeout within remaining budget")
+
+
+def test_guardrail_3_timeout_slow_transport_and_retry_budget() -> None:
+    """Guardrail 3: slow/over-budget calls and timed-out schema retries degrade to unsure."""
+    valid_json = json.dumps(
+        {
+            "results": [
+                {
+                    "constraint": "C2",
+                    "verdict": "pass",
+                    "evidence": [],
+                    "reason": "Looks valid.",
+                }
+            ]
+        }
+    )
+    slow_transport = _SlowOverBudgetTransport(delay_seconds=0.12, response_text=valid_json)
+    slow_res = check_submission(
+        "sub_slow_over_budget",
+        "Problem statement",
+        _SAMPLE_CODE,
+        _CONSTRAINTS,
+        transport=slow_transport,
+        timeout_seconds=0.05,
+        model_off=False,
+    )
+    assert len(slow_transport.observed_timeouts) == 1
+    assert slow_res["results"][0]["verdict"] == "unsure"
+    assert slow_res["results"][0]["unsureReason"] == "TIMEOUT"
+    assert slow_res["results"][0]["evidence"] == []
+    assert slow_res["callLogs"][0]["status"] == "TIMEOUT"
+
+    # When attempt 1 is SCHEMA_INVALID and retry times out, remaining budget shrinks and -> TIMEOUT
+    retry_timeout_transport = _RetryTimeoutTransport(first_response="{not json")
+    retry_res = check_submission(
+        "sub_retry_timeout",
+        "Problem statement",
+        _SAMPLE_CODE,
+        _CONSTRAINTS,
+        transport=retry_timeout_transport,
+        timeout_seconds=1.3,
+        model_off=False,
+    )
+    assert len(retry_timeout_transport.observed_timeouts) == 2
+    assert retry_timeout_transport.observed_timeouts[0] == 1.3
+    assert 0.0 < retry_timeout_transport.observed_timeouts[1] < 1.3
+    assert retry_res["results"][0]["verdict"] == "unsure"
+    assert retry_res["results"][0]["unsureReason"] == "TIMEOUT"
+    assert [log["status"] for log in retry_res["callLogs"]] == ["SCHEMA_INVALID", "TIMEOUT"]
