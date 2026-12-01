@@ -1,0 +1,40 @@
+# Caddy v2 reverse proxy for LeeTKOB production deployment (automatic Let's Encrypt HTTPS).
+# Set PUBLIC_DOMAIN in .env (custom domain OR free wildcard DNS like leetkob.203-0-113-10.sslip.io).
+
+{$PUBLIC_DOMAIN} {
+	request_body {
+		max_size 1MB
+	}
+
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+
+	# Unbuffered SSE stream (no gzip buffering) for realtime submission verdicts (D4)
+	@sse {
+		path_regexp sse ^/api/(?:v1/)?(?:labs/[^/]+/)?submissions/[^/]+/events$
+	}
+
+	handle @sse {
+		reverse_proxy web:8080 {
+			flush_interval -1
+			transport http {
+				read_timeout 5m
+			}
+		}
+	}
+
+	# React SPA + /api/* REST traffic via internal non-root Nginx container
+	handle {
+		encode zstd gzip
+		reverse_proxy web:8080 {
+			transport http {
+				read_timeout 65s
+			}
+		}
+	}
+}
