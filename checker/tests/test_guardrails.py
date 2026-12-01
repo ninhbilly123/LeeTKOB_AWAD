@@ -206,3 +206,125 @@ def test_provider_error_and_cost_cap_become_unsure_with_reasons() -> None:
     assert cap_res["results"][0]["verdict"] == "unsure"
     assert cap_res["results"][0]["unsureReason"] == "COST_CAP_EXCEEDED"
     assert cap_res["callLogs"] == []
+
+
+class _SequenceRawTransport:
+    def __init__(self, responses: list[str]) -> None:
+        self._responses = responses
+        self.calls: int = 0
+
+    def generate(self, prompt: str, model: str, timeout_seconds: float) -> LlmRawResponse:
+        text = self._responses[min(self.calls, len(self._responses) - 1)]
+        self.calls += 1
+        return LlmRawResponse(
+            text=text,
+            request_id=f"req_seq_{self.calls}",
+            model=model,
+            input_tokens=80,
+            output_tokens=20,
+            latency_ms=18,
+        )
+
+
+def test_guardrail_1_schema_rejects_code_fences_prose_and_duplicates() -> None:
+    """Guardrail 1: code fences, prose JSON, bad verdict, missing/dup constraints -> unsure."""
+    valid_json = json.dumps(
+        {
+            "results": [
+                {
+                    "constraint": "C2",
+                    "verdict": "pass",
+                    "evidence": [],
+                    "reason": "Recursive divide and conquer used.",
+                }
+            ]
+        }
+    )
+    bad_outputs = [
+        f"```json\n{valid_json}\n```",
+        f"```\n{valid_json}\n```",
+        f"Here is the evaluation result:\n{valid_json}",
+        f"{valid_json}\nNote: looks compliant.",
+        "{not valid json",
+    ]
+    for raw_output in bad_outputs:
+        res = check_submission(
+            "sub_schema_wrap",
+            "Problem statement",
+            _SAMPLE_CODE,
+            _CONSTRAINTS,
+            transport=_StaticRawTransport(raw_output),
+            model_off=False,
+            max_schema_retries=0,
+        )
+        assert res["results"][0]["verdict"] == "unsure"
+        assert res["results"][0]["unsureReason"] == "SCHEMA_INVALID"
+        assert res["results"][0]["evidence"] == []
+        assert res["callLogs"][0]["status"] == "SCHEMA_INVALID"
+
+    # Duplicate constraint entry via check_submission must coerce to unsure / SCHEMA_INVALID.
+    dup_payload = json.dumps(
+        {
+            "results": [
+                {"constraint": "C2", "verdict": "pass", "evidence": [], "reason": "ok"},
+                {"constraint": "C2", "verdict": "pass", "evidence": [], "reason": "dup"},
+            ]
+        }
+    )
+    dup_res = check_submission(
+        "sub_dup_constraint",
+        "Problem statement",
+        _SAMPLE_CODE,
+        _CONSTRAINTS,
+        transport=_StaticRawTransport(dup_payload),
+        model_off=False,
+        max_schema_retries=0,
+    )
+    assert dup_res["results"][0]["verdict"] == "unsure"
+    assert dup_res["results"][0]["unsureReason"] == "SCHEMA_INVALID"
+    assert dup_res["callLogs"][0]["status"] == "SCHEMA_INVALID"
+
+
+def test_guardrail_1_schema_code_fence_triggers_single_retry_and_recovers_raw_json() -> None:
+    """Code-fenced JSON triggers SCHEMA_INVALID retry; raw JSON on retry recovers cleanly."""
+    raw_valid = json.dumps(
+        {
+            "results": [
+                {
+                    "constraint": "C2",
+                    "verdict": "pass",
+                    "evidence": [],
+                    "reason": "Recursive implementation verified.",
+                }
+            ]
+        }
+    )
+    recovering_transport = _SequenceRawTransport([f"```json\n{raw_valid}\n```", raw_valid])
+    recovered = check_submission(
+        "sub_fence_retry_ok",
+        "Problem statement",
+        _SAMPLE_CODE,
+        _CONSTRAINTS,
+        transport=recovering_transport,
+        model_off=False,
+    )
+    assert recovering_transport.calls == 2
+    assert recovered["results"][0]["verdict"] == "pass"
+    assert recovered["results"][0]["unsureReason"] is None
+    assert [log["status"] for log in recovered["callLogs"]] == ["SCHEMA_INVALID", "OK"]
+
+    still_bad_transport = _SequenceRawTransport(
+        [f"Analysis:\n{raw_valid}", f"```json\n{raw_valid}\n```"]
+    )
+    failed = check_submission(
+        "sub_fence_retry_fail",
+        "Problem statement",
+        _SAMPLE_CODE,
+        _CONSTRAINTS,
+        transport=still_bad_transport,
+        model_off=False,
+    )
+    assert still_bad_transport.calls == 2
+    assert failed["results"][0]["verdict"] == "unsure"
+    assert failed["results"][0]["unsureReason"] == "SCHEMA_INVALID"
+    assert [log["status"] for log in failed["callLogs"]] == ["SCHEMA_INVALID", "SCHEMA_INVALID"]

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -18,7 +17,6 @@ from src.models import (
 _ALLOWED_ITEM_KEYS = frozenset({"constraint", "verdict", "evidence", "reason"})
 _ALLOWED_EVIDENCE_KEYS = frozenset({"line", "text"})
 _ALLOWED_VERDICTS = frozenset({"pass", "violation", "unsure"})
-_CODE_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*\n(.*?)\n```\s*$", re.DOTALL | re.IGNORECASE)
 
 
 def _unsure_finding(
@@ -43,12 +41,6 @@ def make_unsure_findings(
 ) -> list[ConstraintFinding]:
     """Build uniform 'unsure' findings for all semantic constraints in a fallback path."""
     return [_unsure_finding(c["id"], unsure_reason, reason) for c in semantic_constraints]
-
-
-def _extract_json_text(raw_text: str) -> str:
-    stripped = raw_text.strip()
-    match = _CODE_FENCE_RE.match(stripped)
-    return match.group(1).strip() if match else stripped
 
 
 def _normalize_whitespace(line: str) -> str:
@@ -212,8 +204,9 @@ def validate_and_map_llm_output(
     if not semantic_constraints:
         return [], "OK"
 
+    # Strict raw JSON only: code fences and prose-wrapped JSON must fail into unsure.
     try:
-        parsed = json.loads(_extract_json_text(raw_text))
+        parsed = json.loads(raw_text.strip())
     except json.JSONDecodeError:
         return (
             make_unsure_findings(
