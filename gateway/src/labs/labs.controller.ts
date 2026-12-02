@@ -27,6 +27,23 @@ import {
 } from '../submissions/submissions.types';
 import { CreateLabInput } from './dto/create-lab.dto';
 import { LabsService } from './labs.service';
+import { parseTestCasesZipBuffer } from './test-cases-zip.util';
+
+const ALLOWED_ZIP_MEDIA_TYPES = new Set([
+  'application/zip',
+  'application/x-zip-compressed',
+  'application/octet-stream',
+]);
+
+function assertZipContentType(contentType: string | undefined): void {
+  const mime = contentType?.split(';')[0].trim().toLowerCase() ?? '';
+  if (!ALLOWED_ZIP_MEDIA_TYPES.has(mime)) {
+    throw problemException(
+      HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+      'ZIP upload requests must use Content-Type: application/zip (or application/octet-stream).',
+    );
+  }
+}
 
 function isNonEmptyString(val: unknown): val is string {
   return typeof val === 'string' && val.trim().length > 0;
@@ -228,6 +245,30 @@ export function parseCreateLabPayload(
 @UseGuards(JwtAuthGuard)
 export class LabsController {
   constructor(private readonly labsService: LabsService) {}
+
+  @Post('test-cases/parse-zip')
+  @HttpCode(200)
+  parseTestCasesZip(
+    @Headers('content-type') contentType: string | undefined,
+    @Req() req: JwtAuthenticatedRequest,
+  ) {
+    if (req.user.role !== 'TA' && req.user.role !== 'ADMIN') {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Only Teaching Assistants or Administrators may upload test-case ZIP archives (C2).',
+      );
+    }
+    assertZipContentType(contentType);
+    const rawBody = (req as unknown as { body?: unknown }).body;
+    if (!Buffer.isBuffer(rawBody) || rawBody.length === 0) {
+      throw problemException(
+        HttpStatus.BAD_REQUEST,
+        'Request body must contain raw ZIP archive bytes.',
+        'invalid-zip-archive',
+      );
+    }
+    return parseTestCasesZipBuffer(rawBody);
+  }
 
   @Post()
   @HttpCode(201)

@@ -8,6 +8,7 @@ import {
   type EnrollStudentsResult,
   type LabConstraintRevisionsResponse,
   type LabSummary,
+  type ParsedTestCasesZipResult,
   type StudentLabDetail,
   type TaLabDetail,
   type UpdateLabConstraintItem,
@@ -50,6 +51,7 @@ import type {
   SubmissionSourceView,
 } from '../types/submission';
 import { isValidUuidV4 } from '../utils/idempotency';
+import { parseTestCasesZipBytes } from '../utils/test-cases-zip';
 import { utf8ByteLength } from '../utils/utf8';
 import type { LeeTkobApiClient } from './client.interface';
 import { createInitialSeed, type MockInternalSubmission, type MockUserRecord } from './mock-seed';
@@ -775,6 +777,22 @@ export class MockApiClient implements LeeTkobApiClient {
     };
     this.labs.unshift(created);
     return structuredClone(created);
+  }
+
+  async parseTestCasesZip(token: string, file: Blob): Promise<ParsedTestCasesZipResult> {
+    const instance = '/labs/test-cases/parse-zip';
+    const user = this.authenticate(token, instance);
+    if (user.role !== 'TA' && user.role !== 'ADMIN') {
+      throw problemError(
+        403,
+        'forbidden',
+        'Forbidden',
+        'Chỉ Trợ giảng hoặc Admin mới được tải lên file .zip bộ test.',
+        instance,
+      );
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    return parseTestCasesZipBytes(bytes);
   }
 
   async getStudentLab(token: string, labId: string): Promise<StudentLabDetail> {

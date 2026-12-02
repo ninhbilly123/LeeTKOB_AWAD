@@ -1,6 +1,8 @@
 import type { JudgeVerdict } from './submission';
 
 export const MAX_CPP_CODE_BYTES = 65536; // Fixed 64 KiB limit per FAQ-05 & post-submissions.md
+export const MAX_TEST_CASES_ZIP_BYTES = 2 * 1024 * 1024; // 2 MiB compressed ZIP cap (C2)
+export const MAX_ZIP_TEST_CASES = 50;
 export const DEFAULT_CPU_LIMIT_SEC = 1; // 1–5s per FAQ-05
 export const DEFAULT_MEMORY_LIMIT_MB = 256; // 64–512 MB per FAQ-05
 
@@ -34,6 +36,29 @@ export interface TestCaseInput {
   isSample: boolean;
   input: string;
   expectedOutput: string;
+}
+
+export interface ParsedZipTestCaseItem extends TestCaseInput {
+  name: string;
+  inputFile: string;
+  outputFile: string;
+  isHidden: boolean;
+  inputBytes: number;
+  outputBytes: number;
+}
+
+export interface ParsedTestCasesZipSummary {
+  totalTests: number;
+  sampleCount: number;
+  hiddenCount: number;
+  compressedBytes: number;
+  uncompressedBytes: number;
+}
+
+export interface ParsedTestCasesZipResult {
+  testCases: ParsedZipTestCaseItem[];
+  summary: ParsedTestCasesZipSummary;
+  warnings: string[];
 }
 
 export interface SampleTestCase {

@@ -6,6 +6,7 @@ import type {
   EnrollStudentsResult,
   LabConstraintRevisionsResponse,
   LabSummary,
+  ParsedTestCasesZipResult,
   StudentLabDetail,
   TaLabDetail,
   UpdateLabConstraintItem,
@@ -494,6 +495,8 @@ export class HttpApiClient implements LeeTkobApiClient {
       method?: string;
       token?: string;
       body?: unknown;
+      rawBody?: BodyInit;
+      contentType?: string;
       extraHeaders?: Record<string, string>;
       _retried?: boolean;
     } = {},
@@ -507,7 +510,9 @@ export class HttpApiClient implements LeeTkobApiClient {
     if (options.token) {
       headers.Authorization = `Bearer ${options.token}`;
     }
-    if (options.body !== undefined) {
+    if (options.rawBody !== undefined) {
+      headers['Content-Type'] = options.contentType ?? 'application/octet-stream';
+    } else if (options.body !== undefined) {
       headers['Content-Type'] = 'application/json';
     }
 
@@ -516,7 +521,12 @@ export class HttpApiClient implements LeeTkobApiClient {
       response = await fetch(url, {
         method: options.method ?? 'GET',
         headers,
-        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+        body:
+          options.rawBody !== undefined
+            ? options.rawBody
+            : options.body !== undefined
+              ? JSON.stringify(options.body)
+              : undefined,
       });
     } catch {
       throw new ApiError({
@@ -744,6 +754,16 @@ export class HttpApiClient implements LeeTkobApiClient {
       },
     );
     return mapToTaLab(created);
+  }
+
+  async parseTestCasesZip(token: string, file: Blob): Promise<ParsedTestCasesZipResult> {
+    const buffer = await file.arrayBuffer();
+    return this.request<ParsedTestCasesZipResult>('/labs/test-cases/parse-zip', {
+      method: 'POST',
+      token,
+      rawBody: buffer,
+      contentType: 'application/zip',
+    });
   }
 
   async getStudentLab(token: string, labId: string): Promise<StudentLabDetail> {
