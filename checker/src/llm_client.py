@@ -19,7 +19,7 @@ from typing import Any, Protocol
 DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite-preview"
 DEFAULT_GEMINI_HOST = "generativelanguage.googleapis.com"
 DEFAULT_TIMEOUT_SECONDS = 30.0
-DEFAULT_MAX_TRANSIENT_RETRIES = 3
+DEFAULT_MAX_TRANSIENT_RETRIES = 4
 DEFAULT_MIN_INTERVAL_MS = 3000
 _RETRY_DELAY_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*(ms|s)$", re.IGNORECASE)
 _MAX_BACKOFF_SECONDS = 20.0
@@ -107,23 +107,49 @@ def _find_retry_delay_value(node: Any) -> str | None:
 
 
 def _parse_retry_delay_seconds(raw_body: str) -> float | None:
-    """Extract RetryInfo.retryDelay (e.g. '4.5s' or '1500ms') from Gemini JSON error body."""
+    """Extract RetryInfo.retryDelay (e.g. '4.5s' or '1500ms') from Gemini error bodies."""
     if not raw_body.strip():
         return None
     try:
         parsed = json.loads(raw_body)
     except json.JSONDecodeError:
-        return None
-    raw_delay = _find_retry_delay_value(parsed)
-    if raw_delay is None:
-        return None
-    match = _RETRY_DELAY_RE.match(raw_delay.strip())
-    if not match:
-        return None
-    value = float(match.group(1))
-    unit = match.group(2).lower()
-    seconds = value / 1000.0 if unit == "ms" else value
-    return seconds if seconds >= 0 else None
+        parsed = None
+
+    if parsed is not None:
+        raw_delay = _find_retry_delay_value(parsed)
+        if raw_delay is not None:
+            match = _RETRY_DELAY_RE.match(raw_delay.strip())
+            if match:
+                value = float(match.group(1))
+                unit = match.group(2).lower()
+                seconds = value / 1000.0 if unit == "ms" else value
+                if seconds >= 0:
+                    return seconds
+
+    for pattern in (_RETRY_DELAY_JSON_RE, _RETRY_IN_TEXT_RE):
+        text_match = pattern.search(raw_body)
+        if text_match is not None:
+            try:
+                parsed_sec = float(text_match.group(1))
+                if parsed_sec > 0:
+                    return parsed_sec
+            except ValueError:
+                pass
+    return None
+
+
+def _compute_backoff_seconds(attempt: int, retry_after: float | None = None) -> float:
+    if retry_after is not None:
+        return retry_after
+    return min(_MAX_BACKOFF_SECONDS, float(2 * (1 << attempt)))
+
+
+def _resolve_retry_hint_seconds(headers: Any, raw_body: str) -> float | None:
+    retry_after = _parse_retry_after_seconds(headers)
+    retry_delay = _parse_retry_delay_seconds(raw_body)
+    if retry_after is not None and retry_delay is not None:
+        return max(retry_after, retry_delay)
+    return retry_after if retry_after is not None else retry_delay
 
 
 def _resolve_min_interval_ms(explicit: int | None) -> int:
@@ -203,9 +229,10 @@ class GeminiHttpTransport:
         if attempt >= self._max_transient_retries:
             return False
         backoff = _compute_backoff_seconds(attempt, retry_after)
-        remaining_after_err = deadline - time.monotonic()
+        remaining_after_err = deadline - self._time_fn()
         if remaining_after_err <= backoff + 0.25:
             return False
+        self._bump_pacing_after_retry(backoff)
         self._sleep_fn(backoff)
         return True
 
@@ -219,9 +246,10 @@ class GeminiHttpTransport:
         if (
             attempt >= self._max_transient_retries
             or attempt_timeout >= remaining
-            or (deadline - time.monotonic()) <= _MIN_TIMEOUT_RETRY_REMAINING_SECONDS
+            or (deadline - self._time_fn()) <= _MIN_TIMEOUT_RETRY_REMAINING_SECONDS
         ):
             return False
+        self._bump_pacing_after_retry(0.5)
         self._sleep_fn(0.5)
         return True
 
@@ -278,25 +306,12 @@ class GeminiHttpTransport:
             except urllib.error.HTTPError as exc:
                 raw_error_body = exc.read(8192).decode("utf-8", errors="replace")
                 detail = raw_error_body[:300]
-                if exc.code in _RETRYABLE_HTTP_CODES and attempt < self._max_transient_retries:
-                    retry_after = _parse_retry_after_seconds(exc.headers)
-                    retry_delay = _parse_retry_delay_seconds(raw_error_body)
-                    if retry_after is not None and retry_delay is not None:
-                        backoff = max(retry_after, retry_delay)
-                    elif retry_after is not None:
-                        backoff = retry_after
-                    elif retry_delay is not None:
-                        backoff = retry_delay
-                    elif exc.code == 429:
-                        backoff = float(2 * (1 << attempt))
-                    else:
-                        backoff = float(1 << attempt)
-
-                    remaining_after_err = deadline - self._time_fn()
-                    if remaining_after_err > backoff + 0.25:
-                        self._bump_pacing_after_retry(backoff)
-                        self._sleep_fn(backoff)
-                        continue
+                if exc.code in _RETRYABLE_HTTP_CODES and self._sleep_for_retry(
+                    attempt,
+                    deadline,
+                    _resolve_retry_hint_seconds(exc.headers, raw_error_body),
+                ):
+                    continue
                 raise RuntimeError(f"Gemini HTTP {exc.code}: {detail}") from exc
             except TimeoutError as exc:
                 if self._sleep_for_timeout_retry(attempt, attempt_timeout, remaining, deadline):
