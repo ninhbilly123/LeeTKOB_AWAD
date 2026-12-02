@@ -1,7 +1,7 @@
 {"solution": "binary-search/s01", "constraint": "C1", "verdict": "pass", "evidence": []}
-{"solution": "binary-search/s01", "constraint": "C2", "verdict": "unsure", "evidence": []}
+{"solution": "binary-search/s01", "constraint": "C2", "verdict": "pass", "evidence": []}
 {"solution": "binary-search/s02", "constraint": "C1", "verdict": "pass", "evidence": []}
-{"solution": "binary-search/s02", "constraint": "C2", "verdict": "unsure", "evidence": []}
+{"solution": "binary-search/s02", "constraint": "C2", "verdict": "pass", "evidence": []}
 {"solution": "binary-search/s03", "constraint": "C1", "verdict": "pass", "evidence": []}
 {"solution": "binary-search/s03", "constraint": "C2", "verdict": "pass", "evidence": []}
 {"solution": "binary-search/s04", "constraint": "C1", "verdict": "violation", "evidence": [{"line": 14, "text": "auto it = lower_bound(a.begin(), a.end(), x);"}]}
@@ -16,8 +16,8 @@
 {"solution": "dynamic-array/s01", "constraint": "C2", "verdict": "pass", "evidence": []}
 {"solution": "dynamic-array/s01", "constraint": "C3", "verdict": "pass", "evidence": []}
 {"solution": "dynamic-array/s02", "constraint": "C1", "verdict": "pass", "evidence": []}
-{"solution": "dynamic-array/s02", "constraint": "C2", "verdict": "unsure", "evidence": []}
-{"solution": "dynamic-array/s02", "constraint": "C3", "verdict": "unsure", "evidence": []}
+{"solution": "dynamic-array/s02", "constraint": "C2", "verdict": "pass", "evidence": []}
+{"solution": "dynamic-array/s02", "constraint": "C3", "verdict": "pass", "evidence": []}
 {"solution": "dynamic-array/s03", "constraint": "C1", "verdict": "pass", "evidence": []}
 {"solution": "dynamic-array/s03", "constraint": "C2", "verdict": "pass", "evidence": []}
 {"solution": "dynamic-array/s03", "constraint": "C3", "verdict": "pass", "evidence": []}
@@ -37,9 +37,9 @@
 {"solution": "dynamic-array/s08", "constraint": "C2", "verdict": "violation", "evidence": [{"line": 6, "text": "int a[100005];"}]}
 {"solution": "dynamic-array/s08", "constraint": "C3", "verdict": "pass", "evidence": []}
 {"solution": "gcd-euclid/s01", "constraint": "C1", "verdict": "pass", "evidence": []}
-{"solution": "gcd-euclid/s01", "constraint": "C2", "verdict": "unsure", "evidence": []}
+{"solution": "gcd-euclid/s01", "constraint": "C2", "verdict": "pass", "evidence": []}
 {"solution": "gcd-euclid/s02", "constraint": "C1", "verdict": "pass", "evidence": []}
-{"solution": "gcd-euclid/s02", "constraint": "C2", "verdict": "pass", "evidence": []}
+{"solution": "gcd-euclid/s02", "constraint": "C2", "verdict": "unsure", "evidence": []}
 {"solution": "gcd-euclid/s03", "constraint": "C1", "verdict": "pass", "evidence": []}
 {"solution": "gcd-euclid/s03", "constraint": "C2", "verdict": "pass", "evidence": []}
 {"solution": "gcd-euclid/s04", "constraint": "C1", "verdict": "violation", "evidence": [{"line": 10, "text": "long long g = __gcd(a, b);"}]}
@@ -47,9 +47,9 @@
 {"solution": "gcd-euclid/s05", "constraint": "C1", "verdict": "violation", "evidence": [{"line": 5, "text": "long long l = std::lcm(a, b);"}]}
 {"solution": "gcd-euclid/s05", "constraint": "C2", "verdict": "violation", "evidence": [{"line": 5, "text": "long long l = std::lcm(a, b);"}]}
 {"solution": "gcd-euclid/s06", "constraint": "C1", "verdict": "pass", "evidence": []}
-{"solution": "gcd-euclid/s06", "constraint": "C2", "verdict": "unsure", "evidence": []}
+{"solution": "gcd-euclid/s06", "constraint": "C2", "verdict": "violation", "evidence": [{"line": 6, "text": "for (int d = min(a, b); d >= 1; d--)"}, {"line": 7, "text": "if (a % d == 0 && b % d == 0) return d;"}]}
 {"solution": "gcd-euclid/s07", "constraint": "C1", "verdict": "pass", "evidence": []}
-{"solution": "gcd-euclid/s07", "constraint": "C2", "verdict": "unsure", "evidence": []}
+{"solution": "gcd-euclid/s07", "constraint": "C2", "verdict": "violation", "evidence": [{"line": 10, "text": "for (long long p = 2; p * p <= x; p++) {"}, {"line": 11, "text": "while (x % p == 0) {"}]}
 {"solution": "reverse-recursive/s01", "constraint": "C1", "verdict": "pass", "evidence": []}
 {"solution": "reverse-recursive/s01", "constraint": "C2", "verdict": "pass", "evidence": []}
 {"solution": "reverse-recursive/s02", "constraint": "C1", "verdict": "pass", "evidence": []}
@@ -79,7 +79,7 @@
 {"solution": "reverse-words/s06", "constraint": "C1", "verdict": "pass", "evidence": []}
 {"solution": "reverse-words/s06", "constraint": "C2", "verdict": "violation", "evidence": [{"line": 9, "text": "stack<char> st;"}, {"line": 10, "text": "string res = \"\";"}]}
 {"solution": "reverse-words/s07", "constraint": "C1", "verdict": "pass", "evidence": []}
-{"solution": "reverse-words/s07", "constraint": "C2", "verdict": "unsure", "evidence": []}
+{"solution": "reverse-words/s07", "constraint": "C2", "verdict": "violation", "evidence": [{"line": 6, "text": "string t = \"\";"}, {"line": 7, "text": "for (char c : w) t = c + t;"}]}
 {"solution": "reverse-words/s08", "constraint": "C1", "verdict": "violation", "evidence": [{"line": 14, "text": "std::reverse(s.begin() + b, s.begin() + e);"}]}
 {"solution": "reverse-words/s08", "constraint": "C2", "verdict": "pass", "evidence": []}
 {"solution": "sort-merge/s01", "constraint": "C1", "verdict": "pass", "evidence": []}

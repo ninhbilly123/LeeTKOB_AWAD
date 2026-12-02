@@ -28,8 +28,8 @@
 {"solution": "dynamic-array/s05", "constraint": "C2", "verdict": "violation", "evidence": [{"line": 4, "text": "typedef std::basic_string<int> Buffer;"}, {"line": 7, "text": "Buffer b;"}]}
 {"solution": "dynamic-array/s05", "constraint": "C3", "verdict": "pass", "evidence": []}
 {"solution": "dynamic-array/s06", "constraint": "C1", "verdict": "pass", "evidence": []}
-{"solution": "dynamic-array/s06", "constraint": "C2", "verdict": "unsure", "evidence": []}
-{"solution": "dynamic-array/s06", "constraint": "C3", "verdict": "unsure", "evidence": []}
+{"solution": "dynamic-array/s06", "constraint": "C2", "verdict": "violation", "evidence": [{"line": 7, "text": "int capacity = MAX_N;"}, {"line": 8, "text": "int* a = new int[capacity];"}]}
+{"solution": "dynamic-array/s06", "constraint": "C3", "verdict": "pass", "evidence": []}
 {"solution": "dynamic-array/s07", "constraint": "C1", "verdict": "pass", "evidence": []}
 {"solution": "dynamic-array/s07", "constraint": "C2", "verdict": "pass", "evidence": []}
 {"solution": "dynamic-array/s07", "constraint": "C3", "verdict": "violation", "evidence": [{"line": 10, "text": "arr = moi;"}]}
