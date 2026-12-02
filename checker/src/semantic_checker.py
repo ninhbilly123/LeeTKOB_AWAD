@@ -103,7 +103,8 @@ def check_submission(
         for f in make_unsure_findings(
             semantic_constraints,
             "COST_CAP_EXCEEDED",
-            "Lab cost cap exceeded; routed to TA manual review.",
+            "Lab LLM cost cap exceeded; remaining semantic constraints skipped and "
+            "routed to TA manual review.",
         ):
             findings_by_id[f["constraint"]] = f
         return {
@@ -123,7 +124,8 @@ def check_submission(
     semantic_findings: list[ConstraintFinding] = []
     actual_model = resolved_model
     max_attempts = max(0, max_schema_retries) + 1
-    total_deadline = time.monotonic() + max(0.05, timeout_seconds)
+    effective_timeout = max(0.05, timeout_seconds)
+    total_deadline = time.monotonic() + effective_timeout
 
     for attempt in range(max_attempts):
         if attempt > 0:
@@ -132,7 +134,7 @@ def check_submission(
                 break
             attempt_timeout = remaining_budget
         else:
-            attempt_timeout = timeout_seconds
+            attempt_timeout = effective_timeout
 
         attempt_prompt = prompt if attempt == 0 else f"{prompt}\n\n{_SCHEMA_RETRY_SUFFIX}"
         started = time.monotonic()
@@ -146,6 +148,10 @@ def check_submission(
 
         try:
             raw_resp = active_transport.generate(attempt_prompt, resolved_model, attempt_timeout)
+            if time.monotonic() > total_deadline:
+                raise TimeoutError(
+                    f"Model call exceeded total {effective_timeout}s timeout budget."
+                )
             request_id = raw_resp.request_id
             actual_model = raw_resp.model
             raw_response_text = raw_resp.text[:_MAX_RAW_RESPONSE_CHARS]
@@ -170,10 +176,16 @@ def check_submission(
         except Exception as exc:
             latency_ms = int((time.monotonic() - started) * 1000)
             call_status = "PROVIDER_ERROR"
+            err_msg = str(exc)
+            err_summary = (
+                err_msg.split(":", 1)[0]
+                if err_msg.startswith(("Gemini HTTP ", "Gemini network error"))
+                else type(exc).__name__
+            )
             semantic_findings = make_unsure_findings(
                 semantic_constraints,
                 "PROVIDER_ERROR",
-                f"Model call failed ({type(exc).__name__}); routed to TA manual review.",
+                f"Model call failed ({err_summary}); routed to TA manual review.",
             )
 
         call_logs.append(

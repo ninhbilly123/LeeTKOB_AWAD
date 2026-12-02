@@ -1050,6 +1050,26 @@ Team Members:
 
 ---
 
+## 2026-12-01 — Harden Five LLM Guardrails in Five Separate Commits + Mutation Checks (`K1`, `feat/pa4-five-guardrails`)
+
+- **Tool**: Antigravity.
+- **Asked for**: Complete Task `K1` on branch `feat/pa4-five-guardrails` with 5 strictly independent guardrail+test commits (Schema, Evidence, Timeout, Cost cap per lab, No deduction from model) and verify every guardrail via mutation testing.
+- **Kept**: Tree-sitter AST hard rules always decide ban-list (`Do not use/call`) constraints before LLM evaluation (including when `cost_cap_exceeded=True`), zero real LLM network calls in tests (all offline fake transports), and byte-identical `leetkob-eval/` and `leetkob-eval-team/`.
+- **Changed**:
+  - **Commit 1 (`64b3d7a` — Guardrail 1 `Schema`):** Removed `_CODE_FENCE_RE` and `_extract_json_text` in `checker/src/guardrails.py` so JSON wrapped in markdown code fences (` ```json ... ``` `) or prose is strictly rejected as `SCHEMA_INVALID` → `unsure` (with single schema-repair retry compatibility in `semantic_checker.py`), verified in `checker/tests/test_guardrails.py`.
+  - **Commit 2 (`6a2ddda` — Guardrail 2 `Evidence`):** Removed `_normalize_whitespace` and enforced exact `san_line`/`orig_line` match while rejecting any line where `sanitized_lines[line_no - 1].strip() == ""` (comment-only stripped lines) as `EVIDENCE_MISMATCH` → `unsure`, mapping valid trailing-comment lines back to exact `original_lines[line_no - 1].strip()`. Updated `test_ac3_guardrails_exact_line_match_and_strips_line_prefix` in `checker/tests/test_checker_hardening.py` and added 4-case evidence tests in `checker/tests/test_guardrails.py`.
+  - **Commit 3 (`d9ded87` — Guardrail 3 `Timeout`):** Added post-call wall-clock deadline check (`time.monotonic() > total_deadline`) in `checker/src/semantic_checker.py` so slow transports that exceed budget without raising `TimeoutError` still degrade to `TIMEOUT` → `unsure`, plus retry-budget timeout tests in `checker/tests/test_guardrails.py`.
+  - **Commit 4 (`75c5237` — Guardrail 4 `Cost cap per lab`):** Clarified TA explanation on `COST_CAP_EXCEEDED` in `checker/src/semantic_checker.py` and added independent offline test proving AST hard rules still evaluate ban-list constraints while semantic constraints become `unsure` (`COST_CAP_EXCEEDED`) with `0` LLM requests.
+  - **Commit 5 (`7ef0783` — Guardrail 5 `No deduction from the model`):** Added explicit `_FORBIDDEN_MARK_KEYS` (`deduction`, `deductions`, `penalty`, `score`, `points`, `marks`, `mark`) rejection at item and top level in `checker/src/guardrails.py` plus bidirectional tests (mark fields → `SCHEMA_INVALID`/`unsure`, prose mark instructions in `reason` → zero mark fields emitted).
+- **Rejected**: Stripping markdown code fences around JSON (violates PA#4 §3.1), collapsing internal whitespace or accepting comment-only evidence lines (violates PA#4 §3.2), or squashing the 5 guardrails into a single commit.
+- **Validation**:
+  - **Checker Quality Gates:** `ruff check checker` (PASSED), `ruff format --check checker` (PASSED — 19 files), `mypy checker/src checker/tests` (PASSED — 19 files), `pytest checker` (**53/53 passed**).
+  - **Mutation Checks (`python -B -m pytest checker/tests/test_guardrails.py` with each guardrail temporarily disabled one by one, then restored):**
+    - Guardrail 1 (`Schema` — re-enabled code-fence stripping): **FAILED** (`2 failed, 11 deselected`).
+    - Guardrail 2 (`Evidence` — disabled `if not san_line:`): **FAILED** (`1 failed, 12 deselected`).
+    - Guardrail 3 (`Timeout` — disabled wall-clock deadline check): **FAILED** (`1 failed, 12 deselected`).
+    - Guardrail 4 (`Cost cap` — disabled `if cost_cap_exceeded:`): **FAILED** (`1 failed, 12 deselected`).
+    - Guardrail 5 (`No deduction` — disabled `_FORBIDDEN_MARK_KEYS` and extra-key checks): **FAILED** (`1 failed, 12 deselected`).
 ## 2026-12-01 — PA#4 Seeded `HMAC-SHA256` 10% Pass Sampling, Migration `0005` & Human Gate Contract Tests (`feat/pa4-seeded-pass-sample-and-human-gate`)
 
 - **Tool**: Antigravity (Contract First authoring, PostgreSQL expand-migrate-contract SQL migration, NestJS/Supertest contract testing, Docker Compose local PostgreSQL verification).
@@ -1113,3 +1133,21 @@ Team Members:
   - Updated `docs/task/pa4-team-tasks.md` to record Task N2 handover to Khoa with links to `docker-compose.prod.yml` and `deploy/README.md`.
 - **Rejected**: Exposing `gateway:3000` directly to the internet, enabling gzip compression on SSE routes (buffers realtime frames), using `:latest` for Caddy, or baking any real credentials into config files.
 - **Validation**: Validated `docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile https config` with dummy env values, validated `deploy/Caddyfile` via `caddy:2.8.4-alpine` `caddy validate`, checked bash syntax & markdown links, and ran offline quality gates.
+
+---
+
+## 2026-12-02 — Harden Gemini HTTP Transient Retry, `retryDelay` Parsing & Diagnostics (`feat/pa4-five-guardrails`)
+
+- **Tool**: Antigravity.
+- **Asked for**: Diagnose and fix the PR #57 `Eval Gate` failure (`run 46779303415`: `7/39 OK`, `PROVIDER_ERROR:32`, `45.9%` recall, `37.3%` unsure on `leetkob-eval`), verify locally, update `AI-LOG.md`, and push to re-run CI.
+- **Kept**: Byte-identical `leetkob-eval/` and `leetkob-eval-team/`, all 5 PA#4 guardrails in `checker/src/guardrails.py` & `checker/src/semantic_checker.py` untouched in strictness, zero real API calls in unit tests, and zero secrets/headers exposed in error messages.
+- **Changed**:
+  - `checker/src/llm_client.py`: Increased `DEFAULT_MAX_TRANSIENT_RETRIES` from `2` to `4` with capped exponential backoff (`min(20s, 2 * 2^attempt)` = `2s, 4s, 8s, 16s`) bounded by the per-call `deadline`; extended `_parse_retry_after_seconds` to parse Google Gemini JSON error `error.details[].retryDelay` and `"retry in Xs"` text (reading up to 8 KiB before truncating `detail` to 300 chars) alongside HTTP `Retry-After` headers; added bounded retry for transient non-timeout network drops (`URLError`, `http.client.HTTPException`, `ConnectionError`) while keeping `TimeoutError` fail-fast.
+  - `checker/src/semantic_checker.py` & `checker/src/cli.py`: Surfaced concise secret-free HTTP/network error prefixes (`Gemini HTTP <code>` / `Gemini network error`) in `PROVIDER_ERROR` findings and emitted non-`OK` call status warnings to `stderr` in CLI runs for CI diagnosability.
+  - `checker/tests/test_checker_hardening.py`: Added offline unit tests covering Google JSON `retryDelay` parsing, 3-attempt HTTP `503` burst recovery, `RemoteDisconnected` retry vs `TimeoutError` fail-fast, and secret-free `PROVIDER_ERROR` reason summaries.
+- **Rejected**: Disabling or weakening any of the 5 guardrails, increasing `eval.mjs` failure thresholds, or retrying `TimeoutError` past the Guardrail 3 wall-clock budget.
+- **Validation**:
+  - Ran all four canonical offline quality gates (`PYTHON=.venv/bin/python npm run lint`, `format:check`, `typecheck`, `test`): all passed (Gateway `24/24` suites / `140` tests, Web `11/11` files / `38` tests, Judge `7/7` suites / `27` tests, Checker `54/54` tests).
+  - Ran `MODEL_OFF=1` CLI on `leetkob-eval-team` scored by `eval.mjs`: `0` wrongful, `3/3` ban-list violations caught, `exit 1`.
+  - Ran live real-model `leetkob-eval` (`MODEL_OFF=0`, `--timeout 60 --delay-ms 5000`): **`39/39 OK`**, **`0` wrongful**, **`100.0% (37/37)` recall**, **`0.0% (0/102)` unsure** (`PASS`), `32,846` in / `4,791` out tokens (`$0.005201` paid-tier est. / `$0.00` free tier).
+  - Follow-up after rotating GitHub secret `GEMINI_API_KEY` (`run 46784178050` job `143134403000`): `PROVIDER_ERROR` dropped from `31` to `0` (`leetkob-eval` PASSED at `97.3% (36/37)` with `1 TIMEOUT`), while `leetkob-eval-team` hit a single `60092ms` stalled socket read on `kth-element/s04` (`8/9 = 88.9%`). Added `_PER_ATTEMPT_SOCKET_CAP_SECONDS = 30.0` in `checker/src/llm_client.py` (when `remaining > 35.0s`) so a stalled TCP/TLS read inside a 60s budget retries once on a fresh socket instead of exhausting the entire 60s budget; added unit test in `checker/tests/test_checker_hardening.py` and re-ran all 4 offline quality gates (`24/24` Gateway + `11/11` Web + `7/7` Judge + `54/54` Checker passed).
