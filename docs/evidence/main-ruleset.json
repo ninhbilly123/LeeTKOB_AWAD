@@ -20,7 +20,7 @@
     {
       "type": "pull_request",
       "parameters": {
-        "required_approving_review_count": 1,
+        "required_approving_review_count": 0,
         "dismiss_stale_reviews_on_push": true,
         "required_reviewers": [],
         "require_code_owner_review": false,
@@ -43,11 +43,15 @@
           {
             "context": "Quality Gate (Lint, Format, Typecheck, Test)",
             "integration_id": 15368
+          },
+          {
+            "context": "Eval Gate (Dev & Team Real-Model Eval)",
+            "integration_id": 15368
           }
         ]
       }
     }
   ],
-  "created_at": "2026-11-02T03:30:45.383Z",
-  "updated_at": "2026-11-02T07:03:14.312Z"
+  "created_at": "2026-11-02T10:30:45.383+07:00",
+  "updated_at": "2026-12-02T05:23:56.374+07:00"
 }

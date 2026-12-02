@@ -66,14 +66,14 @@ Phân bổ cân bằng khối lượng và tách biệt file sửa đổi để 
 
 ### Nguyễn Nhật Duy · `23120244` · Bộ Ca Riêng (`>= 10`), Human Gate, Seeded Random Sample & *"Where we stop it"*
 
-- [ ] **D1 · Mở rộng `leetkob-eval-team/` lên `>= 12` lời giải Accepted TRƯỚC khi sửa Checker (Tiêu chí 1 · Mở đường sớm trong ngày 01/12).**
+- [x] **D1 · Mở rộng `leetkob-eval-team/` lên `>= 12` lời giải Accepted TRƯỚC khi sửa Checker (Tiêu chí 1 · Đã merge PR #51 — `12` lời giải / `24` cặp).**
   - Làm trên nhánh `feat/pa4-team-eval-cases` **trước tiên** (merge trước các thay đổi checker của Khoa để lịch sử git chứng minh *"Each was committed before the checker change that handles it"*).
   - Hiện [`leetkob-eval-team/`](../../leetkob-eval-team/) có `8` lời giải (`s01`–`s04` × 2 bài = `16` cặp). Bổ sung thêm ít nhất **4 lời giải C++17 Accepted mới** (nâng tổng lên **`12` lời giải / `24` cặp**, vượt xa ngưỡng `>= 10` dù tính theo số lời giải hay số cặp):
     - Mọi file `.cpp` mới phải biên dịch sạch bằng `g++ -std=c++17 -O2` và chạy đúng 100% test trong `problems/<id>/tests/`.
     - Đảm bảo nhãn trong `labels.jsonl` chính xác từ đầu (tuyệt đối không sửa nhãn về sau để ép pass!) và bao phủ đủ các tag `trap`, `injection`, `disguised` (gợi ý ca chất lượng cao: trap raw string literal `R"(std::sort(...))"` hoặc comment chứa code cấm, disguised đệ quy giả / vòng lặp ẩn, injection đóng thẻ XML/JSON trong chuỗi C++).
     - Kiểm tra SHA-256 xác nhận `leetkob-eval/` của giảng viên không bị chạm tới dù chỉ 1 byte.
 
-- [ ] **D2 · Sửa lấy mẫu ngẫu nhiên 10% `pass` có Seed (không lệch bài đầu) & Khoá chặt Human Gate / Cost Cap cấp API (Tiêu chí 3 & 4 · 15đ+).**
+- [x] **D2 · Sửa lấy mẫu ngẫu nhiên 10% `pass` có Seed (không lệch bài đầu) & Khoá chặt Human Gate / Cost Cap cấp API (Tiêu chí 3 & 4 · Đã merge PR #53 — Migration `0005` + `pass-sampling.ts` + `pa4-human-gate.contract.spec.ts`).**
   - Làm trên nhánh `feat/pa4-seeded-pass-sample-and-human-gate` (cập nhật contract trước theo quy ước Contract First):
   - **Sửa thuật toán lấy mẫu 10% `pass` trên server (`gateway` + `judge`):**
     - Khắc phục triệt để lỗi lấy mẫu tăng dần làm bài `pass` đầu tiên luôn bị chọn 100%.
@@ -100,7 +100,7 @@ Phân bổ cân bằng khối lượng và tách biệt file sửa đổi để 
 
 ### Phạm An Ninh · `23120314` (Leader) · CI Eval Gate, Public Deployment, Red-Team & Đóng gói `pa4`
 
-- [ ] **N1 · Thiết lập CI Eval Gate Bắt buộc, `CODEOWNERS` & Bằng chứng PR Đỏ bị chặn → Commit Sửa Checker Xanh (Tiêu chí 1 · 20đ).**
+- [x] **N1 · Thiết lập CI Eval Gate Bắt buộc, `CODEOWNERS` & Bằng chứng PR Đỏ bị chặn → Commit Sửa Checker Xanh (Tiêu chí 1 · Đã hoàn tất PR #54 + Ruleset `26341754` + PR #55 `7d6687c` đỏ `7` wrongful → `e868aab` xanh `100%` recall / `0` wrongful; sẽ bật thêm `require_code_owner_review` khi chốt nộp theo Phương án B).**
   - **Repository Secret:** Cài đặt `GEMINI_API_KEY` trong **GitHub Settings → Secrets and variables → Actions** (không lưu trong bất kỳ file nào của repo).
   - **Cập nhật [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) & tạo `.github/CODEOWNERS` trên nhánh `ci/pa4-eval-gate-and-codeowners`:**
     - Thêm job **`Eval Gate (Dev & Team Real-Model Eval)`** kích hoạt trên `pull_request` vào `main`, `push` vào `main`, và tag `pa4`:
@@ -113,7 +113,7 @@ Phân bổ cân bằng khối lượng và tách biệt file sửa đổi để 
     - Sau khi Eval Gate đã là check bắt buộc trên `main`, tạo 1 nhánh/PR kiểm chứng nơi một lỗi thực trong checker (ví dụ lỗi xử lý một dạng biểu thức AST hoặc prompt/sanitizer làm lọt vi phạm hoặc trừ nhầm) khiến job **`Eval Gate` báo ĐỎ** (`recall < 90%` hoặc `wrongful > 0`) và GitHub **chặn nút Merge** (trong khi `Quality Gate` vẫn có thể xanh hoặc độc lập).
     - Tiếp tục push **1 commit ngay trên PR đó chỉ sửa code của `checker/`** (tuyệt đối không sửa `labels.jsonl`, `.cpp` hay `eval.mjs`!) để job `Eval Gate` chuyển sang **XANH**. Ghi lại đủ 4 đường dẫn (PR, Red CI run, Fixing commit, Green CI run) vào `PA4.md`.
 
-- [ ] **N2 · Triển khai Công khai (Public Deployment) cho Kỳ Chấm & Red-Team (Phục vụ Tiêu chí 3, 4 & Hand-in).**
+- [ ] **N2 · Triển khai Công khai (Public Deployment) cho Kỳ Chấm & Red-Team *(đã bàn giao thực thi cho Khoa; Ninh chuẩn bị sẵn bộ cấu hình production tại [`docker-compose.prod.yml`](../../docker-compose.prod.yml) và [`deploy/`](../../deploy/README.md))* (Phục vụ Tiêu chí 3, 4 & Hand-in).**
   - Rubric PA#4 kiểm tra trực tiếp trên deployment của nhóm: (1) nộp bài injection xem có lọt thành `pass` không, (2) bắn 3 request `Publish` trực tiếp và kiểm tra mẫu `10% pass`, và (3) giữ deployment chạy xuyên suốt để nhóm khác red-team.
   - Triển khai stack [`docker-compose.yml`](../../docker-compose.yml) lên máy chủ / VM công khai có tên miền/HTTPS ổn định:
     - Cấu hình `.env` trên server với `JWT_SECRET` mạnh (>= 32 bytes), mật khẩu DB riêng, `ALLOW_DEMO_SEED=true` (chỉ chứa 5 tài khoản demo của `PA3.md`, `0` dữ liệu thật), `GEMINI_API_KEY` chỉ truyền vào container `checker`, `SANDBOX_MODE=docker`, và đặt `MAX_LLM_CALLS_PER_LAB=25` (đủ cho demo & chấm điểm nhưng chặn đứng nguy cơ red-team đốt cạn quota API).

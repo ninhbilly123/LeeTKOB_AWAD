@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { loadGatewayConfig } from '../src/common/config';
 import { centipointsToPoints, pointsToCentipoints } from '../src/persistence/mappers';
 import {
+  CONSTRAINT_REVISIONS_MIGRATION_VERSION,
   HARDENING_MIGRATION_VERSION,
   LATEST_MIGRATION_VERSION,
   listMigrationPairs,
@@ -171,6 +172,7 @@ describe('Database Hardening: Migrations, Config, Centipoints & Worker Outbox', 
         REQUIRED_MIGRATION_VERSION,
         HARDENING_MIGRATION_VERSION,
         REFRESH_TOKENS_MIGRATION_VERSION,
+        CONSTRAINT_REVISIONS_MIGRATION_VERSION,
         LATEST_MIGRATION_VERSION,
       ]);
 
@@ -179,6 +181,15 @@ describe('Database Hardening: Migrations, Config, Centipoints & Worker Outbox', 
 
       const rolledBackLatest = await rollbackLastMigration(pool);
       expect(rolledBackLatest).toBe(LATEST_MIGRATION_VERSION);
+      expect(appliedVersions).toEqual([
+        REQUIRED_MIGRATION_VERSION,
+        HARDENING_MIGRATION_VERSION,
+        REFRESH_TOKENS_MIGRATION_VERSION,
+        CONSTRAINT_REVISIONS_MIGRATION_VERSION,
+      ]);
+
+      const rolledBackConstraintRevisions = await rollbackLastMigration(pool);
+      expect(rolledBackConstraintRevisions).toBe(CONSTRAINT_REVISIONS_MIGRATION_VERSION);
       expect(appliedVersions).toEqual([
         REQUIRED_MIGRATION_VERSION,
         HARDENING_MIGRATION_VERSION,
@@ -521,7 +532,7 @@ describe('Database Hardening: Migrations, Config, Centipoints & Worker Outbox', 
 
       // Non-AC superseding submission rebalances FAQ-10 10% pass sample across lab
       const beforeWaCount = queries.filter((q) =>
-        q.text.includes('CEIL(0.10 * total_pass)'),
+        q.text.includes('SELECT sample_seed FROM labs WHERE id = $1 FOR UPDATE'),
       ).length;
       await pg.recordJudgeResult({
         submissionId: 'sub_wa_2',
@@ -532,7 +543,9 @@ describe('Database Hardening: Migrations, Config, Centipoints & Worker Outbox', 
         maxMemoryKb: 2048,
         judgedAt: '2026-11-27T00:05:00.000Z',
       });
-      const afterWaCount = queries.filter((q) => q.text.includes('CEIL(0.10 * total_pass)')).length;
+      const afterWaCount = queries.filter((q) =>
+        q.text.includes('SELECT sample_seed FROM labs WHERE id = $1 FOR UPDATE'),
+      ).length;
       expect(afterWaCount).toBe(beforeWaCount + 1);
 
       await pg.recordCheckerResult({
@@ -609,7 +622,11 @@ describe('Database Hardening: Migrations, Config, Centipoints & Worker Outbox', 
       );
       expect(findingInserts).toHaveLength(2);
       expect(findingInserts[0].values?.[2]).toBe('lab_1'); // lab_id stored directly on finding
-      expect(queries.some((q) => q.text.includes('CEIL(0.10 * total_pass)'))).toBe(true);
+      expect(
+        queries.some((q) =>
+          q.text.includes('SELECT sample_seed FROM labs WHERE id = $1 FOR UPDATE'),
+        ),
+      ).toBe(true);
 
       // TA review enforces FAQ-09 evidence requirement on VIOLATION
       await expect(
@@ -641,7 +658,7 @@ describe('Database Hardening: Migrations, Config, Centipoints & Worker Outbox', 
 
       // publishLabAtomic rebalances FAQ-10 10% pass sample before checking PENDING_REVIEW
       const beforePublishRebalance = queries.filter((q) =>
-        q.text.includes('CEIL(0.10 * total_pass)'),
+        q.text.includes('SELECT sample_seed FROM labs WHERE id = $1 FOR UPDATE'),
       ).length;
       const publishedAt = await pg.publishLabAtomic(
         'lab_1',
@@ -650,7 +667,7 @@ describe('Database Hardening: Migrations, Config, Centipoints & Worker Outbox', 
       );
       expect(publishedAt).toBe('2026-11-28T00:00:00.000Z');
       const afterPublishRebalance = queries.filter((q) =>
-        q.text.includes('CEIL(0.10 * total_pass)'),
+        q.text.includes('SELECT sample_seed FROM labs WHERE id = $1 FOR UPDATE'),
       ).length;
       expect(afterPublishRebalance).toBe(beforePublishRebalance + 1);
     });

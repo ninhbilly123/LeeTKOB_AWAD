@@ -13,3 +13,5 @@ guide
 specs
 leetkob-eval
 leetkob-eval-team
+deploy
+docker-compose*.yml
