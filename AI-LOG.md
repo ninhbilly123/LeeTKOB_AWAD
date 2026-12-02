@@ -1175,3 +1175,24 @@ Team Members:
   - `checker/src/llm_client.py`: Restored `_compute_backoff_seconds`, added `_resolve_retry_hint_seconds` + regex fallback in `_parse_retry_delay_seconds`, unified `HTTPError` retry onto `_sleep_for_retry`, and updated `_sleep_for_retry` / `_sleep_for_timeout_retry` to use `self._time_fn()` and `self._bump_pacing_after_retry(...)`.
 - **Rejected**: Weakening `test_checker_hardening.py` assertions or dropping K2 pacing/proxy behavior.
 - **Validation**: Ran all four canonical offline quality gates (`PYTHON=.venv/bin/python npm run lint`, `format:check`, `typecheck`, `test`): all passed (Gateway `24/24` suites / `140` tests, Web `11/11` files / `38` tests, Judge `7/7` suites / `27` tests, Checker **`59/59`** tests, Ruff/ESLint/Prettier/`tsc`/`mypy --strict` clean).
+
+---
+
+## 2026-12-02 — Verify Public Deployment (`https://leetkob.mangament.io.vn/`) & Sync Task N2 Docs (`docs/n2-public-deployment-sync`)
+
+- **Tool**: Antigravity.
+- **Asked for**: Verify Task N2 completion against the live public deployment at `https://leetkob.mangament.io.vn/`, run end-to-end checks directly against the public HTTPS URL, and synchronize `PA3.md`, `PA4.md`, `README.md`, and `docs/task/pa4-team-tasks.md` on a dedicated branch.
+- **Kept**: Historical PA#3 `10/15` self-assessment note in `PA3.md` preserved honestly alongside the newly live URL for Red-Team discovery; zero edits to application/test code or `leetkob-eval/`.
+- **Changed**:
+  - `PA3.md`: Updated Section 1 with live public deployment URL `https://leetkob.mangament.io.vn/` for Red-Team discovery, public E2E command examples, and aligned env names (`MAX_LLM_CALLS_PER_LAB`, `CHECKER_TIMEOUT_MS`, `generativelanguage.googleapis.com`, replacing legacy `CHECKER_LAB_MAX_LLM_CALLS`/`CHECKER_LLM_TIMEOUT_SEC`).
+  - `PA4.md`: Updated Section 1 with live URL `https://leetkob.mangament.io.vn/`, `MAX_LLM_CALLS_PER_LAB=25`, and recorded observed public E2E verification results.
+  - `README.md`: Updated Section 3 migration range (`0001`–`0005`) and linked `docker-compose.prod.yml` and `deploy/README.md` (`MAX_LLM_CALLS_PER_LAB=25`).
+  - `docs/task/pa4-team-tasks.md`: Marked Task N2 (`[x]`) complete with live deployment verification details.
+- **Rejected**: Leaving `PA3.md`/`PA4.md` showing `Not hosted yet` / `Pending` or legacy variable names (`CHECKER_LAB_MAX_LLM_CALLS`), or committing directly on `main`.
+- **Validation**:
+  - Live HTTPS verification against `https://leetkob.mangament.io.vn`:
+    - `GET /healthz` (`200 ok`), `GET /api/health` (`200 {"status":"ok","persistence":"postgres"}`), `GET /` (`200 OK`), and external port `3000` timed out/unreachable.
+    - `GATEWAY_URL=https://leetkob.mangament.io.vn/api EXPECT_REAL_MODEL=1 node scripts/e2e-pa3-flow.mjs`: **ALL PASSED** (`s01` `pass`, `s04` `violation`, `s09` injection `C2=LLM:violation`, WA skipped checker, TA2/Student2 `403`, Publish `409 -> review -> idempotent 200`, `finalScore=7`).
+    - `GATEWAY_URL=https://leetkob.mangament.io.vn/api node scripts/e2e-live-attacks.mjs`: **11/11 PASSED** (`00_sanity_ac=AC`, `01=RE`, `02/03=TLE`, `04=MLE`, `05/06/07/08/09a=RE`, `09b=CE`, Gateway healthy).
+    - Direct `POST /api/labs/:labId/publish` refusals: `student1 -> 403`, `ta2 -> 403`, `ta1 (sampled pass pending) -> 409`; SSE `GET /api/submissions/:id/events` streamed `snapshot,update,done` (`200 text/event-stream`) over Caddy.
+  - Offline canonical gates (`lint`, `format:check`, `typecheck`, `test`) run after doc edits.
