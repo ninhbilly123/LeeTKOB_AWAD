@@ -5,7 +5,8 @@ import type { PgPoolLike } from './pg.types';
 export const REQUIRED_MIGRATION_VERSION = '0001_init_pa3_schema';
 export const HARDENING_MIGRATION_VERSION = '0002_harden_schema_and_indexes';
 export const REFRESH_TOKENS_MIGRATION_VERSION = '0003_add_refresh_tokens';
-export const LATEST_MIGRATION_VERSION = '0004_harden_constraint_revisions';
+export const CONSTRAINT_REVISIONS_MIGRATION_VERSION = '0004_harden_constraint_revisions';
+export const LATEST_MIGRATION_VERSION = '0005_add_lab_sample_seed';
 
 export interface MigrationPair {
   version: string;

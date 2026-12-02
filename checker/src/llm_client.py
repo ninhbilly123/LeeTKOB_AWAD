@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -20,8 +21,13 @@ DEFAULT_GEMINI_HOST = "generativelanguage.googleapis.com"
 DEFAULT_TIMEOUT_SECONDS = 30.0
 DEFAULT_MAX_TRANSIENT_RETRIES = 3
 DEFAULT_MIN_INTERVAL_MS = 3000
-_RETRYABLE_HTTP_CODES = frozenset({429, 502, 503, 504})
 _RETRY_DELAY_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*(ms|s)$", re.IGNORECASE)
+_MAX_BACKOFF_SECONDS = 20.0
+_PER_ATTEMPT_SOCKET_CAP_SECONDS = 30.0
+_MIN_TIMEOUT_RETRY_REMAINING_SECONDS = 5.0
+_RETRYABLE_HTTP_CODES = frozenset({429, 502, 503, 504})
+_RETRY_DELAY_JSON_RE = re.compile(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"')
+_RETRY_IN_TEXT_RE = re.compile(r"retry in (\d+(?:\.\d+)?)s", re.IGNORECASE)
 
 # Reference paid-tier USD rates per 1M tokens for cost estimation (free-tier actual spend is $0).
 _ESTIMATED_RATES_PER_1M: dict[str, tuple[float, float]] = {
@@ -188,6 +194,37 @@ class GeminiHttpTransport:
             return self._opener(req, timeout_seconds)
         return urllib.request.urlopen(req, timeout=timeout_seconds)
 
+    def _sleep_for_retry(
+        self,
+        attempt: int,
+        deadline: float,
+        retry_after: float | None = None,
+    ) -> bool:
+        if attempt >= self._max_transient_retries:
+            return False
+        backoff = _compute_backoff_seconds(attempt, retry_after)
+        remaining_after_err = deadline - time.monotonic()
+        if remaining_after_err <= backoff + 0.25:
+            return False
+        self._sleep_fn(backoff)
+        return True
+
+    def _sleep_for_timeout_retry(
+        self,
+        attempt: int,
+        attempt_timeout: float,
+        remaining: float,
+        deadline: float,
+    ) -> bool:
+        if (
+            attempt >= self._max_transient_retries
+            or attempt_timeout >= remaining
+            or (deadline - time.monotonic()) <= _MIN_TIMEOUT_RETRY_REMAINING_SECONDS
+        ):
+            return False
+        self._sleep_fn(0.5)
+        return True
+
     def generate(self, prompt: str, model: str, timeout_seconds: float) -> LlmRawResponse:
         if not self._api_key:
             raise RuntimeError("GEMINI_API_KEY is not configured in the backend environment.")
@@ -224,8 +261,17 @@ class GeminiHttpTransport:
                 },
             )
 
+            socket_retry_threshold = (
+                _PER_ATTEMPT_SOCKET_CAP_SECONDS + _MIN_TIMEOUT_RETRY_REMAINING_SECONDS
+            )
+            attempt_timeout = (
+                min(remaining, _PER_ATTEMPT_SOCKET_CAP_SECONDS)
+                if attempt < self._max_transient_retries and remaining > socket_retry_threshold
+                else remaining
+            )
+
             try:
-                with self._open_request(req, remaining) as resp:
+                with self._open_request(req, attempt_timeout) as resp:
                     raw_bytes = resp.read()
                     resp_headers = {k.lower(): v for k, v in resp.headers.items()}
                 break
@@ -252,10 +298,22 @@ class GeminiHttpTransport:
                         self._sleep_fn(backoff)
                         continue
                 raise RuntimeError(f"Gemini HTTP {exc.code}: {detail}") from exc
+            except TimeoutError as exc:
+                if self._sleep_for_timeout_retry(attempt, attempt_timeout, remaining, deadline):
+                    continue
+                raise TimeoutError("Gemini request timed out") from exc
             except urllib.error.URLError as exc:
                 if isinstance(exc.reason, TimeoutError):
+                    if self._sleep_for_timeout_retry(attempt, attempt_timeout, remaining, deadline):
+                        continue
                     raise TimeoutError("Gemini request timed out") from exc
+                if self._sleep_for_retry(attempt, deadline):
+                    continue
                 raise RuntimeError(f"Gemini network error: {exc.reason}") from exc
+            except (http.client.HTTPException, ConnectionError) as exc:
+                if self._sleep_for_retry(attempt, deadline):
+                    continue
+                raise RuntimeError(f"Gemini network error: {exc}") from exc
 
         latency_ms = int((self._time_fn() - started) * 1000)
         parsed = json.loads(raw_bytes.decode("utf-8"))

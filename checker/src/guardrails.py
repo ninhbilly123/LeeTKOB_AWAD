@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -18,7 +17,9 @@ from src.models import (
 _ALLOWED_ITEM_KEYS = frozenset({"constraint", "verdict", "evidence", "reason"})
 _ALLOWED_EVIDENCE_KEYS = frozenset({"line", "text"})
 _ALLOWED_VERDICTS = frozenset({"pass", "violation", "unsure"})
-_CODE_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*\n(.*?)\n```\s*$", re.DOTALL | re.IGNORECASE)
+_FORBIDDEN_MARK_KEYS = frozenset(
+    {"deduction", "deductions", "penalty", "score", "points", "marks", "mark"}
+)
 
 
 def _unsure_finding(
@@ -43,16 +44,6 @@ def make_unsure_findings(
 ) -> list[ConstraintFinding]:
     """Build uniform 'unsure' findings for all semantic constraints in a fallback path."""
     return [_unsure_finding(c["id"], unsure_reason, reason) for c in semantic_constraints]
-
-
-def _extract_json_text(raw_text: str) -> str:
-    stripped = raw_text.strip()
-    match = _CODE_FENCE_RE.match(stripped)
-    return match.group(1).strip() if match else stripped
-
-
-def _normalize_whitespace(line: str) -> str:
-    return " ".join(line.split())
 
 
 def _strip_matching_line_prefix(text: str, line_no: int) -> str:
@@ -95,12 +86,13 @@ def _validate_evidence_list(
         san_line = (
             sanitized_lines[line_no - 1].strip() if line_no <= len(sanitized_lines) else orig_line
         )
-        norm_candidate = _normalize_whitespace(candidate)
-        valid_normalized = {
-            _normalize_whitespace(orig_line),
-            _normalize_whitespace(san_line),
-        }
-        if not norm_candidate or norm_candidate not in valid_normalized:
+        if not san_line:
+            return (
+                None,
+                "EVIDENCE_MISMATCH",
+                f"Evidence line {line_no} contains only stripped comment or whitespace.",
+            )
+        if not candidate or candidate not in {orig_line, san_line}:
             return (
                 None,
                 "EVIDENCE_MISMATCH",
@@ -121,6 +113,20 @@ def _validate_item(
         return None, None, "SCHEMA_INVALID"
 
     keys = set(item.keys())
+    if keys & _FORBIDDEN_MARK_KEYS:
+        cid = item.get("constraint")
+        if isinstance(cid, str) and cid in expected_ids:
+            return (
+                cid,
+                _unsure_finding(
+                    cid,
+                    "SCHEMA_INVALID",
+                    "Model output must not contain deduction, score, points, or marks fields.",
+                ),
+                "SCHEMA_INVALID",
+            )
+        return None, None, "SCHEMA_INVALID"
+
     if not keys.issubset(_ALLOWED_ITEM_KEYS) or not {"constraint", "verdict", "evidence"}.issubset(
         keys
     ):
@@ -212,8 +218,9 @@ def validate_and_map_llm_output(
     if not semantic_constraints:
         return [], "OK"
 
+    # Strict raw JSON only: code fences and prose-wrapped JSON must fail into unsure.
     try:
-        parsed = json.loads(_extract_json_text(raw_text))
+        parsed = json.loads(raw_text.strip())
     except json.JSONDecodeError:
         return (
             make_unsure_findings(
@@ -225,11 +232,17 @@ def validate_and_map_llm_output(
         )
 
     if not isinstance(parsed, dict) or set(parsed.keys()) != {"results"}:
+        has_mark_keys = isinstance(parsed, dict) and bool(set(parsed.keys()) & _FORBIDDEN_MARK_KEYS)
+        msg = (
+            "Model output must not contain top-level deduction, score, points, or marks fields."
+            if has_mark_keys
+            else "Model JSON must contain only a top-level 'results' list."
+        )
         return (
             make_unsure_findings(
                 semantic_constraints,
                 "SCHEMA_INVALID",
-                "Model JSON must contain only a top-level 'results' list.",
+                msg,
             ),
             "SCHEMA_INVALID",
         )

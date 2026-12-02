@@ -113,6 +113,17 @@ def run_dataset(
             total_in_tokens += log_entry["inputTokens"]
             total_out_tokens += log_entry["outputTokens"]
             total_cost_usd += log_entry["estimatedCostUsd"]
+            if log_entry["status"] != "OK":
+                first_unsure = next(
+                    (f["reason"] for f in result["results"] if f["verdict"] == "unsure"),
+                    None,
+                )
+                detail = f" — {first_unsure}" if first_unsure else ""
+                print(
+                    f"[checker] {solution_id}: status={log_entry['status']} "
+                    f"({log_entry['latencyMs']}ms){detail}",
+                    file=sys.stderr,
+                )
             call_log_lines.append(
                 json.dumps({"solution": solution_id, **log_entry}, ensure_ascii=False)
             )

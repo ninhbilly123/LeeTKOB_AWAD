@@ -1,0 +1,86 @@
+# Production hardening overlay for public PA#4 / PA#5 deployment (Task N2).
+# Usage:
+#   # Option A — Public VPS with automatic Let's Encrypt HTTPS via Caddy (ports 80/443):
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile https up -d --build
+#
+#   # Option B — Reverse tunnel (e.g., cloudflared forwarding https://<domain> -> http://127.0.0.1:8080):
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Always build the isolated C++17 sandbox image first (required by judge-worker):
+#   docker compose --profile build-only build cpp-sandbox
+
+x-json-logging: &json-logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '3'
+
+services:
+  postgres:
+    logging: *json-logging
+
+  gateway:
+    # Close direct public access to port 3000; all external traffic enters via Nginx (/api/*) + TLS.
+    ports: !override []
+    environment:
+      NODE_ENV: production
+      CORS_ORIGINS: ${CORS_ORIGINS:?Set CORS_ORIGINS to https://<PUBLIC_DOMAIN> in .env}
+    logging: *json-logging
+
+  web:
+    # Bind strictly to loopback so public traffic must go through Caddy TLS (or cloudflared).
+    ports: !override
+      - '127.0.0.1:${WEB_PORT:-8080}:8080'
+    logging: *json-logging
+
+  checker:
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env for real semantic checking}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite-preview}
+      MODEL_OFF: ${MODEL_OFF:-0}
+      CHECKER_MIN_INTERVAL_MS: ${CHECKER_MIN_INTERVAL_MS:-3000}
+    logging: *json-logging
+
+  docker-proxy:
+    logging: *json-logging
+
+  judge-worker:
+    environment:
+      NODE_ENV: production
+      SANDBOX_MODE: docker
+      SANDBOX_IMAGE: ${SANDBOX_IMAGE:-leetkob-cpp-sandbox:pa3}
+      # Conservative per-lab LLM budget protects Free-tier quota and allows PA#4 cost-cap testing.
+      MAX_LLM_CALLS_PER_LAB: ${MAX_LLM_CALLS_PER_LAB:-25}
+      CHECKER_TIMEOUT_MS: ${CHECKER_TIMEOUT_MS:-45000}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+    logging: *json-logging
+
+  # Automatic HTTPS reverse proxy (Let's Encrypt TLS) — active with `--profile https`.
+  caddy:
+    image: caddy:2.8.4-alpine
+    profiles:
+      - https
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_healthy
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?Set PUBLIC_DOMAIN (e.g. leetkob.1-2-3-4.sslip.io) in .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:2019/config/ >/dev/null 2>&1 || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    logging: *json-logging
+
+volumes:
+  caddy_data:
+  caddy_config:

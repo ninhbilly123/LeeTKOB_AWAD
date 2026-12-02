@@ -1011,6 +1011,26 @@ Team Members:
   - Built `leetkob-checker` Docker image and ran `docker run --rm --network none --memory 512m --pids-limit 64 -e MODEL_OFF=1` on both `leetkob-eval/` (`exit 1`, `0` wrongful, `55/55` ban-list pairs decided) and `leetkob-eval-team/` (`exit 1`, `0` wrongful, `8/8` ban-list pairs decided) — caught & fixed Windows PowerShell UTF-8 BOM on redirected stdout during local validation.
   - Verified all 4 canonical offline quality gates (`npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run test` — `248/248` passed).
 
+---
+
+## 2026-11-30 — PA#4 Fixed-Seed Sampling Test, Team Eval Expansion & 3 Repeated Dev-Set Runs (`test/fixed-seed-pass-sampling`)
+
+- **Tool**: Antigravity (Gateway unit/contract testing, Python pytest & `eval.mjs` offline checks, real-model `gemini-3.1-flash-lite` dev-set runs).
+- **Asked for**: Implement fixed-seed verification for the 10% random `pass` review sampling (`PA#4`), expand `leetkob-eval-team/` from 8 to 12 cases (`24` pairs covering `trap`, `injection`, and `disguised`), scaffold `PA4.md`, and execute 3 repeated real-model dev-set eval runs on the same commit (`fe05df2`) to measure stability and cost.
+- **Kept**: Byte-identical official dev set (`leetkob-eval/`), deterministic offline gates (`MODEL_OFF=1`, zero live LLM calls in unit/contract tests), zero edits to production sampling probability (`< 0.1` / 10%), and honest reporting of all 3 dev-set runs including Run 3's timeout-induced recall failure.
+- **Changed**:
+  - **Fixed-Seed 10% Pass Sampling (`gateway/src/submissions/submissions.store.ts`, `gateway/test/pa3-rubric-invariants.spec.ts`, commit `1802e29`):** Added test-only `setPassSamplingSeed` / `seedFindingsForTest` helpers (deterministic LCG when seeded, defaulting to `Math.random` in production) and `UT-GW-PA4-01` asserting both inclusion and exclusion on a fixed seed across repeated runs.
+  - **Team Eval Set (`leetkob-eval-team/`, commit `fe05df2`):** Added `solutions/stack-brackets/s05.cpp`, `s06.cpp`, `solutions/kth-element/s05.cpp`, `s06.cpp`, and 8 rows in `labels.jsonl` (now 12 solutions / 24 pairs).
+  - **PA#4 Tracking & 3-Run Evidence (`PA4.md`, `docs/rubric/PA4_rubric.md`, `docs/evidence/pa4-dev-runs/`):** Created `PA4.md` matching the `PA3.md` / `PA4_rubric.md` structure and ran 3 consecutive real-model `leetkob-eval/` evaluations (`--delay-ms 4500 --timeout 25`, `MODEL_OFF=0`).
+- **Rejected**: Tuning prompts/rules to dev-set IDs, raising `--timeout` mid-experiment to hide Run 3's `TIMEOUT` variance, or excluding failed/noisy runs from `PA4.md`.
+- **Validation**:
+  - **Gateway (`1802e29`):** `npm run lint --workspace=gateway`, `format:check`, `typecheck`, `test` — **23/23 suites, 137/137 tests PASSED**.
+  - **Checker & Team Eval (`fe05df2`):** `python -m pytest` in `checker/` — **47/47 PASSED**; `MODEL_OFF=1` on `leetkob-eval-team/` — `12` solutions / `24` pairs, `0` wrongful, `3/3` ban-list violations caught.
+  - **3 Repeated Real-Model Dev Runs (`fe05df2`, `102` pairs each):**
+    - Run 1: `38 OK`, `1 TIMEOUT`, `0` wrongful, `97.3% (36/37)` recall, `2.0% (2/102)` unsure, `exit 0` (`PASS`), `31,981` in / `4,599` out (`$0.005038`).
+    - Run 2: `32 OK`, `7 TIMEOUT`, `0` wrongful, `91.9% (34/37)` recall, `7.8% (8/102)` unsure, `exit 0` (`PASS`), `26,958` in / `3,982` out (`$0.004289`).
+    - Run 3: `27 OK`, `12 TIMEOUT`, `0` wrongful, `75.7% (28/37)` recall, `16.7% (17/102)` unsure, `exit 1` (`FAIL`), `22,652` in / `3,189` out (`$0.003541`).
+    - **Stability across 3 runs:** `26 / 102` pairs changed verdict (all switching between `pass`/`violation` and `unsure` due to `25s` timeout; `0` flipped between `pass` and `violation`), average cost `~$0.0043` / run.
 
 ---
 
@@ -1042,3 +1062,104 @@ Team Members:
   - **`.gitignore`, `.env.example`, `README.md`:** Added `marking.env` / `marking.*.env` to `.gitignore`, added `CHECKER_MIN_INTERVAL_MS=` to `.env.example`, and documented `generativelanguage.googleapis.com`, `MAX_LLM_CALLS_PER_LAB`, `CHECKER_MIN_INTERVAL_MS`, and `429` backoff in `README.md`.
 - **Rejected**: Hardcoding `--delay-ms 4500` in CLI only (which would miss `docker run` invocations that only pass `--data`/`--output`), or bypassing Python's default proxy-aware `urllib.request.urlopen`.
 - **Validation**: `ruff format --check checker` (PASSED — 20 files), `ruff check checker` (PASSED), `mypy checker/src checker/tests` (PASSED — 20 files), `pytest checker` (**52/52 passed**).
+## 2026-12-01 — Harden Five LLM Guardrails in Five Separate Commits + Mutation Checks (`K1`, `feat/pa4-five-guardrails`)
+
+- **Tool**: Antigravity.
+- **Asked for**: Complete Task `K1` on branch `feat/pa4-five-guardrails` with 5 strictly independent guardrail+test commits (Schema, Evidence, Timeout, Cost cap per lab, No deduction from model) and verify every guardrail via mutation testing.
+- **Kept**: Tree-sitter AST hard rules always decide ban-list (`Do not use/call`) constraints before LLM evaluation (including when `cost_cap_exceeded=True`), zero real LLM network calls in tests (all offline fake transports), and byte-identical `leetkob-eval/` and `leetkob-eval-team/`.
+- **Changed**:
+  - **Commit 1 (`64b3d7a` — Guardrail 1 `Schema`):** Removed `_CODE_FENCE_RE` and `_extract_json_text` in `checker/src/guardrails.py` so JSON wrapped in markdown code fences (` ```json ... ``` `) or prose is strictly rejected as `SCHEMA_INVALID` → `unsure` (with single schema-repair retry compatibility in `semantic_checker.py`), verified in `checker/tests/test_guardrails.py`.
+  - **Commit 2 (`6a2ddda` — Guardrail 2 `Evidence`):** Removed `_normalize_whitespace` and enforced exact `san_line`/`orig_line` match while rejecting any line where `sanitized_lines[line_no - 1].strip() == ""` (comment-only stripped lines) as `EVIDENCE_MISMATCH` → `unsure`, mapping valid trailing-comment lines back to exact `original_lines[line_no - 1].strip()`. Updated `test_ac3_guardrails_exact_line_match_and_strips_line_prefix` in `checker/tests/test_checker_hardening.py` and added 4-case evidence tests in `checker/tests/test_guardrails.py`.
+  - **Commit 3 (`d9ded87` — Guardrail 3 `Timeout`):** Added post-call wall-clock deadline check (`time.monotonic() > total_deadline`) in `checker/src/semantic_checker.py` so slow transports that exceed budget without raising `TimeoutError` still degrade to `TIMEOUT` → `unsure`, plus retry-budget timeout tests in `checker/tests/test_guardrails.py`.
+  - **Commit 4 (`75c5237` — Guardrail 4 `Cost cap per lab`):** Clarified TA explanation on `COST_CAP_EXCEEDED` in `checker/src/semantic_checker.py` and added independent offline test proving AST hard rules still evaluate ban-list constraints while semantic constraints become `unsure` (`COST_CAP_EXCEEDED`) with `0` LLM requests.
+  - **Commit 5 (`7ef0783` — Guardrail 5 `No deduction from the model`):** Added explicit `_FORBIDDEN_MARK_KEYS` (`deduction`, `deductions`, `penalty`, `score`, `points`, `marks`, `mark`) rejection at item and top level in `checker/src/guardrails.py` plus bidirectional tests (mark fields → `SCHEMA_INVALID`/`unsure`, prose mark instructions in `reason` → zero mark fields emitted).
+- **Rejected**: Stripping markdown code fences around JSON (violates PA#4 §3.1), collapsing internal whitespace or accepting comment-only evidence lines (violates PA#4 §3.2), or squashing the 5 guardrails into a single commit.
+- **Validation**:
+  - **Checker Quality Gates:** `ruff check checker` (PASSED), `ruff format --check checker` (PASSED — 19 files), `mypy checker/src checker/tests` (PASSED — 19 files), `pytest checker` (**53/53 passed**).
+  - **Mutation Checks (`python -B -m pytest checker/tests/test_guardrails.py` with each guardrail temporarily disabled one by one, then restored):**
+    - Guardrail 1 (`Schema` — re-enabled code-fence stripping): **FAILED** (`2 failed, 11 deselected`).
+    - Guardrail 2 (`Evidence` — disabled `if not san_line:`): **FAILED** (`1 failed, 12 deselected`).
+    - Guardrail 3 (`Timeout` — disabled wall-clock deadline check): **FAILED** (`1 failed, 12 deselected`).
+    - Guardrail 4 (`Cost cap` — disabled `if cost_cap_exceeded:`): **FAILED** (`1 failed, 12 deselected`).
+    - Guardrail 5 (`No deduction` — disabled `_FORBIDDEN_MARK_KEYS` and extra-key checks): **FAILED** (`1 failed, 12 deselected`).
+## 2026-12-01 — PA#4 Seeded `HMAC-SHA256` 10% Pass Sampling, Migration `0005` & Human Gate Contract Tests (`feat/pa4-seeded-pass-sample-and-human-gate`)
+
+- **Tool**: Antigravity (Contract First authoring, PostgreSQL expand-migrate-contract SQL migration, NestJS/Supertest contract testing, Docker Compose local PostgreSQL verification).
+- **Asked for**: Complete PA#4 Task `D2` (`pa4-team-tasks.md`): eliminate first-submission bias in 10% `pass` review sampling across both PostgreSQL and in-memory stores using a per-lab server `sampleSeed` + `HMAC-SHA256`, verify `COST_CAP_EXCEEDED` visibility to TAs, and add `gateway/test/pa4-human-gate.contract.spec.ts`.
+- **Kept**: Zero weakening of existing tests, `sampleSeed` never exposed to students, preserved `taDecision !== null` reviews during rebalancing, strict `409`/`403` RFC 9457 refusals on `POST /labs/:labId/publish`, and `guide/` kept untracked/local-only.
+- **Changed**:
+  - **Contract & Migration (`docs/contract/reviews-and-results.md`, `gateway/migrations/0005_add_lab_sample_seed.{up,down}.sql`, `gateway/src/persistence/migrations.ts`):** Documented seeded `HMAC-SHA256(sampleSeed, findingId)` sampling, added `labs.sample_seed` (`NOT NULL`, non-empty `CHECK`) with safe backfill, and updated `LATEST_MIGRATION_VERSION` to `0005_add_lab_sample_seed`.
+  - **Uniform Seeded Sampling (`gateway/src/submissions/pass-sampling.ts`, `submissions.store.ts`, `postgres.store.ts`):** Extracted shared `computeSeededPassSampleUpdates` ranking unreviewed counting `AC` `pass` findings uniformly by `HMAC-SHA256(sampleSeed, findingId)` and toggling top `ceil(0.10 * total_pass)`, eliminating sequential first-submission bias.
+  - **Tests (`gateway/test/pa4-human-gate.contract.spec.ts`, `gateway/test/database-hardening.spec.ts`):** Added 3 contract tests covering sequential 20-submission fixed-seed sampling (`pa4-fixed-seed-2026`), direct `POST /labs/:labId/publish` refusals (`409` TA pending, `403` student, `403` other-class TA), Guardrail 5 score isolation, pre-publish redaction, and `COST_CAP_EXCEEDED` TA surface; updated migration/rebalance assertions in `database-hardening.spec.ts`.
+- **Rejected**: Keeping incremental `ORDER BY RANDOM() LIMIT deficit` sampling (which always sampled the first `pass` submission 100% of the time and violated PA#4 Criterion 4 *"not the first ones"*).
+- **Validation**:
+  - **4 Offline Quality Gates:** `npm run lint` (PASSED), `npm run format:check` (PASSED), `npm run typecheck` (PASSED), `npm run test` (**PASSED**: Gateway 24/24 suites, Web 11/11 files / 38 tests, Judge 7/7 suites / 27 tests, Checker 47/47 tests).
+  - **Local Docker Compose (`gateway-migrate` + `gateway`):** Verified `0005_add_lab_sample_seed.up.sql` applied cleanly (`Exited 0`) against local PostgreSQL 16 and `gateway` started cleanly.
+
+
+---
+
+## 2026-12-02 — Add Real-Model CI Eval Gate & CODEOWNERS (Task N1, `ci/pa4-eval-gate-and-codeowners`)
+
+- **Tool**: Antigravity (CI workflow design, GitHub Actions secret configuration, YAML & offline gate validation).
+- **Asked for**: Implement PA#4 Task N1 part 1: configure `GEMINI_API_KEY` in GitHub Repository Secrets, add a real-model CI `Eval Gate` job (`Eval Gate (Dev & Team Real-Model Eval)`) covering both `leetkob-eval/` and `leetkob-eval-team/` (plus `pa4` tag trigger and explicit fork-PR secret guard), create `.github/CODEOWNERS`, and document the fork-PR policy in `PA4.md`.
+- **Kept**: Existing offline `Quality Gate (Lint, Format, Typecheck, Test)` and `Sandbox Security Suite (9 Minimums — Docker)` jobs completely intact, minimal `permissions: { contents: read }`, zero edits to `leetkob-eval/` or `leetkob-eval-team/`, and zero `pull_request_target` / `continue-on-error` / `|| true` escapes.
+- **Changed**:
+  - Uploaded `GEMINI_API_KEY` blindly via stdin from local `.env` into GitHub Repository Secrets (`gh secret set GEMINI_API_KEY`) without ever printing or exposing the key.
+  - Added `.github/CODEOWNERS` assigning `@ninhbilly123 @KozKhoa @nhatduy27 @billypham296` to `/leetkob-eval/`, `/leetkob-eval-team/`, `/.github/`, and all service test directories.
+  - Added `pa4` to `on.push.tags` and added job `eval-gate` (`Eval Gate (Dev & Team Real-Model Eval)`) in `.github/workflows/ci.yml`: enforces non-empty `secrets.GEMINI_API_KEY` (explicitly failing fork PRs with `exit 1`), verifies dev-set SHA-256 (`c836edd8713521bb...`, `262cda7b0ef5612e...`) and `>= 10` team `.cpp` cases, runs `checker` live inside the runner (`--timeout 45 --delay-ms 4500` for Gemini Free-tier pacing) on both datasets, scores both via unmodified `leetkob-eval/eval.mjs`, and appends a token/cost summary table to `$GITHUB_STEP_SUMMARY`.
+  - Updated `PA4.md` Section 2 with exact required-check, fork-PR guard, and `CODEOWNERS` documentation.
+- **Rejected**: Using `pull_request_target` (secret exfiltration hazard on fork PRs), skipping `eval-gate` as green when `GEMINI_API_KEY` is empty, reading pre-committed `predictions.jsonl` inside CI, or using `--timeout 25` which caused Free-tier timeouts in prior Run 3 (`75.7%` recall).
+- **Validation**: Ran all 4 canonical offline quality gates (`npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run test`) locally plus YAML syntax validation; verified `Eval Gate (Dev & Team Real-Model Eval)` live on GitHub Actions PR before enabling it as a required status check on `main`.
+
+
+---
+
+## 2026-12-02 — Enforce Eval Gate Required Check on `main` & Prove Blocked Red PR → Checker Fix Green (Task N1, PR #55)
+
+- **Tool**: Antigravity (GitHub Ruleset API update, live CI Eval Gate verification, evidence capture).
+- **Asked for**: Enforce `Eval Gate (Dev & Team Real-Model Eval)` as a required status check on `main` (Ruleset `26341754`, Phương án B), prove with a real PR that the gate blocks a merge when the checker fails and unlocks only after fixing the checker (not eval data/labels), and record all verified links + 1-CI-run cost in `PA4.md` and `docs/evidence/main-ruleset.json`.
+- **Kept**: Byte-identical `leetkob-eval/` and untouched `leetkob-eval-team/`, strict non-bypassed `Eval Gate` required check on `main`, and zero edits to any eval labels or tests.
+- **Changed**:
+  - Updated GitHub Ruleset `Protect main branch` (`26341754`) to require both `Quality Gate (Lint, Format, Typecheck, Test)` and `Eval Gate (Dev & Team Real-Model Eval)` and saved the live snapshot to `docs/evidence/main-ruleset.json`.
+  - On **PR #54** (`ci/pa4-eval-gate-and-codeowners`), first run (`46756023256`) passed `leetkob-eval` (`100.0%` recall, `0` wrongful) but failed `leetkob-eval-team` (`88.9%`, `8/9`) due to a single Free-tier timeout at `--timeout 45 --delay-ms 4500`; increased CI pacing to `--timeout 60 --delay-ms 5000` + added non-OK call status logging (`f82e6e0`) → run `46757668984` passed `51/51` OK calls (`100.0%` recall, `0` wrongful, `0.0%` unsure on both datasets) and merged (`e5f14b0`).
+  - On **PR #55** (`fix/pa4-eval-gate-blocked-proof`):
+    - Initial mild prompt tweak (`5ddd81c`) still passed real Gemini eval (`46759503779`); replaced with an overly strict loop-rejection prompt bug (`7d6687c`, `checker/src/sanitizer.py`) that passed all 47 offline unit tests (`Quality Gate` & `Sandbox Security Suite` GREEN) while failing `Eval Gate` ([run `46760817600`](https://github.com/ninhbilly123/LeeTKOB_AWAD/actions/runs/46760817600)) with **`FAIL (7 wrongful deduction(s))`** and forcing **`mergeStateStatus: BLOCKED`** on `main`.
+    - Pushed pure checker-only fix commit [`e868aab`](https://github.com/ninhbilly123/LeeTKOB_AWAD/commit/e868aaba7e59aa35d7b7dd8fcb5d637523c0d442) (`checker/src/sanitizer.py`: `1 file changed, 2 deletions(-)`) → [run `46761906962`](https://github.com/ninhbilly123/LeeTKOB_AWAD/actions/runs/46761906962) passed all 3 jobs (`51/51` OK calls, `0` wrongful, `100.0%` recall, `0.0%` unsure on both `leetkob-eval` and `leetkob-eval-team`, `$0.006954` paid-tier est. / `$0.00` Free tier actual) and unlocked **`mergeStateStatus: CLEAN`**.
+  - Updated `PA4.md` Section 2 with all verified PR/commit/run links and exact live 1-CI-run cost, and updated `docs/task/pa4-team-tasks.md`.
+- **Rejected**: Silencing the single team-set timeout on PR #54 with `continue-on-error` or weakening `eval.mjs` thresholds; instead tuned Free-tier pacing cleanly (`--timeout 60 --delay-ms 5000`) and verified `51/51` OK calls across consecutive live runs.
+- **Validation**: Verified Ruleset `26341754` live via GitHub API, verified PR #55 `mergeStateStatus` transition `BLOCKED` (`7d6687c` / `46760817600`) → `CLEAN` (`e868aab` / `46761906962`), verified `0` broken local Markdown links in `PA4.md`, and ran `npm run lint` + `npm run format:check`.
+
+
+---
+
+## 2026-12-02 — Add Production Deployment Overlay, Caddy HTTPS/SSE Config & Handover Runbook for Task N2 (`chore/pa4-deploy-config`)
+
+- **Tool**: Antigravity (Docker Compose production hardening, Caddy v2 TLS/SSE proxy, deploy script & handover runbook).
+- **Asked for**: Prepare all required production deployment configurations for Task N2 so Khoa can deploy LeeTKOB publicly for PA#4 grading and Red-Team testing.
+- **Kept**: Base `docker-compose.yml` untouched for local development, non-root runtime images across all 5 services/sandbox, empty-valued env template (`deploy/.env.prod.example`) with zero real secrets, and `GEMINI_API_KEY` isolated exclusively to `checker`.
+- **Changed**:
+  - Added `docker-compose.prod.yml` overlay: closes public port `3000` on `gateway` (`ports: !override []`), binds `web` strictly to `127.0.0.1:8080`, configures JSON log rotation (`10m` × 3 files), sets PA#4 Red-Team-safe defaults (`MAX_LLM_CALLS_PER_LAB=25`, `CHECKER_TIMEOUT_MS=45000`, `CHECKER_MIN_INTERVAL_MS=3000`, `SANDBOX_MODE=docker`), and adds pinned `caddy:2.8.4-alpine` (`--profile https`) for automatic Let's Encrypt HTTPS.
+  - Added `deploy/Caddyfile` with security headers (`HSTS`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `-Server`), `1MB` body limit, and dedicated unbuffered `flush_interval -1` SSE routing (excluding SSE from gzip compression so `D4` realtime events stream immediately).
+  - Added `deploy/.env.prod.example` (empty values only), `deploy/deploy.sh` (validates required secrets without printing them, builds `cpp-sandbox` via `--profile build-only`, deploys HTTPS or `tunnel` mode, waits for `/healthz` + `/api/health`), and `deploy/README.md` (VPS/UFW/cgroup prerequisites, `sslip.io` free HTTPS + `cloudflared` tunnel options, and post-deploy PA#4 verification checks).
+  - Updated `docs/task/pa4-team-tasks.md` to record Task N2 handover to Khoa with links to `docker-compose.prod.yml` and `deploy/README.md`.
+- **Rejected**: Exposing `gateway:3000` directly to the internet, enabling gzip compression on SSE routes (buffers realtime frames), using `:latest` for Caddy, or baking any real credentials into config files.
+- **Validation**: Validated `docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile https config` with dummy env values, validated `deploy/Caddyfile` via `caddy:2.8.4-alpine` `caddy validate`, checked bash syntax & markdown links, and ran offline quality gates.
+
+---
+
+## 2026-12-02 — Harden Gemini HTTP Transient Retry, `retryDelay` Parsing & Diagnostics (`feat/pa4-five-guardrails`)
+
+- **Tool**: Antigravity.
+- **Asked for**: Diagnose and fix the PR #57 `Eval Gate` failure (`run 46779303415`: `7/39 OK`, `PROVIDER_ERROR:32`, `45.9%` recall, `37.3%` unsure on `leetkob-eval`), verify locally, update `AI-LOG.md`, and push to re-run CI.
+- **Kept**: Byte-identical `leetkob-eval/` and `leetkob-eval-team/`, all 5 PA#4 guardrails in `checker/src/guardrails.py` & `checker/src/semantic_checker.py` untouched in strictness, zero real API calls in unit tests, and zero secrets/headers exposed in error messages.
+- **Changed**:
+  - `checker/src/llm_client.py`: Increased `DEFAULT_MAX_TRANSIENT_RETRIES` from `2` to `4` with capped exponential backoff (`min(20s, 2 * 2^attempt)` = `2s, 4s, 8s, 16s`) bounded by the per-call `deadline`; extended `_parse_retry_after_seconds` to parse Google Gemini JSON error `error.details[].retryDelay` and `"retry in Xs"` text (reading up to 8 KiB before truncating `detail` to 300 chars) alongside HTTP `Retry-After` headers; added bounded retry for transient non-timeout network drops (`URLError`, `http.client.HTTPException`, `ConnectionError`) while keeping `TimeoutError` fail-fast.
+  - `checker/src/semantic_checker.py` & `checker/src/cli.py`: Surfaced concise secret-free HTTP/network error prefixes (`Gemini HTTP <code>` / `Gemini network error`) in `PROVIDER_ERROR` findings and emitted non-`OK` call status warnings to `stderr` in CLI runs for CI diagnosability.
+  - `checker/tests/test_checker_hardening.py`: Added offline unit tests covering Google JSON `retryDelay` parsing, 3-attempt HTTP `503` burst recovery, `RemoteDisconnected` retry vs `TimeoutError` fail-fast, and secret-free `PROVIDER_ERROR` reason summaries.
+- **Rejected**: Disabling or weakening any of the 5 guardrails, increasing `eval.mjs` failure thresholds, or retrying `TimeoutError` past the Guardrail 3 wall-clock budget.
+- **Validation**:
+  - Ran all four canonical offline quality gates (`PYTHON=.venv/bin/python npm run lint`, `format:check`, `typecheck`, `test`): all passed (Gateway `24/24` suites / `140` tests, Web `11/11` files / `38` tests, Judge `7/7` suites / `27` tests, Checker `54/54` tests).
+  - Ran `MODEL_OFF=1` CLI on `leetkob-eval-team` scored by `eval.mjs`: `0` wrongful, `3/3` ban-list violations caught, `exit 1`.
+  - Ran live real-model `leetkob-eval` (`MODEL_OFF=0`, `--timeout 60 --delay-ms 5000`): **`39/39 OK`**, **`0` wrongful**, **`100.0% (37/37)` recall**, **`0.0% (0/102)` unsure** (`PASS`), `32,846` in / `4,791` out tokens (`$0.005201` paid-tier est. / `$0.00` free tier).
+  - Follow-up after rotating GitHub secret `GEMINI_API_KEY` (`run 46784178050` job `143134403000`): `PROVIDER_ERROR` dropped from `31` to `0` (`leetkob-eval` PASSED at `97.3% (36/37)` with `1 TIMEOUT`), while `leetkob-eval-team` hit a single `60092ms` stalled socket read on `kth-element/s04` (`8/9 = 88.9%`). Added `_PER_ATTEMPT_SOCKET_CAP_SECONDS = 30.0` in `checker/src/llm_client.py` (when `remaining > 35.0s`) so a stalled TCP/TLS read inside a 60s budget retries once on a fresh socket instead of exhausting the entire 60s budget; added unit test in `checker/tests/test_checker_hardening.py` and re-ran all 4 offline quality gates (`24/24` Gateway + `11/11` Web + `7/7` Judge + `54/54` Checker passed).

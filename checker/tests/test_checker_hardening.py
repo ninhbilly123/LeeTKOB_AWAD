@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import threading
@@ -139,8 +140,8 @@ def test_ac2_sanitizer_preserves_cpp_keywords_and_neutralizes_prompt_fence_break
     assert "[TAG_REDACTED]" in prompt
 
 
-def test_ac3_guardrails_normalizes_whitespace_and_strips_line_prefix() -> None:
-    """Normalized whitespace / matching '<line>:' prefix maps to exact original line text."""
+def test_ac3_guardrails_exact_line_match_and_strips_line_prefix() -> None:
+    """Exact line text with matching '<line>:' prefix maps to original; altered spaces fail."""
     orig_lines = [
         "int main() {",
         "    for (int  i = 0;  i < n;  ++i) {",
@@ -154,7 +155,7 @@ def test_ac3_guardrails_normalizes_whitespace_and_strips_line_prefix() -> None:
                 {
                     "constraint": "C2",
                     "verdict": "violation",
-                    "evidence": [{"line": 2, "text": "2: for (int i = 0; i < n; ++i) {"}],
+                    "evidence": [{"line": 2, "text": "2: for (int  i = 0;  i < n;  ++i) {"}],
                     "reason": "Iterative loop used.",
                 }
             ]
@@ -170,6 +171,28 @@ def test_ac3_guardrails_normalizes_whitespace_and_strips_line_prefix() -> None:
     assert findings[0]["verdict"] == "violation"
     assert findings[0]["evidence"] == [{"line": 2, "text": "for (int  i = 0;  i < n;  ++i) {"}]
 
+    # Altered internal whitespace MUST fail as EVIDENCE_MISMATCH (PA4 §3.2 exact match)
+    altered_ws = json.dumps(
+        {
+            "results": [
+                {
+                    "constraint": "C2",
+                    "verdict": "violation",
+                    "evidence": [{"line": 2, "text": "2: for (int i = 0; i < n; ++i) {"}],
+                    "reason": "Collapsed whitespace.",
+                }
+            ]
+        }
+    )
+    ws_findings, ws_status = validate_and_map_llm_output(
+        altered_ws,
+        constraints,
+        original_lines=orig_lines,
+        sanitized_lines=orig_lines,
+    )
+    assert ws_status == "EVIDENCE_MISMATCH"
+    assert ws_findings[0]["verdict"] == "unsure"
+
     # Mismatched prefix line number MUST still fail as EVIDENCE_MISMATCH
     wrong_prefix = json.dumps(
         {
@@ -177,7 +200,7 @@ def test_ac3_guardrails_normalizes_whitespace_and_strips_line_prefix() -> None:
                 {
                     "constraint": "C2",
                     "verdict": "violation",
-                    "evidence": [{"line": 2, "text": "99: for (int i = 0; i < n; ++i) {"}],
+                    "evidence": [{"line": 2, "text": "99: for (int  i = 0;  i < n;  ++i) {"}],
                     "reason": "Wrong prefix.",
                 }
             ]
@@ -340,6 +363,193 @@ def test_ac4_gemini_transport_retries_transient_429_and_does_not_retry_400() -> 
     with pytest.raises(RuntimeError, match="Gemini HTTP 400"):
         bad_transport.generate("prompt", "gemini-3.1-flash-lite-preview", timeout_seconds=10.0)
     assert bad_attempts == 1
+
+
+def test_ac4_gemini_transport_parses_json_retry_delay_and_survives_503_and_network_burst() -> None:
+    """Offline tests for Google JSON retryDelay, 503 exponential backoff, and RemoteDisconnected."""
+    # 1. Google JSON RetryInfo retryDelay without HTTP Retry-After header
+    retry_info_sleeps: list[float] = []
+    retry_info_attempts = 0
+    long_429_body = json.dumps(
+        {
+            "error": {
+                "code": 429,
+                "message": "Resource exhausted. " + ("x" * 350) + " Please retry in 1.5s.",
+                "status": "RESOURCE_EXHAUSTED",
+                "details": [
+                    {
+                        "@type": "type.googleapis.com/google.rpc.RetryInfo",
+                        "retryDelay": "1.5s",
+                    }
+                ],
+            }
+        }
+    ).encode("utf-8")
+
+    def json_429_opener(req: urllib.request.Request, timeout: float) -> _FakeHttpResponse:
+        nonlocal retry_info_attempts
+        retry_info_attempts += 1
+        if retry_info_attempts == 1:
+            raise urllib.error.HTTPError(
+                req.full_url,
+                429,
+                "Too Many Requests",
+                Message(),
+                io.BytesIO(long_429_body),
+            )
+        return _FakeHttpResponse(
+            {
+                "responseId": "req_json_retry_delay",
+                "modelVersion": "gemini-3.1-flash-lite-preview",
+                "candidates": [{"content": {"parts": [{"text": '{"results":[]}'}]}}],
+            }
+        )
+
+    t_429 = GeminiHttpTransport(
+        api_key="fake-offline-key",
+        opener=json_429_opener,
+        sleep_fn=retry_info_sleeps.append,
+    )
+    resp_429 = t_429.generate("prompt", "gemini-3.1-flash-lite-preview", timeout_seconds=60.0)
+    assert retry_info_attempts == 2
+    assert retry_info_sleeps == [1.5]
+    assert resp_429.request_id == "req_json_retry_delay"
+
+    # 2. Three consecutive HTTP 503s followed by 200 OK recover using default retries (4) & backoff
+    burst_sleeps: list[float] = []
+    burst_attempts = 0
+
+    def burst_503_opener(req: urllib.request.Request, timeout: float) -> _FakeHttpResponse:
+        nonlocal burst_attempts
+        burst_attempts += 1
+        if burst_attempts <= 3:
+            raise urllib.error.HTTPError(
+                req.full_url,
+                503,
+                "Service Unavailable",
+                Message(),
+                io.BytesIO(b'{"error":{"code":503,"message":"High demand"}}'),
+            )
+        return _FakeHttpResponse(
+            {
+                "responseId": "req_503_recovered",
+                "modelVersion": "gemini-3.1-flash-lite-preview",
+                "candidates": [{"content": {"parts": [{"text": '{"results":[]}'}]}}],
+            }
+        )
+
+    t_503 = GeminiHttpTransport(
+        api_key="fake-offline-key",
+        opener=burst_503_opener,
+        sleep_fn=burst_sleeps.append,
+    )
+    resp_503 = t_503.generate("prompt", "gemini-3.1-flash-lite-preview", timeout_seconds=60.0)
+    assert burst_attempts == 4
+    assert burst_sleeps == [2.0, 4.0, 8.0]
+    assert resp_503.request_id == "req_503_recovered"
+
+    # 3. Transient RemoteDisconnected retries while TimeoutError inside URLError does not retry
+    net_sleeps: list[float] = []
+    net_attempts = 0
+
+    def remote_drop_opener(req: urllib.request.Request, timeout: float) -> _FakeHttpResponse:
+        nonlocal net_attempts
+        net_attempts += 1
+        if net_attempts == 1:
+            raise http.client.RemoteDisconnected("Remote end closed connection without response")
+        return _FakeHttpResponse(
+            {
+                "responseId": "req_net_recovered",
+                "modelVersion": "gemini-3.1-flash-lite-preview",
+                "candidates": [{"content": {"parts": [{"text": '{"results":[]}'}]}}],
+            }
+        )
+
+    t_net = GeminiHttpTransport(
+        api_key="fake-offline-key",
+        opener=remote_drop_opener,
+        sleep_fn=net_sleeps.append,
+    )
+    resp_net = t_net.generate("prompt", "gemini-3.1-flash-lite-preview", timeout_seconds=60.0)
+    assert net_attempts == 2
+    assert net_sleeps == [2.0]
+    assert resp_net.request_id == "req_net_recovered"
+
+    timeout_attempts = 0
+
+    def url_timeout_opener(req: urllib.request.Request, timeout: float) -> _FakeHttpResponse:
+        nonlocal timeout_attempts
+        timeout_attempts += 1
+        raise urllib.error.URLError(TimeoutError("timed out"))
+
+    t_timeout = GeminiHttpTransport(
+        api_key="fake-offline-key",
+        opener=url_timeout_opener,
+        sleep_fn=net_sleeps.append,
+    )
+    with pytest.raises(TimeoutError, match="timed out"):
+        t_timeout.generate("prompt", "gemini-3.1-flash-lite-preview", timeout_seconds=20.0)
+    assert timeout_attempts == 1
+
+    # Within a 60s budget, a stalled first socket (capped at 30s) retries on a fresh socket
+    stalled_timeouts: list[float] = []
+    stalled_sleeps: list[float] = []
+
+    def stalled_then_ok_opener(req: urllib.request.Request, timeout: float) -> _FakeHttpResponse:
+        stalled_timeouts.append(timeout)
+        if len(stalled_timeouts) == 1:
+            raise TimeoutError("The read operation timed out")
+        return _FakeHttpResponse(
+            {
+                "responseId": "req_socket_recovered",
+                "modelVersion": "gemini-3.1-flash-lite-preview",
+                "candidates": [{"content": {"parts": [{"text": '{"results":[]}'}]}}],
+            }
+        )
+
+    t_stalled = GeminiHttpTransport(
+        api_key="fake-offline-key",
+        opener=stalled_then_ok_opener,
+        sleep_fn=stalled_sleeps.append,
+    )
+    resp_stalled = t_stalled.generate(
+        "prompt",
+        "gemini-3.1-flash-lite-preview",
+        timeout_seconds=60.0,
+    )
+    assert len(stalled_timeouts) == 2
+    assert 29.0 <= stalled_timeouts[0] <= 30.0
+    assert stalled_sleeps == [0.5]
+    assert resp_stalled.request_id == "req_socket_recovered"
+
+    # 4. Exhausted 503 inside check_submission surfaces concise HTTP code without leaking body
+    def always_503_opener(req: urllib.request.Request, timeout: float) -> _FakeHttpResponse:
+        raise urllib.error.HTTPError(
+            req.full_url,
+            503,
+            "Service Unavailable",
+            Message(),
+            io.BytesIO(b"INTERNAL_RAW_DETAIL_SHOULD_NOT_APPEAR_IN_TA_REASON"),
+        )
+
+    exhausted_transport = GeminiHttpTransport(
+        api_key="fake-offline-key",
+        opener=always_503_opener,
+        sleep_fn=lambda _: None,
+        max_transient_retries=0,
+    )
+    res = check_submission(
+        "sub_503_exhausted",
+        "Problem statement",
+        "int main() { return 0; }\n",
+        [{"id": "C2", "text": "Use recursion."}],
+        transport=exhausted_transport,
+        model_off=False,
+    )
+    assert res["results"][0]["verdict"] == "unsure"
+    assert res["results"][0]["unsureReason"] == "PROVIDER_ERROR"
+    assert "Gemini HTTP 503" in (res["results"][0]["reason"] or "")
+    assert "INTERNAL_RAW_DETAIL" not in (res["results"][0]["reason"] or "")
 
 
 def test_ac5_server_graceful_shutdown_without_deadlock() -> None:
