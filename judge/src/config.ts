@@ -39,9 +39,13 @@ function parsePositiveInt(name: string, raw: string | undefined, fallback: numbe
  * (PA#3 Criterion 2 Row 9, proposal-detail.md §4.2).
  */
 export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
-  const forbiddenSecrets = ['GEMINI_API_KEY', 'MODEL_API_KEY', 'GOOGLE_API_KEY'].filter(
-    (key) => (env[key] ?? '').trim().length > 0,
-  );
+  const forbiddenSecrets = [
+    'ANTHROPIC_API_KEY',
+    'LLM_API_KEY',
+    'GEMINI_API_KEY',
+    'MODEL_API_KEY',
+    'GOOGLE_API_KEY',
+  ].filter((key) => (env[key] ?? '').trim().length > 0);
   if (forbiddenSecrets.length > 0) {
     throw new Error(
       `Security violation: ${forbiddenSecrets.join(', ')} must NEVER be present in judge-worker environment. ` +

@@ -1,7 +1,7 @@
 """Internal HTTP server exposing POST /check and GET /health for judge-worker (Task N1).
 
-Isolates GEMINI_API_KEY inside the checker container so neither judge-worker nor the
-C++ sandbox ever sees LLM provider credentials.
+Isolates LLM provider API keys (ANTHROPIC_API_KEY / GEMINI_API_KEY) inside the checker
+container so neither judge-worker nor the C++ sandbox ever sees credentials.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from src.llm_client import DEFAULT_TIMEOUT_SECONDS, LlmTransport
+from src.llm_client import DEFAULT_TIMEOUT_SECONDS, LlmTransport, create_default_transport
 from src.models import CheckerResult, ConstraintInput
 from src.semantic_checker import check_submission, is_model_off
 
@@ -109,7 +109,16 @@ class CheckerHttpServer(ThreadingHTTPServer):
     ) -> None:
         self.transport = transport
         self.model_off = model_off
+        self._transport_lock = threading.Lock()
         super().__init__(server_address, CheckerRequestHandler)
+
+    def get_shared_transport(self) -> LlmTransport:
+        if self.transport is not None:
+            return self.transport
+        with self._transport_lock:
+            if self.transport is None:
+                self.transport = create_default_transport()
+            return self.transport
 
 
 class CheckerRequestHandler(BaseHTTPRequestHandler):
@@ -178,13 +187,21 @@ class CheckerRequestHandler(BaseHTTPRequestHandler):
             return
 
         try:
+            off = is_model_off() if self.server.model_off is None else self.server.model_off
+            active_transport = (
+                self.server.transport
+                if self.server.transport is not None
+                else (
+                    None if off or req["cost_cap_exceeded"] else self.server.get_shared_transport()
+                )
+            )
             result: CheckerResult = check_submission(
                 submission_id=req["submission_id"],
                 statement=req["statement"],
                 source_code=req["source_code"],
                 constraints=req["constraints"],
                 student_identifiers=req["student_identifiers"],
-                transport=self.server.transport,
+                transport=active_transport,
                 model=req["model"],
                 timeout_seconds=req["timeout_seconds"],
                 model_off=self.server.model_off,

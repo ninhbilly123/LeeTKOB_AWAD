@@ -12,10 +12,11 @@ from pathlib import Path
 from typing import TextIO
 
 from src.llm_client import (
-    DEFAULT_GEMINI_MODEL,
+    DEFAULT_ANTHROPIC_MODEL,
     DEFAULT_TIMEOUT_SECONDS,
-    GeminiHttpTransport,
     LlmTransport,
+    create_default_transport,
+    resolve_default_model,
 )
 from src.models import ConstraintInput
 from src.semantic_checker import check_submission
@@ -70,7 +71,7 @@ def run_dataset(
     problem_cache: dict[str, tuple[str, list[ConstraintInput]]] = {}
     # Share one transport instance across the dataset so CHECKER_MIN_INTERVAL_MS pacing persists.
     shared_transport: LlmTransport | None = (
-        transport if transport is not None else (None if model_off else GeminiHttpTransport())
+        transport if transport is not None else (None if model_off else create_default_transport())
     )
 
     prediction_lines: list[str] = []
@@ -180,7 +181,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--model",
         default=None,
-        help=f"Gemini model ID (defaults to GEMINI_MODEL env or {DEFAULT_GEMINI_MODEL}).",
+        help=(
+            "LLM model ID (defaults to LLM_MODEL / ANTHROPIC_MODEL / GEMINI_MODEL env "
+            f"or {DEFAULT_ANTHROPIC_MODEL})."
+        ),
     )
     parser.add_argument(
         "--timeout",
@@ -213,13 +217,15 @@ def main(
         return 2
 
     model_off = _parse_bool_env(active_env, "MODEL_OFF")
-    resolved_model = args.model or active_env.get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL
+    resolved_model = args.model or resolve_default_model(active_env)
+    active_transport = None if model_off else create_default_transport(active_env)
 
     try:
         run_dataset(
             Path(dataset_arg),
             output_path=Path(args.output) if args.output else None,
             call_log_path=Path(args.call_log) if args.call_log else None,
+            transport=active_transport,
             model=resolved_model,
             timeout_seconds=args.timeout,
             model_off=model_off,
