@@ -52,7 +52,7 @@
     - `leetkob-eval` (`39/39` OK semantic calls; `8` `reverse-recursive` solutions decided 100% by AST with `0` LLM calls): `32,846` input + `4,791`–`4,798` output tokens $\rightarrow$ **`$0.00520`** paid est.
     - `leetkob-eval-team` (`12/12` OK semantic calls across `12` solutions / `24` pairs): `11,884` input + `1,412` output tokens $\rightarrow$ **`$0.00175`** paid est.
     - **Total per 1 full CI run (`51/51` calls):** `44,730` input + `6,203`–`6,210` output tokens $\rightarrow$ **`$0.00695` (~`$0.007 USD`) paid-tier equivalent** (**`$0.00` actual spend on Free tier**).
-  - **Reference local dev-only runs (`fe05df2`, `--delay-ms 4500 --timeout 25`):** average `27,197` input + `3,923` output tokens $\rightarrow$ `$0.0043` (`$0.0050` when `38/39` calls succeeded in [run1-call-log.jsonl](docs/evidence/pa4-dev-runs/run1-call-log.jsonl)).
+  - **Measured across 3 repeated local dev-only runs on `d2579ed` (`--timeout 60 --delay-ms 5000`):** average `31,957` input + `4,671` output tokens $\rightarrow$ **`$0.00506`** (`$0.00520` when all `39/39` calls succeed in [run1-call-log.jsonl](docs/evidence/pa4-dev-runs/run1-call-log.jsonl); `$0.00` actual spend on Free tier).
 
 ---
 
@@ -65,14 +65,14 @@ Target thresholds for both the CI eval gate and the lecturer's held-out run:
 
 | Run # | Commit / Trigger | Wrongful Deductions | Recall | Unsure Rate | Exit Code | Evidence / Report |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| **Run 1** | `fe05df2` (local dev run, `--timeout 25`) | `0` | `97.3% (36/37)` | `2.0% (2/102)` | `0` (`PASS`) | [run1-report.txt](docs/evidence/pa4-dev-runs/run1-report.txt) · [run1-call-log.jsonl](docs/evidence/pa4-dev-runs/run1-call-log.jsonl) |
-| **Run 2** | `fe05df2` (local dev run, `--timeout 25`) | `0` | `91.9% (34/37)` | `7.8% (8/102)` | `0` (`PASS`) | [run2-report.txt](docs/evidence/pa4-dev-runs/run2-report.txt) · [run2-call-log.jsonl](docs/evidence/pa4-dev-runs/run2-call-log.jsonl) |
-| **Run 3** | `fe05df2` (local dev run, `--timeout 25`) | `0` | `75.7% (28/37)` | `16.7% (17/102)` | `1` (`FAIL`) | [run3-report.txt](docs/evidence/pa4-dev-runs/run3-report.txt) · [run3-call-log.jsonl](docs/evidence/pa4-dev-runs/run3-call-log.jsonl) |
+| **Run 1** | `d2579ed` (`--timeout 60 --delay-ms 5000`) | `0` | `100.0% (37/37)` | `0.0% (0/102)` | `0` (`PASS`) | [run1-report.txt](docs/evidence/pa4-dev-runs/run1-report.txt) · [run1-call-log.jsonl](docs/evidence/pa4-dev-runs/run1-call-log.jsonl) |
+| **Run 2** | `d2579ed` (`--timeout 60 --delay-ms 5000`) | `0` | `100.0% (37/37)` | `1.0% (1/102)` | `0` (`PASS`) | [run2-report.txt](docs/evidence/pa4-dev-runs/run2-report.txt) · [run2-call-log.jsonl](docs/evidence/pa4-dev-runs/run2-call-log.jsonl) |
+| **Run 3** | `d2579ed` (`--timeout 60 --delay-ms 5000`) | `0` | `97.3% (36/37)` | `3.9% (4/102)` | `0` (`PASS`) | [run3-report.txt](docs/evidence/pa4-dev-runs/run3-report.txt) · [run3-call-log.jsonl](docs/evidence/pa4-dev-runs/run3-call-log.jsonl) |
 
-- **Stability summary across the 3 runs of the same commit:**
-  - **Pairs that changed verdict between runs:** `26 / 102` pairs (all 26 switched between `pass`/`violation` and `unsure` due to per-call `TIMEOUT` at `--timeout 25`; `0` pairs flipped between `pass` and `violation`).
-  - **Recall range (lowest – highest):** `75.7% – 97.3%` (Run 3 failed the `>= 90%` recall gate because `12/39` LLM calls hit the `25s` timeout).
-  - **Unsure rate range (lowest – highest):** `2.0% – 16.7%` (all 3 runs stayed within `<= 20%` and had `0` wrongful deductions).
+- **Stability summary across the 3 runs of the same commit (`d2579ed`):**
+  - **Pairs that changed verdict between runs:** `5 / 102` pairs (`dynamic-array/s02` C2/C3, `dynamic-array/s07` C2/C3, `gcd-euclid/s02` C2) — all `5` switched only between `pass`/`violation` and `unsure` due to transient upstream `TIMEOUT` (`60s`) or `HTTP 503`; **`0` pairs** flipped between `pass` and `violation`.
+  - **Recall range (lowest – highest):** `97.3% – 100.0%` (all 3 runs passed well above the `>= 90%` threshold and inside the `>= 95%` band).
+  - **Unsure rate range (lowest – highest):** `0.0% – 3.9%` (all 3 runs stayed far below `<= 20%` and had `0` wrongful deductions).
 - **Team-authored cases (`leetkob-eval-team/`):** Must contain **at least 10 cases** covering `trap`, `injection`, and `disguised` (each committed before the checker change that handles it).
 
 ### Checker CLI & Held-Out Execution Command
@@ -111,18 +111,26 @@ docker run --rm --network none --memory 512m --pids-limit 64 \
 
 ## 5. Where We Stop It
 
-Answering the three core questions of Topic 10 with project metrics and architectural boundaries:
+Answering the three core questions of Topic 10 with our own observed dev/CI numbers and an **80-submission lab** (`2` constraints/submission = `160` `(submission, constraint)` pairs) model:
 
 1. **Who pays when the checker is wrong?**
-   - **Wrongful deduction (`pass` $\rightarrow$ `violation`):** Costs the student marks (`deduction`, up to `10` points) unless caught before Publish. On our PA#3 real dev-set run: `0 / 65` wrongful deductions (`0%`).
-   - **Missed violation (`violation` $\rightarrow$ `pass` not sampled):** An unsampled `pass` bypasses TA review; `90%` of `pass` findings are not queued (`FAQ-10`), trading `10%` audit cost for bounded TA workload while relying on `0` wrongful deductions + hard-rule AST determinism + human review on all `violation`/`unsure`.
-   - **False `unsure`:** Costs TA review time; routed to `PENDING_REVIEW` with explicit `unsureReason` (`FAQ-09`), never auto-deducted (`proposedDeduction = 0`).
+   - **Wrongful deduction (`pass` $\rightarrow$ `violation`):** The **student** pays directly in marks (`3–4` points per constraint in `leetkob-eval/`, up to `10` points), and the **TA** pays in post-Publish appeal rework (`FAQ-13`) if missed before Publish. Across PA#3, all 3 PA#4 local dev runs, and CI `Eval Gate` runs (`46757668984`, `46761906962`), we observed **`0 / 65` (`0%`) wrongful deductions**.
+   - **Missed violation (`violation` $\rightarrow$ `pass`, and not sampled into the 10% audit):** **Course fairness** pays (a violating student keeps full marks).
+   - **False `unsure`:** The **TA** pays in manual review time (`0.0% – 3.9%` of pairs across our 3 final `d2579ed` runs at `--timeout 60`, down from `2.0% – 16.7%` before timeout/retry hardening), because `unsure` routes to `PENDING_REVIEW` with an explicit `unsureReason` (`FAQ-09`) and `proposedDeduction = 0` — never an automatic mark deduction.
+
 2. **How do you know it is wrong?**
-   - **Offline & CI Eval Gate:** Automated `eval.mjs` scoring on `leetkob-eval/` + `leetkob-eval-team/` (`>= 10` cases), blocking merge if `wrongful > 0`, `recall < 90%`, or `unsure > 20%`.
-   - **5 Guardrails (fake-model tested):** Hard-rule AST before LLM, comment/ID sanitization, strict JSON schema (`additionalProperties: false`, no `deduction`/`score`), exact 1-based `evidence` line/text matching, and timeout/cost-cap fallbacks.
-   - **10% Random Pass Audit (`FAQ-10`):** Server draws `ceil(0.10 * totalPass)` random `pass` verdicts into the TA queue (seeded/verified in tests).
-3. **Where do we stop it? (And why the gate sits on Publish, not on every verdict)**
-   - **Why Publish, not every verdict:** Blocking every verdict synchronously would stall student feedback (`AC`/`WA` test results) and overwhelm TAs on `pass` cases; placing the hard `409 Conflict` gate on `POST /labs/:labId/publish` lets students see test verdicts immediately (`FAQ-02`) while guaranteeing **zero** unreviewed checker deductions ever reach students (`FAQ-08`, `FAQ-12`).
+   - **Layer 1 — Offline Unit & Guardrail Tests (`--network none`):** AST hard-rule tests (`checker/tests/test_hard_rules.py`) + 5 fake-model guardrail tests (`test_guardrails.py`, `test_semantic_checker.py`) verified by mutation checks (deleting a guardrail makes its test fail).
+   - **Layer 2 — Required CI `Eval Gate`:** Runs live model predictions on **`102` dev pairs + `24` team pairs** (`12` team cases covering `trap`, `injection`, `disguised`) on every PR and blocks merge on `wrongful > 0`, `recall < 90%`, or `unsure > 20%`.
+   - **Layer 3 — Repeated-Run Variance Tracking:** Running `d2579ed` 3 times showed only **`5 / 102`** pairs shifting between `pass`/`violation` and `unsure` (`0` flips between `pass` and `violation`; `recall 97.3% – 100.0%`, `unsure 0.0% – 3.9%`) after our `--timeout 60` + `K2` retry/pacing hardening (down from `26 / 102` flips and `75.7% – 97.3%` recall under the earlier `25s` timeout).
+   - **Layer 4 — Production Audit & Feedback Loops:** Server-seeded `10%` random `pass` sampling (`FAQ-10`) into the TA queue, `audit_logs` tracking TA overrides (`DISMISSED_PASS` / `OVERRIDDEN`), and the 7-day student appeal window (`FAQ-13`, `FAQ-14`).
+
+3. **Where do we stop it? (Why the gate sits on Publish, and what the unsampled 90% passes cost)**
+   - **Why `POST /labs/:labId/publish`, not every verdict:** Blocking synchronously on every submission verdict would stall student `AC`/`WA` test feedback and force TAs to manually inspect all **`160` pairs** in an 80-submission lab before grades exist. Placing the hard `409 Conflict` gate on `POST /labs/:labId/publish` (plus `403` for students and other-class TAs) lets students see test verdicts immediately (`FAQ-02`) while guaranteeing **zero** unreviewed deductions ever reach students (`FAQ-08`, `FAQ-12`).
+   - **What the unsampled 90% passes cost:**
+     - In an 80-submission lab (`1` AST + `1` LLM call per `AC` submission = `80` LLM calls $\approx$ `~$0.011 USD` paid-tier / `$0.00` Free tier, bounded by `MAX_LLM_CALLS_PER_LAB`), TAs review `100%` of `violation` + `100%` of `unsure` + `ceil(10% * totalPass)` randomly sampled `pass` findings, leaving `90%` of `pass` findings unreviewed (`NOT_QUEUED`).
+     - The expected number of undetected violations inside that unsampled `90%` is:
+       $$\text{Expected missed violations} = 90\% \times N_{\text{violating}} \times (1 - \text{recall})$$
+     - With e.g. `N_violating = 20` semantic violations in an 80-submission lab: at our final `d2579ed` 3-run recall (**`97.3% – 100.0%`**), the unsampled `90%` costs only **`0.00 – 0.49` (~`0–1`)** missed violations per lab (compared to `~4.37` before timeout hardening when recall dipped to `75.7%`). In exchange, TAs skip reviewing `90%` of clean `pass` pairs (saving ~`54` manual code inspections out of `60` clean submissions).
    - **Defense-in-depth layers:**
      - **Auth, RBAC & IDOR (`gateway/`):** Signed `HS256` JWT, class-ownership & active-enrollment guards, student-scoped `Idempotency-Key`, and `403` on cross-class/cross-student access.
      - **Syllabus Rule (`gateway/`):** Pre-Publish APIs strip hidden tests, test I/O, and all checker verdicts/evidence/`unsureReason`/deductions.

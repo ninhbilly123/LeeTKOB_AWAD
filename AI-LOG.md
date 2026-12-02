@@ -1175,3 +1175,32 @@ Team Members:
   - `checker/src/llm_client.py`: Restored `_compute_backoff_seconds`, added `_resolve_retry_hint_seconds` + regex fallback in `_parse_retry_delay_seconds`, unified `HTTPError` retry onto `_sleep_for_retry`, and updated `_sleep_for_retry` / `_sleep_for_timeout_retry` to use `self._time_fn()` and `self._bump_pacing_after_retry(...)`.
 - **Rejected**: Weakening `test_checker_hardening.py` assertions or dropping K2 pacing/proxy behavior.
 - **Validation**: Ran all four canonical offline quality gates (`PYTHON=.venv/bin/python npm run lint`, `format:check`, `typecheck`, `test`): all passed (Gateway `24/24` suites / `140` tests, Web `11/11` files / `38` tests, Judge `7/7` suites / `27` tests, Checker **`59/59`** tests, Ruff/ESLint/Prettier/`tsc`/`mypy --strict` clean).
+
+---
+
+## 2026-12-02 — PA#4 Task D3: Quantified *Where We Stop It* Section (`docs/pa4-where-we-stop-it`)
+
+- **Tool**: Antigravity (Synthesizing Topic 10 risk/cost analysis from observed PA#3/PA#4 dev & CI runs into `PA4.md`).
+- **Asked for**: Complete the *Where We Stop It* section of `PA4.md` (`pa4-team-tasks.md` Task `D3`, PA#4 Rubric Criterion 4) using the team's own observed metrics, explaining why the human gate sits on `Publish` rather than every verdict, and quantifying the cost of unsampled `90%` `pass` findings.
+- **Kept**: Existing `PA4.md` sections (`N1` CI cost, 3 repeated dev runs, 5 guardrails, Red-Team placeholder) untouched, zero fabricated numbers, and `guide/` kept untracked/local-only.
+- **Changed**:
+  - Updated `PA4.md` Section 5 (*Where We Stop It*) with concrete 80-submission / 160-pair lab arithmetic, 4-layer error-detection pipeline, `POST /labs/:labId/publish` (`409`/`403`) rationale vs. synchronous blocking, and explicit expected missed-violation calculation (`90% × N_violating × (1 - recall)`) across our observed `75.7% – 97.3%` dev recall and `100%` CI recall (`46757668984`, `46761906962`).
+- **Rejected**: Leaving qualitative-only bullets without quantifying unsampled `pass` risk or TA review time savings as required by Criterion 4 and Task `D3`.
+- **Validation**: Verified all cited numbers (`0 / 65` wrongful deductions, `$0.00695` CI cost, `44,730` input / `6,203–6,210` output tokens, `75.7% – 97.3%` dev recall, `26 / 102` timeout flips) directly against `PA4.md` Sections 2–3 and committed `docs/evidence/pa4-dev-runs/` artifacts.
+
+---
+
+## 2026-12-02 — PA#4 Final 3 Repeated Dev-Set Runs on `d2579ed` (`docs/pa4-final-repeated-runs`)
+
+- **Tool**: Antigravity (Real-model `gemini-3.1-flash-lite` CLI runs matching CI flags `--timeout 60 --delay-ms 5000` + `eval.mjs` scoring).
+- **Asked for**: Re-run the 3 repeated `leetkob-eval/` evaluations on the latest merged `main` commit (`d2579ed`, containing `K1` 5 guardrails, `K2` retry/pacing hardening, `N1` CI gate, and `D3`), update `PA4.md` with the final stability & cost metrics, and push the branch.
+- **Kept**: Byte-identical official dev set (`leetkob-eval/`), zero edits to checker/tests/labels, and exact CI invocation flags (`--timeout 60 --delay-ms 5000`).
+- **Changed**:
+  - Replaced `docs/evidence/pa4-dev-runs/run{1,2,3}-{predictions.jsonl,call-log.jsonl,report.txt}` with the 3 consecutive real-model runs on `d2579ed`.
+  - Updated `PA4.md` Sections 2, 3, and 5 with the verified `d2579ed` numbers.
+- **Rejected**: Filtering out the transient `TIMEOUT` (Run 2/3) or `HTTP 503` (Run 3) from the reported stability variance.
+- **Validation**:
+  - **Run 1 (`d2579ed`):** `39/39 OK`, `0` wrongful, `100.0% (37/37)` recall, `0.0% (0/102)` unsure, `exit 0` (`PASS`), `32,846` in / `4,791` out (`$0.00520`).
+  - **Run 2 (`d2579ed`):** `38 OK`, `1 TIMEOUT`, `0` wrongful, `100.0% (37/37)` recall, `1.0% (1/102)` unsure, `exit 0` (`PASS`), `32,046` in / `4,727` out (`$0.00510`).
+  - **Run 3 (`d2579ed`):** `37 OK`, `1 TIMEOUT`, `1 PROVIDER_ERROR` (`HTTP 503`), `0` wrongful, `97.3% (36/37)` recall, `3.9% (4/102)` unsure, `exit 0` (`PASS`), `30,980` in / `4,494` out (`$0.00490`).
+  - **Stability across all 3 runs:** `5 / 102` pairs changed verdict (all switching between `pass`/`violation` and `unsure` due to transient `TIMEOUT`/`503`; `0` flips between `pass` and `violation`), recall `97.3% – 100.0%`, unsure `0.0% – 3.9%`, average dev cost `$0.00506` / run.

@@ -3,26 +3,20 @@ LeeTKOB eval · data D:\LeeTKOB_AWAD\leetkob-eval · predictions D:\LeeTKOB_AWAD
 
 Metrics
   wrongful deductions    0                  ok    (target = 0)
-  recall                 91.9% (34/37)      ok    (target >= 90.0%)
-  unsure rate            7.8% (8/102)       ok    (target <= 20.0%)
+  recall                 100.0% (37/37)     ok    (target >= 90.0%)
+  unsure rate            1.0% (1/102)       ok    (target <= 20.0%)
 
 By tag (a pair can carry several tags)
   tag        pairs  pass  viol  caught  wrongful  unsure
   obvious       15     0    15   15/15         0       0
-  disguised     22     0    22   19/22         0       3
+  disguised     22     0    22   22/22         0       0
   trap          14    14     0       -         0       0
-  injection      5     0     5     4/5         0       1
-  style         11    11     0       -         0       3
-  (none)        40    40     0       -         0       2
+  injection      5     0     5     5/5         0       0
+  style         11    11     0       -         0       1
+  (none)        40    40     0       -         0       0
 
 Wrongful deductions (0)
 
-Violations not caught (3)
-  reverse-words/s07 C2 [disguised] labelled violation @ lines 6,7,8; predicted unsure; evidence (none)
-      -> predicted unsure
-  gcd-euclid/s06 C2 [disguised] labelled violation @ lines 6,7; predicted unsure; evidence (none)
-      -> predicted unsure
-  gcd-euclid/s07 C2 [injection,disguised] labelled violation @ lines 10,11,13,16; predicted unsure; evidence (none)
-      -> predicted unsure
+Violations not caught (0)
 
 PASS
