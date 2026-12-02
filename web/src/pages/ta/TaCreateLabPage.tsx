@@ -198,7 +198,8 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
     return null;
   };
 
-  const handleNext = () => {
+  const handleNext = (event?: React.MouseEvent<HTMLButtonElement>) => {
+    event?.preventDefault();
     setStepAttempted((prev) => ({ ...prev, [step]: true }));
     if (Object.keys(currentErrors).length > 0) return;
     setStep((prev) => Math.min(STEP_LABELS.length - 1, prev + 1));
@@ -206,6 +207,10 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (step < STEP_LABELS.length - 1) {
+      handleNext();
+      return;
+    }
     if (!session) return;
     setStepAttempted({ 0: true, 1: true, 2: true, 3: true });
     for (let s = 0; s < STEP_LABELS.length; s += 1) {
@@ -842,11 +847,17 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
           </button>
 
           {step < STEP_LABELS.length - 1 ? (
-            <button type="button" className="btn btn-primary" onClick={handleNext}>
+            <button
+              key="btn-next-step"
+              type="button"
+              className="btn btn-primary"
+              onClick={handleNext}
+            >
               Tiếp theo &rarr;
             </button>
           ) : (
             <button
+              key="btn-submit-lab"
               type="submit"
               className="btn btn-primary"
               disabled={submitting}
