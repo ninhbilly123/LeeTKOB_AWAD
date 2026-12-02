@@ -16,9 +16,16 @@ import pytest
 
 from src.cli import main
 from src.llm_client import (
+    DEFAULT_ANTHROPIC_MODEL,
     DEFAULT_GEMINI_HOST,
+    DEFAULT_GEMINI_MODEL,
+    AnthropicHttpTransport,
     GeminiHttpTransport,
     _parse_retry_delay_seconds,
+    create_default_transport,
+    estimate_cost_usd,
+    resolve_default_model,
+    resolve_provider,
 )
 
 
@@ -204,3 +211,86 @@ def test_cli_emits_valid_jsonl_when_api_key_missing_offline(tmp_path: Path) -> N
     rows = [json.loads(line) for line in out_file.read_text(encoding="utf-8").splitlines() if line]
     assert len(rows) == 1
     assert rows[0]["verdict"] == "unsure"
+
+
+def test_anthropic_transport_sends_messages_payload_and_retries_429_529() -> None:
+    """AnthropicHttpTransport normalizes proxy base URL, sends x-api-key, and retries 429/529."""
+    sleeps: list[float] = []
+    captured_reqs: list[tuple[str, dict[str, str], dict[str, Any]]] = []
+    attempts = 0
+
+    def fake_opener(req: urllib.request.Request, timeout: float) -> _FakeOkResponse:
+        nonlocal attempts
+        attempts += 1
+        headers = {k.lower(): v for k, v in req.header_items()}
+        raw_data = req.data if isinstance(req.data, bytes) else b"{}"
+        payload = json.loads(raw_data.decode("utf-8"))
+        captured_reqs.append((req.full_url, headers, payload))
+        if attempts == 1:
+            hdrs = Message()
+            hdrs["Retry-After"] = "0.5"
+            raise urllib.error.HTTPError(
+                req.full_url, 429, "Too Many Requests", hdrs, io.BytesIO(b"rate_limit")
+            )
+        if attempts == 2:
+            raise urllib.error.HTTPError(
+                req.full_url, 529, "Overloaded", Message(), io.BytesIO(b"overloaded")
+            )
+        return _FakeOkResponse(
+            {
+                "id": "msg_anthropic_ok",
+                "type": "message",
+                "model": "claude-haiku-4-5-20251001",
+                "content": [{"type": "text", "text": '{"results":[]}'}],
+                "usage": {"input_tokens": 120, "output_tokens": 24},
+            }
+        )
+
+    transport = AnthropicHttpTransport(
+        api_key="sk-offline-test",
+        base_url="https://api.mwapi.dev/",
+        opener=fake_opener,
+        sleep_fn=sleeps.append,
+        min_interval_ms=0,
+        max_transient_retries=3,
+    )
+    resp = transport.generate("check this code", "claude-haiku-4-5-20251001", timeout_seconds=20.0)
+    assert attempts == 3
+    assert sleeps == [0.5, 4.0]
+    assert resp.request_id == "msg_anthropic_ok"
+    assert resp.model == "claude-haiku-4-5-20251001"
+    assert resp.input_tokens == 120
+    assert resp.output_tokens == 24
+    assert resp.text == '{"results":[]}'
+
+    url, headers, payload = captured_reqs[0]
+    assert url == "https://api.mwapi.dev/v1/messages"
+    assert headers["x-api-key"] == "sk-offline-test"
+    assert headers["anthropic-version"] == "2023-06-01"
+    assert payload["model"] == "claude-haiku-4-5-20251001"
+    assert payload["temperature"] == 0.0
+    assert payload["messages"] == [{"role": "user", "content": "check this code"}]
+
+
+def test_provider_and_model_resolution_prefers_anthropic_and_keeps_gemini_fallback() -> None:
+    """Auto-detection selects Anthropic when ANTHROPIC_API_KEY is set and falls back to Gemini."""
+    assert resolve_provider({"ANTHROPIC_API_KEY": "sk-test"}) == "anthropic"
+    assert resolve_provider({"ANTHROPIC_API_KEY": "sk-test", "GEMINI_API_KEY": "g-test"}) == (
+        "anthropic"
+    )
+    assert resolve_provider({"GEMINI_API_KEY": "g-test"}) == "gemini"
+    assert resolve_provider({"LLM_PROVIDER": "gemini", "ANTHROPIC_API_KEY": "sk-test"}) == "gemini"
+
+    assert resolve_default_model({"ANTHROPIC_API_KEY": "sk-test"}) == DEFAULT_ANTHROPIC_MODEL
+    assert (
+        resolve_default_model(
+            {"ANTHROPIC_API_KEY": "sk-test", "ANTHROPIC_MODEL": "claude-sonnet-4-6"}
+        )
+        == "claude-sonnet-4-6"
+    )
+    assert resolve_default_model({"GEMINI_API_KEY": "g-test"}) == DEFAULT_GEMINI_MODEL
+    assert isinstance(
+        create_default_transport({"ANTHROPIC_API_KEY": "sk-test"}), AnthropicHttpTransport
+    )
+    assert isinstance(create_default_transport({"GEMINI_API_KEY": "g-test"}), GeminiHttpTransport)
+    assert estimate_cost_usd("claude-haiku-4-5-20251001", 1000, 500) == pytest.approx(0.0035)

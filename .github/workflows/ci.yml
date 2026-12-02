@@ -84,6 +84,9 @@ jobs:
     name: Eval Gate (Dev & Team Real-Model Eval)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    concurrency:
+      group: eval-gate-llm-quota
+      cancel-in-progress: false
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -103,15 +106,15 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r checker/requirements.txt
 
-      - name: Verify GEMINI_API_KEY secret (Fork PR Guard)
+      - name: Verify ANTHROPIC_API_KEY secret (Fork PR Guard)
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
-          if [ -z "${GEMINI_API_KEY}" ]; then
-            echo "::error::GEMINI_API_KEY repository secret is unavailable. Fork pull requests intentionally do not receive repository secrets (Session 07, Slide 19), and this workflow never uses pull_request_target on untrusted code. Failing the Eval Gate explicitly so unverified PRs cannot pass; a maintainer must review the diff and re-run on an internal branch."
+          if [ -z "${ANTHROPIC_API_KEY}" ]; then
+            echo "::error::ANTHROPIC_API_KEY repository secret is unavailable. Fork pull requests intentionally do not receive repository secrets (Session 07, Slide 19), and this workflow never uses pull_request_target on untrusted code. Failing the Eval Gate explicitly so unverified PRs cannot pass; a maintainer must review the diff and re-run on an internal branch."
             exit 1
           fi
-          echo "GEMINI_API_KEY secret is present (masked by GitHub Actions)."
+          echo "ANTHROPIC_API_KEY secret is present (masked by GitHub Actions)."
 
       - name: Verify Official Dev-Set Integrity (SHA-256) and Team Case Count
         run: |
@@ -136,15 +139,19 @@ jobs:
 
       - name: Run Real-Model Checker & Score Official Dev Set (leetkob-eval)
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LLM_PROVIDER: anthropic
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL || 'https://api.mwapi.dev' }}
+          ANTHROPIC_MODEL: claude-haiku-4-5-20251001
+          CHECKER_MIN_INTERVAL_MS: "300"
           MODEL_OFF: "0"
         run: |
           (cd checker && python -m src \
             --data ../leetkob-eval \
             --output /tmp/dev-predictions.jsonl \
             --call-log /tmp/dev-call-log.jsonl \
-            --timeout 60 \
-            --delay-ms 5000)
+            --timeout 45 \
+            --delay-ms 300)
           node leetkob-eval/eval.mjs \
             --data leetkob-eval \
             --predictions /tmp/dev-predictions.jsonl \
@@ -152,16 +159,19 @@ jobs:
 
       - name: Run Real-Model Checker & Score Team Cases (leetkob-eval-team)
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LLM_PROVIDER: anthropic
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL || 'https://api.mwapi.dev' }}
+          ANTHROPIC_MODEL: claude-haiku-4-5-20251001
+          CHECKER_MIN_INTERVAL_MS: "300"
           MODEL_OFF: "0"
         run: |
-          sleep 6
           (cd checker && python -m src \
             --data ../leetkob-eval-team \
             --output /tmp/team-predictions.jsonl \
             --call-log /tmp/team-call-log.jsonl \
-            --timeout 60 \
-            --delay-ms 5000)
+            --timeout 45 \
+            --delay-ms 300)
           node leetkob-eval/eval.mjs \
             --data leetkob-eval-team \
             --predictions /tmp/team-predictions.jsonl \
@@ -215,7 +225,7 @@ jobs:
             '| --- | :-: | --: | --- | :-: | --: | --: |',
             fmtRow('`leetkob-eval` (dev)', devSum, devLog),
             fmtRow('`leetkob-eval-team` (team)', teamSum, teamLog),
-            `| **Total (1 CI Run)** | — | — | — | **${devLog.ok + teamLog.ok}/${devLog.calls + teamLog.calls}** | **${totalIn} / ${totalOut}** | **$${totalCost.toFixed(6)}** (Free tier actual: **$0.00**) |`,
+            `| **Total (1 CI Run)** | — | — | — | **${devLog.ok + teamLog.ok}/${devLog.calls + teamLog.calls}** | **${totalIn} / ${totalOut}** | **$${totalCost.toFixed(6)}** (Claude Haiku 4.5 list est.) |`,
           ];
           const md = lines.join('\n') + '\n';
           console.log(md);

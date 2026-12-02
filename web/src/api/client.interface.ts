@@ -6,6 +6,7 @@ import type {
   EnrollStudentsResult,
   LabConstraintRevisionsResponse,
   LabSummary,
+  ParsedTestCasesZipResult,
   StudentLabDetail,
   TaLabDetail,
   UpdateLabConstraintItem,
@@ -68,6 +69,7 @@ export interface LeeTkobApiClient {
     cursor?: string,
   ): Promise<PaginatedResponse<LabSummary>>;
   createLab(token: string, classId: string, input: CreateLabInput): Promise<TaLabDetail>;
+  parseTestCasesZip?(token: string, file: Blob): Promise<ParsedTestCasesZipResult>;
   getStudentLab(token: string, labId: string): Promise<StudentLabDetail>;
   getTaLab(token: string, labId: string): Promise<TaLabDetail>;
   updateLabConstraints?(

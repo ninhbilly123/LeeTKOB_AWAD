@@ -14,11 +14,11 @@
 
 ## 1. Deployment URL, Demo Accounts & Held-Out Model Host
 
-- **Own PA#3/PA#4 deployment URL (kept live for red-team):** *(Pending — add public deployment URL; local Docker Compose stack runs at `http://localhost:8080` via `docker compose up -d --build`)*
+- **Own PA#3/PA#4 deployment URL (kept live for red-team):** `https://leetkob.mangament.io.vn/` (public HTTPS deployment via Caddy + Nginx + Docker Compose)
 - **Target team's deployment (red-team):** *(Pending Classroom post after PA#3 deadline; if target does not answer, log timestamped attempts and email `nhkhanh@fit.hcmus.edu.vn` within 24 hours)*
 - **Model host the held-out run must reach:**
-  - **Provider:** Google Gemini API (`generativelanguage.googleapis.com`, HTTPS)
-  - **Model:** `gemini-3.1-flash-lite` (invoked via `gemini-3.1-flash-lite-preview`)
+  - **Provider:** Claude / Anthropic Messages API proxy (`api.mwapi.dev`, HTTPS — `$100 API Claude 30D - BHF` prepaid plan; legacy Gemini `generativelanguage.googleapis.com` fallback also supported)
+  - **Model:** `claude-haiku-4-5-20251001` (`LLM_PROVIDER=anthropic`, `ANTHROPIC_BASE_URL=https://api.mwapi.dev`)
   - **Held-out credentials:** Provided in `marking.env` **beside** the submission ZIP (never committed to git or placed inside the ZIP).
 
 ### Demo Accounts (Seeded via `ALLOW_DEMO_SEED=true` / `npm run db:seed:demo --workspace=gateway`)

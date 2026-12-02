@@ -56,6 +56,13 @@ describe('Output Comparison, Compile Scrubbing & Worker Config Security', () => 
         MODEL_API_KEY: 'secret-token',
       }),
     ).toThrow(/must NEVER be present in judge-worker environment/);
+
+    expect(() =>
+      loadWorkerConfig({
+        DATABASE_URL: 'postgresql://leetkob:pass@postgres:5432/leetkob',
+        ANTHROPIC_API_KEY: 'sk-ant-test-should-fail',
+      }),
+    ).toThrow(/must NEVER be present in judge-worker environment/);
   });
 
   it('validates DATABASE_URL and loads sane defaults without secrets', () => {

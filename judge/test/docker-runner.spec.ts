@@ -76,6 +76,8 @@ describe('Task N2: Hardened DockerSandboxRunner & 9 Rubric Attack Files (Offline
     const safe = buildSafeDockerCliEnv({
       PATH: '/usr/bin',
       DOCKER_HOST: 'tcp://docker-proxy:2375',
+      ANTHROPIC_API_KEY: 'should-not-leak',
+      LLM_API_KEY: 'should-not-leak',
       GEMINI_API_KEY: 'should-not-leak',
       MODEL_API_KEY: 'should-not-leak',
       DATABASE_URL: 'postgresql://secret',
@@ -83,6 +85,8 @@ describe('Task N2: Hardened DockerSandboxRunner & 9 Rubric Attack Files (Offline
     });
     expect(safe.PATH).toBe('/usr/bin');
     expect(safe.DOCKER_HOST).toBe('tcp://docker-proxy:2375');
+    expect(safe.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(safe.LLM_API_KEY).toBeUndefined();
     expect(safe.GEMINI_API_KEY).toBeUndefined();
     expect(safe.MODEL_API_KEY).toBeUndefined();
     expect(safe.DATABASE_URL).toBeUndefined();

@@ -584,6 +584,45 @@ Every error response returns `Content-Type: application/problem+json` with requi
   ```
   Ordered newest first (`createdAt DESC, id DESC`). Never leaks hidden test cases, student submissions, or unpublished checker verdicts.
 
+### 4.10 `POST /labs/test-cases/parse-zip` (`C2` — Test-Case `.zip` Upload & Preview Parser)
+
+- **Auth:** `TA` or `ADMIN` only (`401 Unauthorized` when unauthenticated; `403 Forbidden` for `STUDENT`).
+- **Headers:**
+  - `Authorization: Bearer <jwt>` (required)
+  - `Content-Type: application/zip`, `application/x-zip-compressed`, or `application/octet-stream` (required, else `415 Unsupported Media Type`).
+- **Request Body:** Raw binary `.zip` archive bytes (max **`2 MiB`** compressed; larger payloads return `413 Payload Too Large`).
+- **Security Hardening & Pairing Rules:**
+  1. **Zip-Slip & Symlink Defense (`400 zip-slip-detected`):** Rejects any entry path containing `..` or `.` segments, leading `/` or `\`, Windows drive prefixes (`C:...`), ASCII control/NUL characters, or POSIX symlink file attributes (`0o120000`).
+  2. **Zip-Bomb Defense (`400 zip-bomb-detected` / `zip-test-limit-exceeded`):** Enforces max **`200`** archive entries, max **`50`** test cases, max **`128 KiB`** uncompressed per file, max **`384 KiB`** total uncompressed across the archive, bounded native `inflateRawSync({ maxOutputLength })` (defeats forged headers), CRC-32 + size header verification, and max **`100:1`** compression ratio (for entries `>= 4 KiB`). Encrypted entries and ZIP64/multi-disk archives are rejected (`400 invalid-zip-archive`).
+  3. **Pairing, Encoding & Classification:** Ignores OS metadata (`__MACOSX/**`, `.DS_Store`, `Thumbs.db`, `desktop.ini`), strips a single shared top-level wrapper folder when present, pairs `<dir>/<stem>.in` with `<dir>/<stem>.out` or `<dir>/<stem>.ans` (rejecting orphan files or ambiguous `.out` + `.ans` collisions with `400 test-case-pair-mismatch` + `errors[]`), validates UTF-8 with no NUL bytes (`400 invalid-test-case-file`), normalizes `\r\n`/`\r` to `\n`, requires non-empty `expectedOutput`, marks paths matching `sample`/`example` segments as `isSample: true` (`isHidden: false`) and all others as `isSample: false` (`isHidden: true`, `FAQ-02`), and sorts sample tests before hidden tests in natural numeric order.
+- **Response (`200 OK`):**
+  ```json
+  {
+    "testCases": [
+      {
+        "ordinal": 1,
+        "name": "sample1",
+        "inputFile": "sample1.in",
+        "outputFile": "sample1.out",
+        "isSample": true,
+        "isHidden": false,
+        "input": "5\n4 1 3 9 7\n",
+        "expectedOutput": "1 3 4 7 9\n",
+        "inputBytes": 12,
+        "outputBytes": 10
+      }
+    ],
+    "summary": {
+      "totalTests": 1,
+      "sampleCount": 1,
+      "hiddenCount": 0,
+      "compressedBytes": 286,
+      "uncompressedBytes": 22
+    },
+    "warnings": []
+  }
+  ```
+
 ---
 
 ## 5. Versions and the Legacy API
