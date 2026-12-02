@@ -176,10 +176,16 @@ def check_submission(
         except Exception as exc:
             latency_ms = int((time.monotonic() - started) * 1000)
             call_status = "PROVIDER_ERROR"
+            err_msg = str(exc)
+            err_summary = (
+                err_msg.split(":", 1)[0]
+                if err_msg.startswith(("Gemini HTTP ", "Gemini network error"))
+                else type(exc).__name__
+            )
             semantic_findings = make_unsure_findings(
                 semantic_constraints,
                 "PROVIDER_ERROR",
-                f"Model call failed ({type(exc).__name__}); routed to TA manual review.",
+                f"Model call failed ({err_summary}); routed to TA manual review.",
             )
 
         call_logs.append(
