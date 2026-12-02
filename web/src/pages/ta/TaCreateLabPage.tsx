@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useApiClient } from '../../api/api-context';
 import { useAuth } from '../../auth/auth-context-core';
 import { ProblemBanner } from '../../components/ProblemBanner';
@@ -8,12 +8,16 @@ import { useRouter } from '../../router/router-core';
 import {
   DEFAULT_CPU_LIMIT_SEC,
   DEFAULT_MEMORY_LIMIT_MB,
+  MAX_TEST_CASES_ZIP_BYTES,
+  MAX_ZIP_TEST_CASES,
   type ConstraintInput,
   type ConstraintType,
+  type ParsedTestCasesZipResult,
   type TestCaseInput,
 } from '../../types/lab';
 import { isApiError, type Rfc9457ProblemDetails } from '../../types/problem-details';
 import { SafeMarkdown } from '../../utils/safe-markdown';
+import { buildSampleTestCasesZipBlob } from '../../utils/test-cases-zip';
 
 interface TaCreateLabPageProps {
   classId: string;
@@ -66,6 +70,18 @@ function defaultDateTimeLocal(daysFromNow: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+function formatBytesLabel(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function truncatePreviewText(value: string, maxLen = 64): string {
+  const compact = value.replace(/\n/g, ' ↵ ').trim();
+  if (!compact) return '(rỗng)';
+  return compact.length > maxLen ? `${compact.slice(0, maxLen - 1)}…` : compact;
+}
+
 export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
   const api = useApiClient();
   const { session, logout, setExpiredMessage } = useAuth();
@@ -109,6 +125,14 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
   const [stepAttempted, setStepAttempted] = useState<Record<number, boolean>>({});
   const [submitting, setSubmitting] = useState(false);
   const [problem, setProblem] = useState<Rfc9457ProblemDetails | null>(null);
+
+  const zipInputRef = useRef<HTMLInputElement | null>(null);
+  const [zipParsing, setZipParsing] = useState(false);
+  const [zipImportMode, setZipImportMode] = useState<'replace' | 'append'>('replace');
+  const [zipPreview, setZipPreview] = useState<ParsedTestCasesZipResult | null>(null);
+  const [zipFileName, setZipFileName] = useState<string | null>(null);
+  const [zipError, setZipError] = useState<Rfc9457ProblemDetails | null>(null);
+  const [zipStatusMessage, setZipStatusMessage] = useState<string | null>(null);
 
   // Verify class ownership upfront so TA of another class is stopped immediately
   useEffect(() => {
@@ -202,6 +226,156 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
     setStepAttempted((prev) => ({ ...prev, [step]: true }));
     if (Object.keys(currentErrors).length > 0) return;
     setStep((prev) => Math.min(STEP_LABELS.length - 1, prev + 1));
+  };
+
+  const handleDownloadSampleZip = () => {
+    const blob = buildSampleTestCasesZipBlob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'leetkob-sample-tests.zip';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleZipFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file || !session) return;
+
+    setZipError(null);
+    setZipStatusMessage(null);
+
+    if (file.size === 0) {
+      setZipPreview(null);
+      setZipFileName(null);
+      setZipError({
+        type: 'https://leetkob.edu.vn/errors/invalid-zip-archive',
+        title: 'Bad Request',
+        status: 400,
+        detail: 'File .zip rỗng, không thể giải nén bộ test.',
+        instance: '/labs/test-cases/parse-zip',
+      });
+      if (zipInputRef.current) zipInputRef.current.value = '';
+      return;
+    }
+
+    if (file.size > MAX_TEST_CASES_ZIP_BYTES) {
+      setZipPreview(null);
+      setZipFileName(null);
+      setZipError({
+        type: 'https://leetkob.edu.vn/errors/payload-too-large',
+        title: 'Payload Too Large',
+        status: 413,
+        detail: `File "${file.name}" (${formatBytesLabel(file.size)}) vượt quá giới hạn tối đa 2 MB cho file .zip bộ test (C2).`,
+        instance: '/labs/test-cases/parse-zip',
+      });
+      if (zipInputRef.current) zipInputRef.current.value = '';
+      return;
+    }
+
+    if (!api.parseTestCasesZip) {
+      setZipError({
+        type: 'https://leetkob.edu.vn/errors/not-supported',
+        title: 'Not Supported',
+        status: 501,
+        detail: 'API client hiện tại chưa hỗ trợ phân tích file .zip bộ test.',
+        instance: '/labs/test-cases/parse-zip',
+      });
+      if (zipInputRef.current) zipInputRef.current.value = '';
+      return;
+    }
+
+    setZipParsing(true);
+    try {
+      const parsed = await api.parseTestCasesZip(session.accessToken, file);
+      setZipPreview(parsed);
+      setZipFileName(file.name);
+      setZipError(null);
+      setZipStatusMessage(
+        `Đã kiểm tra và giải nén an toàn ${parsed.summary.totalTests} test case từ "${file.name}". Xem trước bên dưới và bấm Áp dụng để đưa vào bài Lab.`,
+      );
+    } catch (err) {
+      setZipPreview(null);
+      setZipFileName(null);
+      if (isApiError(err)) {
+        if (err.status === 401) {
+          logout();
+          setExpiredMessage('Phiên đăng nhập đã hết hạn.');
+          navigate('/login', { replace: true });
+          return;
+        }
+        setZipError(err.problem);
+      } else {
+        setZipError({
+          type: 'https://leetkob.edu.vn/errors/invalid-zip-archive',
+          title: 'Lỗi giải nén ZIP',
+          status: 400,
+          detail: 'Không thể đọc file .zip đã chọn. Vui lòng kiểm tra lại tệp tin.',
+          instance: '/labs/test-cases/parse-zip',
+        });
+      }
+    } finally {
+      setZipParsing(false);
+      if (zipInputRef.current) zipInputRef.current.value = '';
+    }
+  };
+
+  const handleTogglePreviewSample = (index: number, isSample: boolean) => {
+    setZipPreview((prev) => {
+      if (!prev) return prev;
+      const updated = prev.testCases.map((tc, i) =>
+        i === index ? { ...tc, isSample, isHidden: !isSample } : tc,
+      );
+      const sampleCount = updated.filter((tc) => tc.isSample).length;
+      return {
+        ...prev,
+        testCases: updated,
+        summary: {
+          ...prev.summary,
+          sampleCount,
+          hiddenCount: updated.length - sampleCount,
+        },
+      };
+    });
+  };
+
+  const handleApplyZipPreview = () => {
+    if (!zipPreview) return;
+    const incoming: TestCaseInput[] = zipPreview.testCases.map((tc) => ({
+      ordinal: tc.ordinal,
+      isSample: tc.isSample,
+      input: tc.input,
+      expectedOutput: tc.expectedOutput,
+    }));
+    const combined = zipImportMode === 'replace' ? incoming : [...testCases, ...incoming];
+    if (combined.length > MAX_ZIP_TEST_CASES) {
+      setZipError({
+        type: 'https://leetkob.edu.vn/errors/zip-test-limit-exceeded',
+        title: 'Bad Request',
+        status: 400,
+        detail: `Tổng số test sau khi gộp (${combined.length}) vượt giới hạn tối đa ${MAX_ZIP_TEST_CASES} test/Lab. Hãy chọn chế độ "Thay thế bộ test hiện tại" hoặc giảm số test trước khi áp dụng.`,
+        instance: '/labs/test-cases/parse-zip',
+      });
+      return;
+    }
+
+    const reindexed = combined.map((tc, idx) => ({ ...tc, ordinal: idx + 1 }));
+    setTestCases(reindexed);
+    setZipPreview(null);
+    setZipFileName(null);
+    setZipError(null);
+    setZipStatusMessage(
+      `Đã ${zipImportMode === 'replace' ? 'thay thế bằng' : 'thêm'} ${incoming.length} test case từ file .zip (hiện có ${reindexed.length} test).`,
+    );
+  };
+
+  const handleCancelZipPreview = () => {
+    setZipPreview(null);
+    setZipFileName(null);
+    setZipError(null);
+    setZipStatusMessage('Đã hủy xem trước file .zip; danh sách test hiện tại không thay đổi.');
   };
 
   const handleSubmit = async (event: React.FormEvent) => {
@@ -416,6 +590,280 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
               Test đánh dấu <strong>Sample</strong> chỉ hiển thị minh họa trong đề bài. Toàn bộ
               input/output khi chạy chấm đều bị ẩn với sinh viên theo <code>FAQ-02</code>.
             </p>
+
+            <div
+              style={{
+                border: '1px dashed var(--border-strong)',
+                borderRadius: 'var(--radius-sm)',
+                background: 'var(--bg-subtle)',
+                padding: '1rem',
+                marginBottom: '1rem',
+              }}
+              aria-labelledby="lab-zip-heading"
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '0.75rem',
+                  flexWrap: 'wrap',
+                  marginBottom: '0.65rem',
+                }}
+              >
+                <h3 id="lab-zip-heading" style={{ margin: 0, fontSize: '1rem' }}>
+                  Tải bộ test bằng file <code>.zip</code> (C2)
+                </h3>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ fontSize: '0.84rem', padding: '0.35rem 0.7rem' }}
+                  onClick={handleDownloadSampleZip}
+                >
+                  Tải file .zip mẫu
+                </button>
+              </div>
+
+              <div className="field" style={{ marginBottom: '0.75rem' }}>
+                <label htmlFor="lab-testcases-zip">Chọn file .zip chứa các cặp test</label>
+                <input
+                  ref={zipInputRef}
+                  id="lab-testcases-zip"
+                  name="testCasesZip"
+                  type="file"
+                  accept=".zip,application/zip,application/x-zip-compressed"
+                  disabled={zipParsing}
+                  aria-busy={zipParsing}
+                  aria-invalid={zipError ? 'true' : undefined}
+                  aria-describedby={zipError ? 'lab-zip-help lab-zip-error' : 'lab-zip-help'}
+                  onChange={handleZipFileChange}
+                />
+                <span id="lab-zip-help" className="field-hint">
+                  Ghép tự động <code>*.in</code> với <code>*.out</code> hoặc <code>*.ans</code>. Tên
+                  chứa <code>sample</code>/<code>example</code> (ví dụ <code>sample1.in</code>,{' '}
+                  <code>samples/01.in</code>) tự đánh dấu <strong>Sample</strong>; còn lại mặc định
+                  là <strong>Hidden</strong> (<code>FAQ-02</code>). Tối đa 2 MB nén, 384 KB giải
+                  nén, {MAX_ZIP_TEST_CASES} test; tự chặn Zip-Slip, symlink và Zip-Bomb.
+                </span>
+              </div>
+
+              <fieldset
+                style={{
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: 'var(--radius-sm)',
+                  padding: '0.6rem 0.85rem',
+                  margin: '0 0 0.75rem',
+                  background: 'var(--bg-surface)',
+                }}
+              >
+                <legend style={{ fontWeight: 600, fontSize: '0.88rem', padding: '0 0.35rem' }}>
+                  Chế độ nhập vào danh sách test
+                </legend>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <input
+                      type="radio"
+                      name="zipImportMode"
+                      value="replace"
+                      checked={zipImportMode === 'replace'}
+                      onChange={() => setZipImportMode('replace')}
+                    />
+                    <span>Thay thế bộ test hiện tại</span>
+                  </label>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <input
+                      type="radio"
+                      name="zipImportMode"
+                      value="append"
+                      checked={zipImportMode === 'append'}
+                      onChange={() => setZipImportMode('append')}
+                    />
+                    <span>Thêm vào cuối danh sách ({testCases.length} test hiện có)</span>
+                  </label>
+                </div>
+              </fieldset>
+
+              {zipParsing && (
+                <p role="status" aria-live="polite" className="field-hint" style={{ margin: 0 }}>
+                  Đang kiểm tra bảo mật và giải nén file .zip trên máy chủ...
+                </p>
+              )}
+
+              {!zipParsing && zipStatusMessage && (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className="notice-box"
+                  style={{ margin: '0 0 0.75rem', padding: '0.55rem 0.85rem' }}
+                >
+                  {zipStatusMessage}
+                </p>
+              )}
+
+              {zipError && (
+                <div
+                  id="lab-zip-error"
+                  role="alert"
+                  style={{
+                    border: '1px solid var(--status-fail-border)',
+                    background: 'var(--status-fail-bg)',
+                    color: 'var(--status-fail-text)',
+                    borderRadius: 'var(--radius-sm)',
+                    padding: '0.7rem 0.9rem',
+                    marginBottom: zipPreview ? '0.75rem' : 0,
+                    fontSize: '0.9rem',
+                  }}
+                >
+                  <strong>Không thể nhập file .zip ({zipError.status}):</strong> {zipError.detail}
+                  {zipError.errors && zipError.errors.length > 0 && (
+                    <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.25rem' }}>
+                      {zipError.errors.map((err, i) => (
+                        <li key={`${err.field}-${i}`}>
+                          <code className="mono">{err.field}</code>: {err.message}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              {zipPreview && (
+                <div
+                  style={{
+                    border: '1px solid var(--border-strong)',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--bg-surface)',
+                    padding: '0.85rem',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '0.5rem',
+                      marginBottom: '0.6rem',
+                    }}
+                  >
+                    <div>
+                      <strong>Xem trước bộ test từ {zipFileName ?? 'file .zip'}</strong>
+                      <div className="field-hint">
+                        Tổng <strong className="mono">{zipPreview.summary.totalTests}</strong> test
+                        (<strong className="mono">{zipPreview.summary.sampleCount}</strong> Sample,{' '}
+                        <strong className="mono">{zipPreview.summary.hiddenCount}</strong> Hidden)
+                        &middot; Nén{' '}
+                        <span className="mono">
+                          {formatBytesLabel(zipPreview.summary.compressedBytes)}
+                        </span>{' '}
+                        / Giải nén{' '}
+                        <span className="mono">
+                          {formatBytesLabel(zipPreview.summary.uncompressedBytes)}
+                        </span>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={handleApplyZipPreview}
+                      >
+                        Áp dụng {zipPreview.testCases.length} test vào bài Lab
+                      </button>
+                      <button type="button" className="btn" onClick={handleCancelZipPreview}>
+                        Hủy xem trước
+                      </button>
+                    </div>
+                  </div>
+
+                  {zipPreview.warnings.length > 0 && (
+                    <div
+                      className="notice-box"
+                      style={{ marginBottom: '0.65rem', padding: '0.5rem 0.75rem' }}
+                    >
+                      <strong>Tệp không phải test đã được bỏ qua:</strong>
+                      <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.25rem' }}>
+                        {zipPreview.warnings.map((warning, i) => (
+                          <li key={i}>{warning}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  <div style={{ overflowX: 'auto' }}>
+                    <table
+                      style={{
+                        width: '100%',
+                        borderCollapse: 'collapse',
+                        fontSize: '0.86rem',
+                      }}
+                    >
+                      <caption className="sr-only">
+                        Danh sách test case xem trước từ file .zip trước khi áp dụng
+                      </caption>
+                      <thead>
+                        <tr style={{ borderBottom: '1px solid var(--border-strong)' }}>
+                          <th scope="col" style={{ textAlign: 'left', padding: '0.45rem' }}>
+                            #
+                          </th>
+                          <th scope="col" style={{ textAlign: 'left', padding: '0.45rem' }}>
+                            Cặp file (.in / .out)
+                          </th>
+                          <th scope="col" style={{ textAlign: 'left', padding: '0.45rem' }}>
+                            Phân loại
+                          </th>
+                          <th scope="col" style={{ textAlign: 'left', padding: '0.45rem' }}>
+                            Input (xem nhanh)
+                          </th>
+                          <th scope="col" style={{ textAlign: 'left', padding: '0.45rem' }}>
+                            Expected Output (xem nhanh)
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {zipPreview.testCases.map((tc, idx) => (
+                          <tr
+                            key={`${tc.inputFile}-${idx}`}
+                            style={{ borderBottom: '1px solid var(--border-subtle)' }}
+                          >
+                            <td className="mono" style={{ padding: '0.45rem' }}>
+                              {idx + 1}
+                            </td>
+                            <td className="mono" style={{ padding: '0.45rem' }}>
+                              <div>{tc.inputFile}</div>
+                              <div className="field-hint">{tc.outputFile}</div>
+                            </td>
+                            <td style={{ padding: '0.45rem', whiteSpace: 'nowrap' }}>
+                              <label
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.35rem',
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={tc.isSample}
+                                  onChange={(e) => handleTogglePreviewSample(idx, e.target.checked)}
+                                />
+                                <span>{tc.isSample ? 'Sample' : 'Hidden'}</span>
+                              </label>
+                            </td>
+                            <td className="mono" style={{ padding: '0.45rem' }}>
+                              {truncatePreviewText(tc.input)}
+                            </td>
+                            <td className="mono" style={{ padding: '0.45rem' }}>
+                              {truncatePreviewText(tc.expectedOutput)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {showError('testCases') && <p className="field-error">{showError('testCases')}</p>}
 
             <div style={{ display: 'grid', gap: '1rem' }}>

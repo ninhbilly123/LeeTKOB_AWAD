@@ -35,4 +35,9 @@ export function configureApplication(app: NestExpressApplication): void {
   });
   // JSON escaping can expand a valid 64 KiB code string to six times its byte size.
   app.useBodyParser('json', { limit: '512kb' });
+  // Binary parser strictly for TA test-case .zip uploads (C2; enforced at 2 MiB inside parser).
+  app.useBodyParser('raw', {
+    type: ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'],
+    limit: '2100kb',
+  });
 }
