@@ -20,6 +20,8 @@ const ALLOWED_LOCAL_ENV_KEYS = new Set([
   'STALE_SWEEP_INTERVAL_MS',
   'JOB_RETRY_BACKOFF_SEC',
   'MAX_LLM_CALLS_PER_LAB',
+  'MAX_LLM_COST_USD_PER_LAB',
+  'MAX_LLM_COST_USD_TOTAL',
   'SANDBOX_MODE',
   'SANDBOX_IMAGE',
   'DOCKER_HOST',
@@ -117,6 +119,8 @@ async function bootstrap(): Promise<void> {
     staleSweepIntervalMs: config.staleSweepIntervalMs,
     retryBackoffSec: config.retryBackoffSec,
     maxLlmCallsPerLab: config.maxLlmCallsPerLab,
+    maxLlmCostUsdPerLab: config.maxLlmCostUsdPerLab,
+    maxLlmCostUsdTotal: config.maxLlmCostUsdTotal,
   });
 
   let healthTimer: NodeJS.Timeout | null = null;

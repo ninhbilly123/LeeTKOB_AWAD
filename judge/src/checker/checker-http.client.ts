@@ -14,6 +14,7 @@ export interface CheckerRequest {
   studentIdentifiers: string[];
   costCapExceeded: boolean;
   timeoutSeconds?: number;
+  requestId?: string;
 }
 
 export interface CheckerClient {
@@ -193,13 +194,18 @@ export class HttpCheckerClient implements CheckerClient {
         this.timeoutMs > 4000
           ? Math.max(1, Math.floor((this.timeoutMs - 3000) / 1000))
           : Math.max(1, Math.floor(this.timeoutMs / 1000));
-      const payload: CheckerRequest = {
-        ...request,
+      const { requestId, ...wireRequest } = request;
+      const payload: Omit<CheckerRequest, 'requestId'> = {
+        ...wireRequest,
         timeoutSeconds: request.timeoutSeconds ?? derivedTimeoutSec,
       };
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (requestId && requestId.trim().length > 0) {
+        headers['X-Request-Id'] = requestId.trim();
+      }
       const response = await this.fetchFn(`${this.baseUrl}/check`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(payload),
         signal: controller.signal,
       });

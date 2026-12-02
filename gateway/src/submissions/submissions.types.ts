@@ -51,6 +51,7 @@ export interface ClassRecord {
 export interface AuthenticatedRequest extends Request {
   user: AuthenticatedUser;
   receivedAt: number;
+  requestId?: string;
 }
 
 export interface LabTestCase {

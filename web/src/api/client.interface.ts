@@ -12,6 +12,7 @@ import type {
   UpdateLabConstraintItem,
   UpdateLabConstraintsResult,
 } from '../types/lab';
+import type { AdminObservabilitySnapshot } from '../types/observability';
 import type { PaginatedResponse } from '../types/problem-details';
 import type {
   BulkApproveHardRuleInput,
@@ -155,4 +156,7 @@ export interface LeeTkobApiClient {
     decision: 'ACCEPTED' | 'REJECTED',
     reason: string,
   ): Promise<GradeAppealItem>;
+
+  // Admin Observability & LLM Usage (I4, E3, I1)
+  getAdminObservability?(token: string): Promise<AdminObservabilitySnapshot>;
 }

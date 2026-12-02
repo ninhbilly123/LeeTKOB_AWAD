@@ -12,6 +12,7 @@ import type {
   UpdateLabConstraintItem,
   UpdateLabConstraintsResult,
 } from '../types/lab';
+import type { AdminObservabilitySnapshot } from '../types/observability';
 import {
   ApiError,
   type PaginatedResponse,
@@ -1317,5 +1318,9 @@ export class HttpApiClient implements LeeTkobApiClient {
         body: { decision, reason },
       },
     );
+  }
+
+  getAdminObservability(token: string): Promise<AdminObservabilitySnapshot> {
+    return this.request<AdminObservabilitySnapshot>('/admin/observability', { token });
   }
 }

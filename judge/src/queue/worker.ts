@@ -16,6 +16,8 @@ export interface JudgeWorkerOptions {
   leaseRenewIntervalMs?: number;
   retryBackoffSec?: number;
   maxLlmCallsPerLab?: number;
+  maxLlmCostUsdPerLab?: number;
+  maxLlmCostUsdTotal?: number;
   logger?: (message: string) => void;
 }
 
@@ -40,6 +42,8 @@ export class JudgeWorker {
   private readonly leaseRenewIntervalMs: number;
   private readonly retryBackoffSec: number;
   private readonly maxLlmCallsPerLab: number;
+  private readonly maxLlmCostUsdPerLab: number;
+  private readonly maxLlmCostUsdTotal: number;
   private readonly logger: (message: string) => void;
 
   private running = false;
@@ -63,6 +67,8 @@ export class JudgeWorker {
       Math.max(5_000, Math.floor((this.staleJobAfterSec * 1000) / 3));
     this.retryBackoffSec = options.retryBackoffSec ?? 5;
     this.maxLlmCallsPerLab = options.maxLlmCallsPerLab ?? 200;
+    this.maxLlmCostUsdPerLab = options.maxLlmCostUsdPerLab ?? 2.0;
+    this.maxLlmCostUsdTotal = options.maxLlmCostUsdTotal ?? 100.0;
     this.logger = options.logger ?? ((msg) => console.log(`[judge-worker] ${msg}`));
   }
 
@@ -173,8 +179,25 @@ export class JudgeWorker {
         return;
       }
 
-      const usedCalls = await this.jobStore.countLabModelCalls(job.labId);
-      const costCapExceeded = usedCalls >= this.maxLlmCallsPerLab;
+      const usage = this.jobStore.getLlmUsageSummary
+        ? await this.jobStore.getLlmUsageSummary(job.labId)
+        : {
+            labCalls: await this.jobStore.countLabModelCalls(job.labId),
+            labCostMicros: 0,
+            totalCostMicros: 0,
+          };
+      const maxLabCostMicros = Math.round(this.maxLlmCostUsdPerLab * 1_000_000);
+      const maxTotalCostMicros = Math.round(this.maxLlmCostUsdTotal * 1_000_000);
+      const capReason =
+        usage.labCalls >= this.maxLlmCallsPerLab
+          ? 'calls_per_lab'
+          : usage.labCostMicros >= maxLabCostMicros
+            ? 'usd_per_lab'
+            : usage.totalCostMicros >= maxTotalCostMicros
+              ? 'usd_total'
+              : null;
+      const costCapExceeded = capReason !== null;
+      const traceId = `job:${job.id}:sub:${job.submissionId}`;
       const checkerResult = await this.checkerClient.check({
         submissionId: job.submissionId,
         statement: job.statement ?? '',
@@ -182,6 +205,7 @@ export class JudgeWorker {
         constraints,
         studentIdentifiers: job.studentIdentifiers ?? [job.studentId],
         costCapExceeded,
+        requestId: traceId,
       });
 
       await this.jobStore.recordCheckerResult({
@@ -202,7 +226,21 @@ export class JudgeWorker {
         callLogs: checkerResult.callLogs,
       });
       this.logger(
-        `Checked submission=${job.submissionId} findings=${checkerResult.results.length} calls=${checkerResult.callLogs.length}`,
+        JSON.stringify({
+          ts: new Date().toISOString(),
+          service: 'judge-worker',
+          event: 'check_completed',
+          requestId: traceId,
+          jobId: job.id,
+          submissionId: job.submissionId,
+          labId: job.labId,
+          findings: checkerResult.results.length,
+          calls: checkerResult.callLogs.length,
+          costCapExceeded,
+          capReason,
+          labCostUsd: Number((usage.labCostMicros / 1_000_000).toFixed(6)),
+          totalCostUsd: Number((usage.totalCostMicros / 1_000_000).toFixed(6)),
+        }),
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

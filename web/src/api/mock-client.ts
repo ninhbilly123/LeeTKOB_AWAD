@@ -14,6 +14,7 @@ import {
   type UpdateLabConstraintItem,
   type UpdateLabConstraintsResult,
 } from '../types/lab';
+import type { AdminObservabilitySnapshot, LabCapStatus } from '../types/observability';
 import {
   ApiError,
   type FieldValidationError,
@@ -2339,6 +2340,219 @@ export class MockApiClient implements LeeTkobApiClient {
       },
       revisions: createdRevisions,
       recheckQueuedCount,
+    };
+  }
+
+  async getAdminObservability(token: string): Promise<AdminObservabilitySnapshot> {
+    const instance = '/admin/observability';
+    const user = this.authenticate(token, instance);
+    if (user.role !== 'ADMIN') {
+      throw problemError(
+        403,
+        'forbidden',
+        'Forbidden',
+        'Chỉ quản trị viên (ADMIN) mới có quyền xem bảng điều khiển giám sát & chi phí LLM.',
+        instance,
+      );
+    }
+
+    const maxCallsPerLab = 200;
+    const maxCostUsdPerLab = 2.0;
+    const maxCostUsdTotal = 100.0;
+
+    let judgePending = 0;
+    let judgeProcessing = 0;
+    let checkPending = 0;
+    const verdictBreakdown: Record<JudgeVerdict, number> = {
+      AC: 0,
+      WA: 0,
+      TLE: 0,
+      MLE: 0,
+      RE: 0,
+      CE: 0,
+    };
+    const sandboxTimes: number[] = [];
+    const e2eTimes: number[] = [];
+    const llmLatencies: number[] = [];
+    let totalJudged = 0;
+    let totalInputTokens = 0;
+    let totalOutputTokens = 0;
+    let totalCostUsd = 0;
+
+    const labAgg = new Map<
+      string,
+      { calls: number; inputTokens: number; outputTokens: number; costUsd: number }
+    >();
+
+    let llmViolationReviewed = 0;
+    let llmViolationRejectedToPass = 0;
+    let llmPassReviewed = 0;
+    let llmPassOverriddenToViolation = 0;
+
+    for (const sub of this.submissions) {
+      if (sub.status === 'QUEUED') judgePending += 1;
+      if (sub.status === 'JUDGING') judgeProcessing += 1;
+      if (sub.overallVerdict) {
+        totalJudged += 1;
+        verdictBreakdown[sub.overallVerdict] += 1;
+        const sandMs = sub.maxTimeMs ?? 35;
+        sandboxTimes.push(sandMs);
+        e2eTimes.push(sandMs + 420);
+      }
+      if (sub.overallVerdict === 'AC' && sub.checkerStatus === 'PENDING') {
+        checkPending += 1;
+      }
+      if (sub.overallVerdict === 'AC' && sub.checkerStatus === 'COMPLETED') {
+        const hasLlm = sub.constraintVerdicts.some((cv) => cv.source === 'LLM');
+        if (hasLlm) {
+          const inTok = 1350 + Math.min(800, Math.round(sub.code.length / 2));
+          const outTok = 185;
+          const cost = Number(((inTok * 1.0 + outTok * 5.0) / 1_000_000).toFixed(6));
+          totalInputTokens += inTok;
+          totalOutputTokens += outTok;
+          totalCostUsd = Number((totalCostUsd + cost).toFixed(6));
+          llmLatencies.push(1450 + (inTok % 600));
+          const cur = labAgg.get(sub.labId) ?? {
+            calls: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            costUsd: 0,
+          };
+          cur.calls += 1;
+          cur.inputTokens += inTok;
+          cur.outputTokens += outTok;
+          cur.costUsd = Number((cur.costUsd + cost).toFixed(6));
+          labAgg.set(sub.labId, cur);
+        }
+      }
+
+      for (const cv of sub.constraintVerdicts) {
+        if (cv.source !== 'LLM' || !cv.taDecision) continue;
+        if (cv.verdict === 'violation') {
+          llmViolationReviewed += 1;
+          if (cv.taDecision === 'PASS') llmViolationRejectedToPass += 1;
+        } else if (cv.verdict === 'pass') {
+          llmPassReviewed += 1;
+          if (cv.taDecision === 'VIOLATION') llmPassOverriddenToViolation += 1;
+        }
+      }
+    }
+
+    const avg = (arr: number[]): number | null =>
+      arr.length === 0 ? null : Math.round(arr.reduce((a, b) => a + b, 0) / arr.length);
+    const pct = (arr: number[], q: number): number | null => {
+      if (arr.length === 0) return null;
+      const sorted = [...arr].sort((a, b) => a - b);
+      const pos = (sorted.length - 1) * q;
+      const lo = Math.floor(pos);
+      const hi = Math.ceil(pos);
+      return Math.round(sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo));
+    };
+
+    const resolveCapStatus = (calls: number, labCost: number): LabCapStatus => {
+      if (
+        calls >= maxCallsPerLab ||
+        labCost >= maxCostUsdPerLab ||
+        totalCostUsd >= maxCostUsdTotal
+      ) {
+        return 'EXCEEDED';
+      }
+      if (
+        calls >= maxCallsPerLab * 0.8 ||
+        labCost >= maxCostUsdPerLab * 0.8 ||
+        totalCostUsd >= maxCostUsdTotal * 0.8
+      ) {
+        return 'WARNING';
+      }
+      return 'OK';
+    };
+
+    const byLab = this.labs.map((lab) => {
+      const agg = labAgg.get(lab.id) ?? { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+      return {
+        labId: lab.id,
+        labTitle: lab.title,
+        classCode: lab.classCode,
+        calls: agg.calls,
+        inputTokens: agg.inputTokens,
+        outputTokens: agg.outputTokens,
+        estimatedCostUsd: agg.costUsd,
+        capStatus: resolveCapStatus(agg.calls, agg.costUsd),
+      };
+    });
+
+    const totalReviewedLlmFindings = llmViolationReviewed + llmPassReviewed;
+    const totalRejected = llmViolationRejectedToPass + llmPassOverriddenToViolation;
+    const rejectionRatePct =
+      totalReviewedLlmFindings > 0
+        ? Number(((totalRejected / totalReviewedLlmFindings) * 100).toFixed(2))
+        : null;
+    const violationRejectionRatePct =
+      llmViolationReviewed > 0
+        ? Number(((llmViolationRejectedToPass / llmViolationReviewed) * 100).toFixed(2))
+        : null;
+
+    return {
+      generatedAt: new Date(this.nowProvider()).toISOString(),
+      persistenceMode: 'memory',
+      queue: {
+        judgePending,
+        judgeProcessing,
+        judgeRetrying: 0,
+        judgeFailed: 0,
+        checkPending,
+        checkProcessing: 0,
+        checkRetrying: 0,
+        checkFailed: 0,
+        totalDepth: judgePending + judgeProcessing + checkPending,
+        oldestPendingAgeSec: judgePending + checkPending > 0 ? 1 : null,
+      },
+      grading: {
+        totalSubmissions: this.submissions.length,
+        totalJudged,
+        verdictBreakdown,
+        endToEndAvgMs: avg(e2eTimes),
+        endToEndP50Ms: pct(e2eTimes, 0.5),
+        endToEndP95Ms: pct(e2eTimes, 0.95),
+        sandboxAvgMs: avg(sandboxTimes),
+        sandboxP95Ms: pct(sandboxTimes, 0.95),
+      },
+      llm: {
+        totalCalls: llmLatencies.length,
+        statusBreakdown: {
+          OK: llmLatencies.length,
+          SCHEMA_INVALID: 0,
+          EVIDENCE_MISMATCH: 0,
+          TIMEOUT: 0,
+          PROVIDER_ERROR: 0,
+        },
+        latencyAvgMs: avg(llmLatencies),
+        latencyP50Ms: pct(llmLatencies, 0.5),
+        latencyP95Ms: pct(llmLatencies, 0.95),
+      },
+      usage: {
+        totalInputTokens,
+        totalOutputTokens,
+        totalEstimatedCostUsd: totalCostUsd,
+        budget: {
+          maxCallsPerLab,
+          maxCostUsdPerLab,
+          maxCostUsdTotal,
+          totalBudgetUsedPct: Number(((totalCostUsd / maxCostUsdTotal) * 100).toFixed(2)),
+        },
+        byLab,
+      },
+      taReview: {
+        totalReviewedLlmFindings,
+        llmViolationReviewed,
+        llmViolationRejectedToPass,
+        llmPassReviewed,
+        llmPassOverriddenToViolation,
+        rejectionRatePct,
+        violationRejectionRatePct,
+        blindReviewWarning:
+          totalReviewedLlmFindings >= 10 && rejectionRatePct !== null && rejectionRatePct < 2.0,
+      },
     };
   }
 }
