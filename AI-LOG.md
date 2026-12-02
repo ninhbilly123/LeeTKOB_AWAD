@@ -1163,3 +1163,15 @@ Team Members:
   - Ran `MODEL_OFF=1` CLI on `leetkob-eval-team` scored by `eval.mjs`: `0` wrongful, `3/3` ban-list violations caught, `exit 1`.
   - Ran live real-model `leetkob-eval` (`MODEL_OFF=0`, `--timeout 60 --delay-ms 5000`): **`39/39 OK`**, **`0` wrongful**, **`100.0% (37/37)` recall**, **`0.0% (0/102)` unsure** (`PASS`), `32,846` in / `4,791` out tokens (`$0.005201` paid-tier est. / `$0.00` free tier).
   - Follow-up after rotating GitHub secret `GEMINI_API_KEY` (`run 46784178050` job `143134403000`): `PROVIDER_ERROR` dropped from `31` to `0` (`leetkob-eval` PASSED at `97.3% (36/37)` with `1 TIMEOUT`), while `leetkob-eval-team` hit a single `60092ms` stalled socket read on `kth-element/s04` (`8/9 = 88.9%`). Added `_PER_ATTEMPT_SOCKET_CAP_SECONDS = 30.0` in `checker/src/llm_client.py` (when `remaining > 35.0s`) so a stalled TCP/TLS read inside a 60s budget retries once on a fresh socket instead of exhausting the entire 60s budget; added unit test in `checker/tests/test_checker_hardening.py` and re-ran all 4 offline quality gates (`24/24` Gateway + `11/11` Web + `7/7` Judge + `54/54` Checker passed).
+
+---
+
+## 2026-12-02 — Fix `llm_client.py` Merge Conflict & Unify Retry/Pacing Logic (`feat/pa4-heldout-pacing`)
+
+- **Tool**: Antigravity.
+- **Asked for**: Diagnose and fix the PR #58 `Quality Gate` failure (`run 46790886860` job `143152736244`: `F821 Undefined name '_compute_backoff_seconds'` in Ruff lint and `test_checker_hardening.py:448` failure after merging `main` into `feat/pa4-heldout-pacing`).
+- **Kept**: All K2 pacing/proxy features (`CHECKER_MIN_INTERVAL_MS`, `HTTPS_PROXY`, HTTP-date `Retry-After`, JSON `RetryInfo.retryDelay`, `checker/tests/test_llm_client.py`) and all PR #57 reliability features (`DEFAULT_MAX_TRANSIENT_RETRIES = 4`, `_PER_ATTEMPT_SOCKET_CAP_SECONDS = 30.0`, `checker/tests/test_checker_hardening.py`), with zero edits to any test assertions.
+- **Changed**:
+  - `checker/src/llm_client.py`: Restored `_compute_backoff_seconds`, added `_resolve_retry_hint_seconds` + regex fallback in `_parse_retry_delay_seconds`, unified `HTTPError` retry onto `_sleep_for_retry`, and updated `_sleep_for_retry` / `_sleep_for_timeout_retry` to use `self._time_fn()` and `self._bump_pacing_after_retry(...)`.
+- **Rejected**: Weakening `test_checker_hardening.py` assertions or dropping K2 pacing/proxy behavior.
+- **Validation**: Ran all four canonical offline quality gates (`PYTHON=.venv/bin/python npm run lint`, `format:check`, `typecheck`, `test`): all passed (Gateway `24/24` suites / `140` tests, Web `11/11` files / `38` tests, Judge `7/7` suites / `27` tests, Checker **`59/59`** tests, Ruff/ESLint/Prettier/`tsc`/`mypy --strict` clean).
