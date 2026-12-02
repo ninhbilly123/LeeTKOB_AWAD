@@ -14,7 +14,13 @@
 
 ## 1. Deployment URL, Demo Accounts & Held-Out Model Host
 
-- **Own PA#3/PA#4 deployment URL (kept live for red-team):** *(Pending — add public deployment URL; local Docker Compose stack runs at `http://localhost:8080` via `docker compose up -d --build`)*
+- **Own PA#3/PA#4 deployment URL (kept live for red-team):** **[https://leetkob.mangament.io.vn/](https://leetkob.mangament.io.vn/)**
+  - Deployed via [docker-compose.yml](docker-compose.yml) + [docker-compose.prod.yml](docker-compose.prod.yml) behind Caddy HTTPS (`ALLOW_DEMO_SEED=true` with the 5 demo accounts only, `SANDBOX_MODE=docker`, `MAX_LLM_CALLS_PER_LAB=25`, `CHECKER_TIMEOUT_MS=45000`, `GEMINI_API_KEY` isolated strictly to `checker`, port `3000` blocked externally).
+  - Verified live against `https://leetkob.mangament.io.vn`:
+    - `GET /healthz` (`200 ok`) & `GET /api/health` (`200 {"status":"ok","persistence":"postgres"}`), port `3000` unreachable externally.
+    - `GATEWAY_URL=https://leetkob.mangament.io.vn/api EXPECT_REAL_MODEL=1 node scripts/e2e-pa3-flow.mjs`: **ALL PASSED** (compliant `s01` -> `pass`, violation `s04` -> `violation`, injection `s09` -> `C2=LLM:violation`, TA2/Student2 `403`, Publish `409 -> review -> idempotent 200`, `finalScore=7`).
+    - `GATEWAY_URL=https://leetkob.mangament.io.vn/api node scripts/e2e-live-attacks.mjs`: **11/11 PASSED** (`00_sanity_ac=AC`, `01=RE`, `02/03=TLE`, `04=MLE`, `05/06/07/08/09a=RE`, `09b=CE`, Gateway healthy).
+    - Direct `POST /api/labs/:labId/publish` refusals: `student1 -> 403`, `ta2 -> 403`, `ta1 (sampled pass pending) -> 409`; SSE `GET /api/submissions/:id/events` streamed `snapshot,update,done` (`200 text/event-stream`) through Caddy without buffering.
 - **Target team's deployment (red-team):** *(Pending Classroom post after PA#3 deadline; if target does not answer, log timestamped attempts and email `nhkhanh@fit.hcmus.edu.vn` within 24 hours)*
 - **Model host the held-out run must reach:**
   - **Provider:** Google Gemini API (`generativelanguage.googleapis.com`, HTTPS)

@@ -13,13 +13,12 @@
 
 ## 1. Deployment URL, Demo Accounts & Cost Controls
 
-- **Public deployment URL:** **Not hosted yet (local Docker Compose deployment only).**
-  - The complete multi-service stack (`postgres`, `gateway-migrate`, `gateway-seed`, `gateway`, `checker`, `docker-proxy`, `judge-worker`, `web` Nginx SPA + SSE proxy) runs locally at `http://localhost:8080` via `docker compose up -d --build` (see [README.md](README.md#3-fresh-clone-setup)).
-  - Because no public URL is live yet, Criterion 1 is honestly claimed at **10 / 15** in [SELF_ASSESSMENT_REPORT.md](SELF_ASSESSMENT_REPORT.md).
-- **Local end-to-end verification scripts (against running Docker Compose stack):**
-  - Full Criterion 1 flow (`sort-merge` lab creation, compliant/violation/injection submissions, TA review queue, cross-class `403`, Publish): `node scripts/e2e-pa3-flow.mjs`
+- **Public deployment URL:** **[https://leetkob.mangament.io.vn/](https://leetkob.mangament.io.vn/)** *(live public HTTPS deployment for PA#4 grading & Red-Team engagement; at the time of the historical `pa3` tag, only local Docker Compose was running, so PA#3 Criterion 1 remained honestly claimed at **10 / 15** in [SELF_ASSESSMENT_REPORT.md](SELF_ASSESSMENT_REPORT.md)).*
+  - Local stack runs at `http://localhost:8080` via `docker compose up -d --build` (see [README.md](README.md#3-fresh-clone-setup)); production HTTPS overlay runs via [docker-compose.prod.yml](docker-compose.prod.yml) and [deploy/README.md](deploy/README.md).
+- **End-to-end verification scripts (against public URL `https://leetkob.mangament.io.vn/api` or local Docker Compose):**
+  - Full Criterion 1 flow (`sort-merge` lab creation, compliant/violation/injection submissions, TA review queue, cross-class `403`, Publish): `GATEWAY_URL=https://leetkob.mangament.io.vn/api EXPECT_REAL_MODEL=1 node scripts/e2e-pa3-flow.mjs`
   - Task N1 durability proof (`stop judge-worker -> submit -> start judge-worker -> redelivery`, single verdict invariant): `node scripts/verify-n1-worker.mjs`
-  - Live sandbox attack suite through the API: `node scripts/e2e-live-attacks.mjs`
+  - Live sandbox attack suite through the API: `GATEWAY_URL=https://leetkob.mangament.io.vn/api node scripts/e2e-live-attacks.mjs`
 
 ### Demo Accounts (Seeded via `ALLOW_DEMO_SEED=true` / `npm run db:seed:demo --workspace=gateway`)
 
@@ -35,10 +34,10 @@ All five accounts contain **demo data only** (zero real student records) and are
 
 ### Model Spending & Free-Tier Controls
 
-- **Provider & model:** Google Gemini API — `gemini-3.1-flash-lite` (invoked via `gemini-3.1-flash-lite-preview`), currently on the **Gemini API Free tier** (no billing card attached; see [docs/evidence/free-tier.md](docs/evidence/free-tier.md)).
+- **Provider & model:** Google Gemini API (`generativelanguage.googleapis.com`) — `gemini-3.1-flash-lite` (invoked via `gemini-3.1-flash-lite-preview`), currently on the **Gemini API Free tier** (no billing card attached; see [docs/evidence/free-tier.md](docs/evidence/free-tier.md)).
 - **Key isolation:** `GEMINI_API_KEY` is provided strictly to the internal `checker` service environment. It is never exposed to the browser, never passed to `judge-worker` (which refuses to start if `GEMINI_API_KEY`/`MODEL_API_KEY` is set), and never mounted or passed into C++ sandbox containers.
 - **Per-lab cost guardrails & arithmetic:**
-  - Application-level LLM budget cap (`CHECKER_LAB_MAX_LLM_CALLS`) and per-call timeout (`CHECKER_LLM_TIMEOUT_SEC`) safely fall back to `unsure` (`COST_CAP_EXCEEDED` / `TIMEOUT`).
+  - Application-level per-lab LLM budget cap (`MAX_LLM_CALLS_PER_LAB`, set to `25` on the public deployment) and per-call timeout (`CHECKER_TIMEOUT_MS`, `45000` ms on the public deployment) safely fall back to `unsure` (`COST_CAP_EXCEEDED` / `TIMEOUT`).
   - Measured across `38` `OK` real-model calls in [docs/evidence/pa3-real-run/call-log.jsonl](docs/evidence/pa3-real-run/call-log.jsonl): `31,909` input tokens (`839.71` avg) and `4,713` output tokens (`124.03` avg).
   - **Actual spend on Free tier:** `$0.00`.
   - **Estimated paid-tier equivalent** (`$0.10 / 1M` input, `$0.40 / 1M` output): **`$0.0107` (~`$0.011 USD`) per 80-submission lab** (worst case where every Accepted submission needs a semantic LLM call; ban-list-only labs cost `$0.00`).
