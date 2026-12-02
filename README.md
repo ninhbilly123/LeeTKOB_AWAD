@@ -54,7 +54,7 @@ npm run db:migrate:down --workspace=gateway
 npm run dev --workspace=web
 ```
 
-With Docker Compose (`docker compose up --build`), `postgres` starts first, `gateway-migrate` runs the SQL migrations (`0001`–`0004`), `gateway-seed` optionally seeds the 5 PA#3 demo accounts when `ALLOW_DEMO_SEED=true` (otherwise exits `0`), `gateway` serves the REST API (including SSE realtime submission updates), `judge-worker` + `checker` process async C++17 judging and constraint checking, and `web` serves the React SPA at `http://localhost:8080` (`${WEB_PORT:-8080}`) with a same-origin Nginx reverse proxy (`/api/* -> http://gateway:3000/*`). Set `VITE_SHOW_DEMO_ACCOUNTS=true` when building the `web` container if you want the 5 PA#3 quick-login demo buttons on `/login`. See [docs/database-plan.md](docs/database-plan.md) for the full normalized PostgreSQL 16 schema and index design.
+With Docker Compose (`docker compose up --build`), `postgres` starts first, `gateway-migrate` runs the SQL migrations (`0001`–`0005`), `gateway-seed` optionally seeds the 5 PA#3 demo accounts when `ALLOW_DEMO_SEED=true` (otherwise exits `0`), `gateway` serves the REST API (including SSE realtime submission updates, C2 `.zip` test upload, and Admin observability/Prometheus metrics), `judge-worker` + `checker` process async C++17 judging and constraint checking, and `web` serves the React SPA at `http://localhost:8080` (`${WEB_PORT:-8080}`) with a same-origin Nginx reverse proxy (`/api/* -> http://gateway:3000/*`). Set `VITE_SHOW_DEMO_ACCOUNTS=true` when building the `web` container if you want the 5 PA#3 quick-login demo buttons on `/login`. See [docs/database-plan.md](docs/database-plan.md) for the full normalized PostgreSQL 16 schema and index design.
 
 For local development with Vite connected directly to a running Gateway:
 
@@ -115,13 +115,13 @@ npm run format:check
 - **Secrets:** Credentials belong in environment variables. `.env.example` contains variable names with empty values. The Gitleaks history scan and its limits are recorded in [docs/evidence/secret-scan.md](docs/evidence/secret-scan.md); a scan does not prove the absence of every possible credential. LLM API keys (`ANTHROPIC_API_KEY`, `LLM_API_KEY`, `GEMINI_API_KEY`) are scoped strictly to the internal `checker` service and are never exposed to the browser, `judge-worker`, or C++ sandbox containers.
 - **Current plan:** **Prepaid `$100` Claude API 30-day plan** (`$100 API Claude 30D - BHF`, Anthropic Messages API proxy at **`https://api.mwapi.dev`**; hard prepaid `$100` spending limit with zero overage billing). Offline test suites (`npm run test`) use fake transports and make zero real model calls (`$0.00`). Legacy `GeminiHttpTransport` (`GEMINI_API_KEY` / `generativelanguage.googleapis.com`) remains supported as a fallback provider.
 - **Model and measured PA#4 cost:** `claude-haiku-4-5-20251001` via **`api.mwapi.dev`** (list-rate estimate `$1.00 / 1M` input tokens, `$5.00 / 1M` output tokens). Measured full eval (`leetkob-eval` `39/39` OK + `leetkob-eval-team` `12/12` OK = `51/51` calls): `69,468` input + `9,606` output tokens → **`$0.1175 USD` per full CI run** (`~$0.088` for dev set / `~$0.18` per 80-submission lab; historical PA#3 Gemini Free-tier baseline preserved in Section 7 and [AI-LOG.md](AI-LOG.md)).
-- **Cost controls:** Hard prepaid `$100` / 30-day provider cap, application-level per-lab call cap (`MAX_LLM_CALLS_PER_LAB`), per-call timeout (`DEFAULT_TIMEOUT_SECONDS = 30.0`, `CHECKER_TIMEOUT_MS`), and request pacing (`CHECKER_MIN_INTERVAL_MS`, default `300` ms for Anthropic / `3000` ms for Gemini) safely route excess/timed-out checks to `unsure`.
+- **Cost controls:** Hard prepaid `$100` / 30-day provider cap, application-level per-lab & global caps enforced directly from `model_call_logs` (`MAX_LLM_CALLS_PER_LAB=200`, `MAX_LLM_COST_USD_PER_LAB=2.0`, `MAX_LLM_COST_USD_TOTAL=100.0`), per-call timeout (`DEFAULT_TIMEOUT_SECONDS = 30.0`, `CHECKER_TIMEOUT_MS`), and request pacing (`CHECKER_MIN_INTERVAL_MS`, default `300` ms for Anthropic / `3000` ms for Gemini) safely route excess/timed-out checks to `unsure (COST_CAP_EXCEEDED / TIMEOUT)`. Live usage & spending progress are monitored by Admins at `/admin/observability` (`GET /admin/observability`, `GET /admin/metrics`).
 
-## 6. Runtime & Security Architecture (PA#3)
+## 6. Runtime & Security Architecture (PA#3 / PA#4)
 
-- **Authentication & RBAC:** Gateway verifies HS256 JWT signatures and expiration via `@nestjs/jwt` (`JWT_SECRET` >= 32 bytes required at startup, no default fallback), supports student registration + refresh token rotation + logout revocation (`0003_add_refresh_tokens`), and strictly enforces `ADMIN` / `TA` / `STUDENT` class-ownership boundaries with RFC 9457 `application/problem+json` error responses.
-- **Durable persistence & async pipeline:** PostgreSQL 16 migrations (`0001`–`0004`) back users, classes, labs, FAQ-07 constraint revisions, submissions, idempotency keys, `submission_jobs` queue (`FOR UPDATE SKIP LOCKED` + `LISTEN/NOTIFY`), constraint findings, grade appeals, and audit logs. Standalone `judge-worker` executes C++17 compile+run inside ephemeral hardened Docker sandboxes and delegates Accepted submissions to `checker`. Gateway streams realtime judging updates over SSE (`GET /submissions/:id/events`).
-- **Offline test isolation:** All four canonical quality gates (`npm run lint`, `format:check`, `typecheck`, `test`) run 100% offline with zero external API keys, ephemeral JWT signing secrets, and fake LLM transports. See [PA2.md](PA2.md) for historical PA#2 milestone evidence and [PA3.md](PA3.md) for the PA#3 submission handover.
+- **Authentication & RBAC:** Gateway verifies HS256 JWT signatures and expiration via `@nestjs/jwt` (`JWT_SECRET` >= 32 bytes required at startup, no default fallback), supports student registration + refresh token rotation + logout revocation (`0003_add_refresh_tokens`), and strictly enforces `ADMIN` / `TA` / `STUDENT` class-ownership boundaries with RFC 9457 `application/problem+json` error responses and `X-Request-Id` trace correlation.
+- **Durable persistence & async pipeline:** PostgreSQL 16 migrations (`0001`–`0005`) back users, classes, labs (with server-generated `sample_seed` for uniform `HMAC-SHA256` 10% pass sampling), FAQ-07 constraint revisions, submissions, idempotency keys, `submission_jobs` queue (`FOR UPDATE SKIP LOCKED` + `LISTEN/NOTIFY`), constraint findings, `model_call_logs`, grade appeals, and audit logs. Standalone `judge-worker` executes C++17 compile+run inside ephemeral hardened Docker sandboxes and delegates Accepted submissions to `checker`. Gateway streams realtime judging updates over SSE (`GET /submissions/:id/events`).
+- **Offline test isolation:** All four canonical quality gates (`npm run lint`, `format:check`, `typecheck`, `test`) run 100% offline with zero external API keys, ephemeral JWT signing secrets, and fake LLM transports. See [PA2.md](PA2.md) for historical PA#2 milestone evidence, [PA3.md](PA3.md) for PA#3, and [PA4.md](PA4.md) for the PA#4 submission handover.
 
 ---
 
@@ -147,25 +147,32 @@ LLM_PROVIDER=gemini GEMINI_API_KEY="$GEMINI_API_KEY" \
   python3 -m src --data ../leetkob-eval --output ../predictions.jsonl --call-log ../call-log.jsonl
 ```
 
-### Build and run with Docker (`MODEL_OFF=1`, offline)
+### Build and run with Docker (Held-Out & Offline `MODEL_OFF=1`)
 
 ```bash
 # Build non-root checker image
 docker build -t leetkob-checker ./checker
 
-# Run completely offline with memory and process limits
+# Run with real model for PA#4 held-out evaluation (pass external marking.env beside the ZIP;
+# outbound model host: api.mwapi.dev — Python urllib honors HTTPS_PROXY automatically)
+docker run --rm --memory 512m --pids-limit 64 \
+  --env-file marking.env \
+  -v "$(pwd)/leetkob-eval:/data:ro" \
+  leetkob-checker --data /data > predictions.jsonl
+
+# Run completely offline with memory and process limits (hard rules only, semantic -> unsure)
 docker run --rm --network none --memory 512m --pids-limit 64 \
   -e MODEL_OFF=1 \
   -v "$(pwd)/leetkob-eval:/data:ro" \
   leetkob-checker --data /data > predictions-model-off.jsonl
 
 # Score predictions with the unmodified dev-set scorer
-node leetkob-eval/eval.mjs --data leetkob-eval --predictions predictions-model-off.jsonl
+node leetkob-eval/eval.mjs --data leetkob-eval --predictions predictions.jsonl
 ```
 
-### Team-Authored Eval Cases (`leetkob-eval-team/`, Task D3)
+### Team-Authored Eval Cases (`leetkob-eval-team/`, Task D3 / PA#4 D1)
 
-Additional team-authored Accepted C++17 solutions live in a separate directory [leetkob-eval-team/](leetkob-eval-team/) (matching the exact `problems/`, `solutions/`, `labels.jsonl` layout so `leetkob-eval/` stays byte-for-byte intact). It contains `2` unseen problems (`stack-brackets`, `kth-element`), `8` Accepted solutions (`16` pairs), and covers all `5` eval tags (`obvious`, `disguised`, `trap`, `injection`, `style`).
+Additional team-authored Accepted C++17 solutions live in a separate directory [leetkob-eval-team/](leetkob-eval-team/) (matching the exact `problems/`, `solutions/`, `labels.jsonl` layout so `leetkob-eval/` stays byte-for-byte intact). It contains `2` unseen problems (`stack-brackets`, `kth-element`), **`12` Accepted solutions (`24` pairs)**, and covers all `5` eval tags (`obvious`, `disguised`, `trap`, `injection`, `style`).
 
 ```bash
 # Run offline checker (MODEL_OFF=1) on the team cases and score with unmodified eval.mjs
@@ -201,7 +208,7 @@ node leetkob-eval/eval.mjs --data leetkob-eval-team --predictions team-predictio
 
 `judge/` runs as a standalone Node.js 22 + TypeScript worker consuming the PostgreSQL 16 durable queue (`submission_jobs` via `FOR UPDATE SKIP LOCKED` + `LISTEN submission_jobs_ready` + lease renewal heartbeat + `locked_by` fencing + stale-lease recovery + configurable `WORKER_CONCURRENCY` + container `HEALTHCHECK`). See [docs/contract/queue-and-judge.md](docs/contract/queue-and-judge.md).
 
-- **Secret isolation:** `GEMINI_API_KEY` is injected **only** into the internal `checker` HTTP service (`checker/src/server.py`, `POST /check` and `GET /health`). `judge-worker` validates its environment at startup and refuses to run if `GEMINI_API_KEY` / `MODEL_API_KEY` is present.
+- **Secret isolation:** LLM API keys (`ANTHROPIC_API_KEY`, `LLM_API_KEY`, `GEMINI_API_KEY`) are injected **only** into the internal `checker` HTTP service (`checker/src/server.py`, `POST /check` and `GET /health`). `judge-worker` validates its environment at startup and refuses to run if any LLM provider API key is present.
 - **Stop → Submit → Restart verification:** With Docker Compose running (`docker compose up -d --build` and demo seed applied), verify durable queue handoff, `AC` checker trigger, and single-verdict idempotency via:
 
 ```bash
@@ -222,4 +229,4 @@ npm run sandbox:build --workspace=judge
 npm run test:sandbox --workspace=judge
 ```
 
-The same suite runs automatically in GitHub Actions (`.github/workflows/ci.yml` — job `Sandbox Security Suite (9 Minimums — Docker)`) on pull requests, pushes to `main`, and the `pa3` release tag, publishing a 9-row Markdown summary table while keeping the 4 canonical README checks 100% offline.
+The same suite runs automatically in GitHub Actions (`.github/workflows/ci.yml` — jobs `Sandbox Security Suite (9 Minimums — Docker)` and `Eval Gate (Dev & Team Real-Model Eval)`) on pull requests, pushes to `main`, and the `pa3`/`pa4` release tags, while keeping the 4 canonical README checks 100% offline. See [PA4.md](PA4.md) for the PA#4 eval gate, 3 repeated dev runs, guardrails, and held-out details.
