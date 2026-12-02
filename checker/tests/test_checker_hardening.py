@@ -488,8 +488,39 @@ def test_ac4_gemini_transport_parses_json_retry_delay_and_survives_503_and_netwo
         sleep_fn=net_sleeps.append,
     )
     with pytest.raises(TimeoutError, match="timed out"):
-        t_timeout.generate("prompt", "gemini-3.1-flash-lite-preview", timeout_seconds=60.0)
+        t_timeout.generate("prompt", "gemini-3.1-flash-lite-preview", timeout_seconds=20.0)
     assert timeout_attempts == 1
+
+    # Within a 60s budget, a stalled first socket (capped at 30s) retries on a fresh socket
+    stalled_timeouts: list[float] = []
+    stalled_sleeps: list[float] = []
+
+    def stalled_then_ok_opener(req: urllib.request.Request, timeout: float) -> _FakeHttpResponse:
+        stalled_timeouts.append(timeout)
+        if len(stalled_timeouts) == 1:
+            raise TimeoutError("The read operation timed out")
+        return _FakeHttpResponse(
+            {
+                "responseId": "req_socket_recovered",
+                "modelVersion": "gemini-3.1-flash-lite-preview",
+                "candidates": [{"content": {"parts": [{"text": '{"results":[]}'}]}}],
+            }
+        )
+
+    t_stalled = GeminiHttpTransport(
+        api_key="fake-offline-key",
+        opener=stalled_then_ok_opener,
+        sleep_fn=stalled_sleeps.append,
+    )
+    resp_stalled = t_stalled.generate(
+        "prompt",
+        "gemini-3.1-flash-lite-preview",
+        timeout_seconds=60.0,
+    )
+    assert len(stalled_timeouts) == 2
+    assert 29.0 <= stalled_timeouts[0] <= 30.0
+    assert stalled_sleeps == [0.5]
+    assert resp_stalled.request_id == "req_socket_recovered"
 
     # 4. Exhausted 503 inside check_submission surfaces concise HTTP code without leaking body
     def always_503_opener(req: urllib.request.Request, timeout: float) -> _FakeHttpResponse:
