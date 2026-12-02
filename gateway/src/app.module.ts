@@ -6,11 +6,19 @@ import { CoreModule } from './common/core.module';
 import { AuthModule } from './auth/auth.module';
 import { ClassesModule } from './classes/classes.module';
 import { LabsModule } from './labs/labs.module';
+import { ObservabilityModule } from './observability/observability.module';
 import { SubmissionsModule } from './submissions/submissions.module';
 import { Rfc9457ExceptionFilter } from './common/filters/rfc9457-exception.filter';
 
 @Module({
-  imports: [CoreModule, AuthModule, ClassesModule, LabsModule, SubmissionsModule],
+  imports: [
+    CoreModule,
+    AuthModule,
+    ClassesModule,
+    LabsModule,
+    ObservabilityModule,
+    SubmissionsModule,
+  ],
   controllers: [AppController],
   providers: [
     AppService,

@@ -5,6 +5,7 @@ import { AuthProvider } from './auth/auth-context';
 import { AppHeader } from './components/AppHeader';
 import { ForbiddenPanel } from './components/StatePanels';
 import { AdminClassesPage } from './pages/admin/AdminClassesPage';
+import { AdminObservabilityPage } from './pages/admin/AdminObservabilityPage';
 import { LoginPage } from './pages/LoginPage';
 import { StudentLabsPage } from './pages/student/StudentLabsPage';
 import { StudentLabSolvePage } from './pages/student/StudentLabSolvePage';
@@ -52,6 +53,10 @@ function AppRoutes() {
 
   if (matchPath('/admin/classes', pathname)) {
     return requireRoles(['ADMIN'], <AdminClassesPage />);
+  }
+
+  if (matchPath('/admin/observability', pathname)) {
+    return requireRoles(['ADMIN'], <AdminObservabilityPage />);
   }
 
   if (matchPath('/ta/classes', pathname)) {

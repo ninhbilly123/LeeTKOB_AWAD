@@ -14,6 +14,8 @@ export interface WorkerConfig {
   staleSweepIntervalMs: number;
   retryBackoffSec: number;
   maxLlmCallsPerLab: number;
+  maxLlmCostUsdPerLab: number;
+  maxLlmCostUsdTotal: number;
   sandboxMode: SandboxMode;
   sandboxImage: string;
   dockerBinary: string;
@@ -29,6 +31,17 @@ function parsePositiveInt(name: string, raw: string | undefined, fallback: numbe
   const parsed = Number.parseInt(raw.trim(), 10);
   if (!Number.isFinite(parsed) || parsed <= 0) {
     throw new Error(`Invalid environment variable ${name}='${raw}'. Expected a positive integer.`);
+  }
+  return parsed;
+}
+
+function parsePositiveFloat(name: string, raw: string | undefined, fallback: number): number {
+  if (!raw || raw.trim() === '') {
+    return fallback;
+  }
+  const parsed = Number.parseFloat(raw.trim());
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new Error(`Invalid environment variable ${name}='${raw}'. Expected a positive number.`);
   }
   return parsed;
 }
@@ -106,6 +119,16 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
     ),
     retryBackoffSec: parsePositiveInt('JOB_RETRY_BACKOFF_SEC', env.JOB_RETRY_BACKOFF_SEC, 5),
     maxLlmCallsPerLab: parsePositiveInt('MAX_LLM_CALLS_PER_LAB', env.MAX_LLM_CALLS_PER_LAB, 200),
+    maxLlmCostUsdPerLab: parsePositiveFloat(
+      'MAX_LLM_COST_USD_PER_LAB',
+      env.MAX_LLM_COST_USD_PER_LAB,
+      2.0,
+    ),
+    maxLlmCostUsdTotal: parsePositiveFloat(
+      'MAX_LLM_COST_USD_TOTAL',
+      env.MAX_LLM_COST_USD_TOTAL,
+      100.0,
+    ),
     sandboxMode: rawSandboxMode,
     sandboxImage,
     dockerBinary: (env.DOCKER_BINARY ?? 'docker').trim() || 'docker',

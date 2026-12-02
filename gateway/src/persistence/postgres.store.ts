@@ -7,6 +7,13 @@ import type { KeysetCursor } from '../common/pagination';
 import { deriveConstraintMetadataFromText } from '../labs/constraint-metadata.util';
 import { computeConstraintRevisionPlan } from '../labs/constraint-revisions.util';
 import {
+  type AdminObservabilitySnapshot,
+  type LabUsageMetricItem,
+  buildTaReviewMetrics,
+  computeLabCapStatus,
+  resolveLlmBudgetLimits,
+} from '../observability/observability.types';
+import {
   computeSeededPassSampleUpdates,
   generateLabSampleSeed,
 } from '../submissions/pass-sampling';
@@ -3268,5 +3275,258 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
     } finally {
       client.release();
     }
+  }
+
+  /** Aggregates all 5 I4 observability dimensions directly from PostgreSQL without N+1 queries. */
+  async getObservabilitySnapshot(): Promise<AdminObservabilitySnapshot> {
+    const pool = this.requirePool();
+    const budget = resolveLlmBudgetLimits();
+
+    const [queueRes, gradingRes, llmRes, labUsageRes, taReviewRes] = await Promise.all([
+      pool.query<{
+        judge_pending: string | number;
+        judge_processing: string | number;
+        judge_retrying: string | number;
+        judge_failed: string | number;
+        check_pending: string | number;
+        check_processing: string | number;
+        check_retrying: string | number;
+        check_failed: string | number;
+        oldest_pending_age_sec: string | number | null;
+      }>(
+        `SELECT
+           COUNT(*) FILTER (WHERE stage = 'JUDGE' AND status = 'PENDING' AND attempts = 0)::int AS judge_pending,
+           COUNT(*) FILTER (WHERE stage = 'JUDGE' AND status = 'PROCESSING')::int AS judge_processing,
+           COUNT(*) FILTER (WHERE stage = 'JUDGE' AND status = 'PENDING' AND attempts > 0)::int AS judge_retrying,
+           COUNT(*) FILTER (WHERE stage = 'JUDGE' AND status = 'FAILED')::int AS judge_failed,
+           COUNT(*) FILTER (WHERE stage = 'CHECK' AND status = 'PENDING' AND attempts = 0)::int AS check_pending,
+           COUNT(*) FILTER (WHERE stage = 'CHECK' AND status = 'PROCESSING')::int AS check_processing,
+           COUNT(*) FILTER (WHERE stage = 'CHECK' AND status = 'PENDING' AND attempts > 0)::int AS check_retrying,
+           COUNT(*) FILTER (WHERE stage = 'CHECK' AND status = 'FAILED')::int AS check_failed,
+           EXTRACT(EPOCH FROM (NOW() - MIN(created_at) FILTER (WHERE status = 'PENDING')))::double precision AS oldest_pending_age_sec
+         FROM submission_jobs`,
+      ),
+      pool.query<{
+        total_submissions: string | number;
+        total_judged: string | number;
+        v_ac: string | number;
+        v_wa: string | number;
+        v_tle: string | number;
+        v_mle: string | number;
+        v_re: string | number;
+        v_ce: string | number;
+        e2e_avg_ms: string | number | null;
+        e2e_p50_ms: string | number | null;
+        e2e_p95_ms: string | number | null;
+        sandbox_avg_ms: string | number | null;
+        sandbox_p95_ms: string | number | null;
+      }>(
+        `SELECT
+           COUNT(*)::int AS total_submissions,
+           COUNT(*) FILTER (WHERE overall_verdict IS NOT NULL)::int AS total_judged,
+           COUNT(*) FILTER (WHERE overall_verdict = 'AC')::int AS v_ac,
+           COUNT(*) FILTER (WHERE overall_verdict = 'WA')::int AS v_wa,
+           COUNT(*) FILTER (WHERE overall_verdict = 'TLE')::int AS v_tle,
+           COUNT(*) FILTER (WHERE overall_verdict = 'MLE')::int AS v_mle,
+           COUNT(*) FILTER (WHERE overall_verdict = 'RE')::int AS v_re,
+           COUNT(*) FILTER (WHERE overall_verdict = 'CE')::int AS v_ce,
+           AVG(GREATEST(0, EXTRACT(EPOCH FROM (judged_at - submitted_at)) * 1000))
+             FILTER (WHERE judged_at IS NOT NULL)::double precision AS e2e_avg_ms,
+           PERCENTILE_CONT(0.5) WITHIN GROUP (
+             ORDER BY GREATEST(0, EXTRACT(EPOCH FROM (judged_at - submitted_at)) * 1000)
+           ) FILTER (WHERE judged_at IS NOT NULL)::double precision AS e2e_p50_ms,
+           PERCENTILE_CONT(0.95) WITHIN GROUP (
+             ORDER BY GREATEST(0, EXTRACT(EPOCH FROM (judged_at - submitted_at)) * 1000)
+           ) FILTER (WHERE judged_at IS NOT NULL)::double precision AS e2e_p95_ms,
+           AVG(max_time_ms) FILTER (WHERE max_time_ms IS NOT NULL)::double precision AS sandbox_avg_ms,
+           PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY max_time_ms)
+             FILTER (WHERE max_time_ms IS NOT NULL)::double precision AS sandbox_p95_ms
+         FROM submissions`,
+      ),
+      pool.query<{
+        total_calls: string | number;
+        st_ok: string | number;
+        st_schema: string | number;
+        st_evidence: string | number;
+        st_timeout: string | number;
+        st_provider: string | number;
+        lat_avg_ms: string | number | null;
+        lat_p50_ms: string | number | null;
+        lat_p95_ms: string | number | null;
+        total_input_tokens: string | number;
+        total_output_tokens: string | number;
+        total_cost_micros: string | number;
+      }>(
+        `SELECT
+           COUNT(*)::int AS total_calls,
+           COUNT(*) FILTER (WHERE status = 'OK')::int AS st_ok,
+           COUNT(*) FILTER (WHERE status = 'SCHEMA_INVALID')::int AS st_schema,
+           COUNT(*) FILTER (WHERE status = 'EVIDENCE_MISMATCH')::int AS st_evidence,
+           COUNT(*) FILTER (WHERE status = 'TIMEOUT')::int AS st_timeout,
+           COUNT(*) FILTER (WHERE status = 'PROVIDER_ERROR')::int AS st_provider,
+           AVG(latency_ms)::double precision AS lat_avg_ms,
+           PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY latency_ms)::double precision AS lat_p50_ms,
+           PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY latency_ms)::double precision AS lat_p95_ms,
+           COALESCE(SUM(input_tokens), 0)::bigint AS total_input_tokens,
+           COALESCE(SUM(output_tokens), 0)::bigint AS total_output_tokens,
+           COALESCE(SUM(estimated_cost_micros), 0)::bigint AS total_cost_micros
+         FROM model_call_logs`,
+      ),
+      pool.query<{
+        lab_id: string;
+        lab_title: string;
+        class_code: string;
+        calls: string | number;
+        input_tokens: string | number;
+        output_tokens: string | number;
+        cost_micros: string | number;
+      }>(
+        `SELECT
+           l.id AS lab_id,
+           l.title AS lab_title,
+           c.code AS class_code,
+           COUNT(m.id)::int AS calls,
+           COALESCE(SUM(m.input_tokens), 0)::bigint AS input_tokens,
+           COALESCE(SUM(m.output_tokens), 0)::bigint AS output_tokens,
+           COALESCE(SUM(m.estimated_cost_micros), 0)::bigint AS cost_micros
+         FROM labs l
+         INNER JOIN classes c ON c.id = l.class_id
+         LEFT JOIN model_call_logs m ON m.lab_id = l.id
+         GROUP BY l.id, l.title, c.code
+         ORDER BY cost_micros DESC, calls DESC, l.id ASC`,
+      ),
+      pool.query<{
+        llm_violation_reviewed: string | number;
+        llm_violation_rejected: string | number;
+        llm_pass_reviewed: string | number;
+        llm_pass_overridden: string | number;
+      }>(
+        `SELECT
+           COUNT(*) FILTER (WHERE source = 'LLM' AND verdict = 'violation' AND ta_decision IS NOT NULL)::int AS llm_violation_reviewed,
+           COUNT(*) FILTER (WHERE source = 'LLM' AND verdict = 'violation' AND ta_decision = 'PASS')::int AS llm_violation_rejected,
+           COUNT(*) FILTER (WHERE source = 'LLM' AND verdict = 'pass' AND ta_decision IS NOT NULL)::int AS llm_pass_reviewed,
+           COUNT(*) FILTER (WHERE source = 'LLM' AND verdict = 'pass' AND ta_decision = 'VIOLATION')::int AS llm_pass_overridden
+         FROM constraint_findings`,
+      ),
+    ]);
+
+    const q = queueRes.rows[0];
+    const judgePending = Number(q?.judge_pending ?? 0);
+    const judgeProcessing = Number(q?.judge_processing ?? 0);
+    const judgeRetrying = Number(q?.judge_retrying ?? 0);
+    const judgeFailed = Number(q?.judge_failed ?? 0);
+    const checkPending = Number(q?.check_pending ?? 0);
+    const checkProcessing = Number(q?.check_processing ?? 0);
+    const checkRetrying = Number(q?.check_retrying ?? 0);
+    const checkFailed = Number(q?.check_failed ?? 0);
+    const oldestPendingAgeSec =
+      q?.oldest_pending_age_sec !== null && q?.oldest_pending_age_sec !== undefined
+        ? Math.max(0, Math.round(Number(q.oldest_pending_age_sec)))
+        : null;
+
+    const g = gradingRes.rows[0];
+    const roundOrNull = (val: string | number | null | undefined): number | null =>
+      val === null || val === undefined ? null : Math.round(Number(val));
+
+    const l = llmRes.rows[0];
+    const totalEstimatedCostUsd = Number(
+      (Number(l?.total_cost_micros ?? 0) / 1_000_000).toFixed(6),
+    );
+    const totalBudgetUsedPct =
+      budget.maxCostUsdTotal > 0
+        ? Number(((totalEstimatedCostUsd / budget.maxCostUsdTotal) * 100).toFixed(2))
+        : 0;
+
+    const byLab: LabUsageMetricItem[] = labUsageRes.rows.map((row) => {
+      const calls = Number(row.calls ?? 0);
+      const estimatedCostUsd = Number((Number(row.cost_micros ?? 0) / 1_000_000).toFixed(6));
+      return {
+        labId: String(row.lab_id),
+        labTitle: String(row.lab_title),
+        classCode: String(row.class_code),
+        calls,
+        inputTokens: Number(row.input_tokens ?? 0),
+        outputTokens: Number(row.output_tokens ?? 0),
+        estimatedCostUsd,
+        capStatus: computeLabCapStatus({
+          calls,
+          labCostUsd: estimatedCostUsd,
+          totalCostUsd: totalEstimatedCostUsd,
+          maxCallsPerLab: budget.maxCallsPerLab,
+          maxCostUsdPerLab: budget.maxCostUsdPerLab,
+          maxCostUsdTotal: budget.maxCostUsdTotal,
+        }),
+      };
+    });
+
+    const t = taReviewRes.rows[0];
+    return {
+      generatedAt: new Date().toISOString(),
+      persistenceMode: 'postgres',
+      queue: {
+        judgePending,
+        judgeProcessing,
+        judgeRetrying,
+        judgeFailed,
+        checkPending,
+        checkProcessing,
+        checkRetrying,
+        checkFailed,
+        totalDepth:
+          judgePending +
+          judgeProcessing +
+          judgeRetrying +
+          checkPending +
+          checkProcessing +
+          checkRetrying,
+        oldestPendingAgeSec,
+      },
+      grading: {
+        totalSubmissions: Number(g?.total_submissions ?? 0),
+        totalJudged: Number(g?.total_judged ?? 0),
+        verdictBreakdown: {
+          AC: Number(g?.v_ac ?? 0),
+          WA: Number(g?.v_wa ?? 0),
+          TLE: Number(g?.v_tle ?? 0),
+          MLE: Number(g?.v_mle ?? 0),
+          RE: Number(g?.v_re ?? 0),
+          CE: Number(g?.v_ce ?? 0),
+        },
+        endToEndAvgMs: roundOrNull(g?.e2e_avg_ms),
+        endToEndP50Ms: roundOrNull(g?.e2e_p50_ms),
+        endToEndP95Ms: roundOrNull(g?.e2e_p95_ms),
+        sandboxAvgMs: roundOrNull(g?.sandbox_avg_ms),
+        sandboxP95Ms: roundOrNull(g?.sandbox_p95_ms),
+      },
+      llm: {
+        totalCalls: Number(l?.total_calls ?? 0),
+        statusBreakdown: {
+          OK: Number(l?.st_ok ?? 0),
+          SCHEMA_INVALID: Number(l?.st_schema ?? 0),
+          EVIDENCE_MISMATCH: Number(l?.st_evidence ?? 0),
+          TIMEOUT: Number(l?.st_timeout ?? 0),
+          PROVIDER_ERROR: Number(l?.st_provider ?? 0),
+        },
+        latencyAvgMs: roundOrNull(l?.lat_avg_ms),
+        latencyP50Ms: roundOrNull(l?.lat_p50_ms),
+        latencyP95Ms: roundOrNull(l?.lat_p95_ms),
+      },
+      usage: {
+        totalInputTokens: Number(l?.total_input_tokens ?? 0),
+        totalOutputTokens: Number(l?.total_output_tokens ?? 0),
+        totalEstimatedCostUsd,
+        budget: {
+          ...budget,
+          totalBudgetUsedPct,
+        },
+        byLab,
+      },
+      taReview: buildTaReviewMetrics({
+        llmViolationReviewed: Number(t?.llm_violation_reviewed ?? 0),
+        llmViolationRejectedToPass: Number(t?.llm_violation_rejected ?? 0),
+        llmPassReviewed: Number(t?.llm_pass_reviewed ?? 0),
+        llmPassOverriddenToViolation: Number(t?.llm_pass_overridden ?? 0),
+      }),
+    };
   }
 }

@@ -179,3 +179,51 @@ def test_unknown_routes_return_404() -> None:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_post_check_echoes_valid_request_id_and_sanitizes_invalid_header() -> None:
+    transport = _FakeHttpTransport()
+    server, thread, base_url = _start_ephemeral_server(transport=transport, model_off=False)
+    try:
+        payload = json.dumps(
+            {
+                "submissionId": "sub_trace_42",
+                "statement": "# Sort",
+                "sourceCode": "int main() { return 0; }\n",
+                "constraints": [{"id": "C2", "text": "Implement merge sort yourself."}],
+                "costCapExceeded": False,
+            }
+        ).encode("utf-8")
+
+        req_valid = urllib.request.Request(
+            f"{base_url}/check",
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "X-Request-Id": "job:j42:sub:sub_trace_42",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req_valid, timeout=5) as resp:
+            assert resp.status == 200
+            assert resp.headers.get("X-Request-Id") == "job:j42:sub:sub_trace_42"
+
+        req_bad = urllib.request.Request(
+            f"{base_url}/check",
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "X-Request-Id": "../invalid/header with spaces",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req_bad, timeout=5) as resp:
+            assert resp.status == 200
+            echoed = resp.headers.get("X-Request-Id")
+            assert echoed is not None
+            assert echoed != "../invalid/header with spaces"
+            assert len(echoed) >= 16
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

@@ -9,6 +9,16 @@ import {
   buildSubmissionJob,
 } from '../persistence/postgres.store';
 import { LabsStore } from '../labs/labs.store';
+import { ClassesStore } from '../classes/classes.store';
+import {
+  type AdminObservabilitySnapshot,
+  type LabUsageMetricItem,
+  buildTaReviewMetrics,
+  computeAverage,
+  computeLabCapStatus,
+  computePercentile,
+  resolveLlmBudgetLimits,
+} from '../observability/observability.types';
 import { computeSeededPassSampleUpdates, generateLabSampleSeed } from './pass-sampling';
 import {
   CheckerCompletionInput,
@@ -18,7 +28,10 @@ import {
   GradeAppealStatus,
   IdempotencyRecord,
   JudgeCompletionInput,
+  JudgeVerdict,
   ManualScoreResult,
+  ModelCallLogInput,
+  ModelCallStatus,
   ResolveGradeAppealInput,
   SetManualScoreInput,
   StudentScoreAdjustmentItem,
@@ -56,6 +69,10 @@ export class SubmissionStore {
   private readonly findings = new Map<string, ConstraintFindingRecord[]>();
   private readonly appeals = new Map<string, GradeAppealRecord>();
   private readonly jobs = new Map<string, SubmissionJob>();
+  private readonly modelCallLogs = new Map<
+    string,
+    Array<ModelCallLogInput & { labId: string; submissionId: string; createdAt: string }>
+  >();
   private readonly idempotencyRecords = new Map<string, IdempotencyRecord<unknown>>();
   private readonly auditLogs: InMemoryAuditLogEntry[] = [];
   private readonly localUpdateListeners = new Set<(submissionId: string) => void>();
@@ -91,6 +108,7 @@ export class SubmissionStore {
     this.findings.clear();
     this.appeals.clear();
     this.jobs.clear();
+    this.modelCallLogs.clear();
     this.idempotencyRecords.clear();
     this.auditLogs.length = 0;
     this.labSampleSeeds.clear();
@@ -467,6 +485,16 @@ export class SubmissionStore {
       };
     });
     this.findings.set(input.submissionId, records);
+
+    const callTimestamp = input.checkedAt ?? new Date().toISOString();
+    const storedLogs = (input.callLogs ?? []).map((log, idx) => ({
+      ...log,
+      callOrdinal: log.callOrdinal ?? idx + 1,
+      labId: input.labId,
+      submissionId: input.submissionId,
+      createdAt: callTimestamp,
+    }));
+    this.modelCallLogs.set(input.submissionId, storedLogs);
 
     const sub = this.submissions.get(input.submissionId);
     if (sub) {
@@ -1175,5 +1203,236 @@ export class SubmissionStore {
       }
     }
     return recheckQueuedCount;
+  }
+
+  /** Aggregates all 5 I4 observability dimensions (Postgres when enabled, in-memory in tests). */
+  async getObservabilitySnapshotAsync(
+    classesStore: ClassesStore,
+  ): Promise<AdminObservabilitySnapshot> {
+    if (this.usePostgres) {
+      return this.postgres!.getObservabilitySnapshot();
+    }
+
+    const nowMs = Date.now();
+    const budget = resolveLlmBudgetLimits();
+
+    let judgePending = 0;
+    let judgeProcessing = 0;
+    let judgeRetrying = 0;
+    let judgeFailed = 0;
+    let checkPending = 0;
+    let checkProcessing = 0;
+    let checkRetrying = 0;
+    let checkFailed = 0;
+    let oldestPendingMs: number | null = null;
+
+    for (const job of this.jobs.values()) {
+      const stage = job.stage ?? 'JUDGE';
+      const status = job.status ?? 'PENDING';
+      const attempts = job.attempts ?? 0;
+      if (status === 'PENDING') {
+        const createdMs = Date.parse(job.createdAt);
+        if (Number.isFinite(createdMs)) {
+          oldestPendingMs =
+            oldestPendingMs === null ? createdMs : Math.min(oldestPendingMs, createdMs);
+        }
+        if (stage === 'CHECK') {
+          if (attempts > 0) checkRetrying += 1;
+          else checkPending += 1;
+        } else {
+          if (attempts > 0) judgeRetrying += 1;
+          else judgePending += 1;
+        }
+      } else if (status === 'PROCESSING') {
+        if (stage === 'CHECK') checkProcessing += 1;
+        else judgeProcessing += 1;
+      } else if (status === 'FAILED') {
+        if (stage === 'CHECK') checkFailed += 1;
+        else judgeFailed += 1;
+      }
+    }
+
+    const verdictBreakdown: Record<JudgeVerdict, number> = {
+      AC: 0,
+      WA: 0,
+      TLE: 0,
+      MLE: 0,
+      RE: 0,
+      CE: 0,
+    };
+    let totalJudged = 0;
+    const e2eDurations: number[] = [];
+    const sandboxDurations: number[] = [];
+
+    for (const sub of this.submissions.values()) {
+      if (sub.overallVerdict) {
+        totalJudged += 1;
+        verdictBreakdown[sub.overallVerdict] += 1;
+      }
+      if (sub.judgedAt && sub.submittedAt) {
+        const diff = Date.parse(sub.judgedAt) - Date.parse(sub.submittedAt);
+        if (Number.isFinite(diff)) {
+          e2eDurations.push(Math.max(0, diff));
+        }
+      }
+      if (typeof sub.maxTimeMs === 'number' && Number.isFinite(sub.maxTimeMs)) {
+        sandboxDurations.push(Math.max(0, sub.maxTimeMs));
+      }
+    }
+    e2eDurations.sort((a, b) => a - b);
+    sandboxDurations.sort((a, b) => a - b);
+
+    const statusBreakdown: Record<ModelCallStatus, number> = {
+      OK: 0,
+      SCHEMA_INVALID: 0,
+      EVIDENCE_MISMATCH: 0,
+      TIMEOUT: 0,
+      PROVIDER_ERROR: 0,
+    };
+    const latencies: number[] = [];
+    let totalInputTokens = 0;
+    let totalOutputTokens = 0;
+    let totalCostMicros = 0;
+    const labUsageMap = new Map<
+      string,
+      { calls: number; inputTokens: number; outputTokens: number; costMicros: number }
+    >();
+
+    for (const logs of this.modelCallLogs.values()) {
+      for (const log of logs) {
+        statusBreakdown[log.status] += 1;
+        latencies.push(Math.max(0, log.latencyMs));
+        totalInputTokens += Math.max(0, log.inputTokens);
+        totalOutputTokens += Math.max(0, log.outputTokens);
+        const micros = Math.round(Math.max(0, log.estimatedCostUsd) * 1_000_000);
+        totalCostMicros += micros;
+        const slot = labUsageMap.get(log.labId) ?? {
+          calls: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          costMicros: 0,
+        };
+        slot.calls += 1;
+        slot.inputTokens += Math.max(0, log.inputTokens);
+        slot.outputTokens += Math.max(0, log.outputTokens);
+        slot.costMicros += micros;
+        labUsageMap.set(log.labId, slot);
+      }
+    }
+    latencies.sort((a, b) => a - b);
+
+    const totalEstimatedCostUsd = Number((totalCostMicros / 1_000_000).toFixed(6));
+    const totalBudgetUsedPct =
+      budget.maxCostUsdTotal > 0
+        ? Number(((totalEstimatedCostUsd / budget.maxCostUsdTotal) * 100).toFixed(2))
+        : 0;
+
+    const allLabs = this.labsStore.getAllLabs();
+    const byLab: LabUsageMetricItem[] = [];
+    for (const lab of allLabs) {
+      const cls = await classesStore.getClassByIdAsync(lab.classId);
+      const agg = labUsageMap.get(lab.id) ?? {
+        calls: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        costMicros: 0,
+      };
+      const labCostUsd = Number((agg.costMicros / 1_000_000).toFixed(6));
+      byLab.push({
+        labId: lab.id,
+        labTitle: lab.title,
+        classCode: cls?.code ?? lab.classId,
+        calls: agg.calls,
+        inputTokens: agg.inputTokens,
+        outputTokens: agg.outputTokens,
+        estimatedCostUsd: labCostUsd,
+        capStatus: computeLabCapStatus({
+          calls: agg.calls,
+          labCostUsd,
+          totalCostUsd: totalEstimatedCostUsd,
+          maxCallsPerLab: budget.maxCallsPerLab,
+          maxCostUsdPerLab: budget.maxCostUsdPerLab,
+          maxCostUsdTotal: budget.maxCostUsdTotal,
+        }),
+      });
+    }
+    byLab.sort((a, b) => b.estimatedCostUsd - a.estimatedCostUsd || b.calls - a.calls);
+
+    let llmViolationReviewed = 0;
+    let llmViolationRejectedToPass = 0;
+    let llmPassReviewed = 0;
+    let llmPassOverriddenToViolation = 0;
+
+    for (const list of this.findings.values()) {
+      for (const f of list) {
+        if (f.source !== 'LLM' || !f.taDecision) continue;
+        if (f.verdict === 'violation') {
+          llmViolationReviewed += 1;
+          if (f.taDecision === 'PASS') llmViolationRejectedToPass += 1;
+        } else if (f.verdict === 'pass') {
+          llmPassReviewed += 1;
+          if (f.taDecision === 'VIOLATION') llmPassOverriddenToViolation += 1;
+        }
+      }
+    }
+
+    return {
+      generatedAt: new Date(nowMs).toISOString(),
+      persistenceMode: 'memory',
+      queue: {
+        judgePending,
+        judgeProcessing,
+        judgeRetrying,
+        judgeFailed,
+        checkPending,
+        checkProcessing,
+        checkRetrying,
+        checkFailed,
+        totalDepth:
+          judgePending +
+          judgeProcessing +
+          judgeRetrying +
+          checkPending +
+          checkProcessing +
+          checkRetrying,
+        oldestPendingAgeSec:
+          oldestPendingMs === null
+            ? null
+            : Math.max(0, Math.round((nowMs - oldestPendingMs) / 1000)),
+      },
+      grading: {
+        totalSubmissions: this.submissions.size,
+        totalJudged,
+        verdictBreakdown,
+        endToEndAvgMs: computeAverage(e2eDurations),
+        endToEndP50Ms: computePercentile(e2eDurations, 0.5),
+        endToEndP95Ms: computePercentile(e2eDurations, 0.95),
+        sandboxAvgMs: computeAverage(sandboxDurations),
+        sandboxP95Ms: computePercentile(sandboxDurations, 0.95),
+      },
+      llm: {
+        totalCalls: latencies.length,
+        statusBreakdown,
+        latencyAvgMs: computeAverage(latencies),
+        latencyP50Ms: computePercentile(latencies, 0.5),
+        latencyP95Ms: computePercentile(latencies, 0.95),
+      },
+      usage: {
+        totalInputTokens,
+        totalOutputTokens,
+        totalEstimatedCostUsd,
+        budget: {
+          ...budget,
+          totalBudgetUsedPct,
+        },
+        byLab,
+      },
+      taReview: buildTaReviewMetrics({
+        llmViolationReviewed,
+        llmViolationRejectedToPass,
+        llmPassReviewed,
+        llmPassOverriddenToViolation,
+      }),
+    };
   }
 }

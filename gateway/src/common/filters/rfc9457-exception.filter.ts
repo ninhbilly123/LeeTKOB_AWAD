@@ -16,7 +16,10 @@ const errors: Record<number, [string, string]> = {
 const internalDetail =
   'An unexpected error occurred while processing the submission. Please retry with the same Idempotency-Key.';
 
-function resolveRequestId(request: Request): string {
+function resolveRequestId(request: Request & { requestId?: string }): string {
+  if (typeof request.requestId === 'string' && request.requestId.trim().length > 0) {
+    return request.requestId.trim();
+  }
   const incoming = request.headers['x-request-id'];
   const candidate = Array.isArray(incoming) ? incoming[0] : incoming;
   if (typeof candidate === 'string') {

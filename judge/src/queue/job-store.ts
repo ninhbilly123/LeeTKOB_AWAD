@@ -26,6 +26,12 @@ export interface PgPoolLike {
   end(): Promise<void>;
 }
 
+export interface LlmUsageSummary {
+  labCalls: number;
+  labCostMicros: number;
+  totalCostMicros: number;
+}
+
 export interface WorkerJobStore {
   claimNextJob(workerId: string, stage: SubmissionJobStage): Promise<SubmissionJob | null>;
   renewJobLease?(jobId: string, workerId: string): Promise<boolean>;
@@ -40,6 +46,7 @@ export interface WorkerJobStore {
   ): Promise<'RETRYING' | 'FAILED'>;
   requeueStaleJobs(staleAfterSeconds: number): Promise<number>;
   countLabModelCalls(labId: string): Promise<number>;
+  getLlmUsageSummary?(labId: string): Promise<LlmUsageSummary>;
   ping?(): Promise<boolean>;
   startListening(onNotify: () => void): Promise<void>;
   close(): Promise<void>;
@@ -725,6 +732,27 @@ export class PostgresJobStore implements WorkerJobStore {
     );
     return Number(res.rows[0]?.total ?? 0);
   }
+
+  async getLlmUsageSummary(labId: string): Promise<LlmUsageSummary> {
+    const res = await this.pool.query<{
+      lab_calls: string | number;
+      lab_cost_micros: string | number;
+      total_cost_micros: string | number;
+    }>(
+      `SELECT
+         COUNT(*) FILTER (WHERE lab_id = $1)::int AS lab_calls,
+         COALESCE(SUM(estimated_cost_micros) FILTER (WHERE lab_id = $1), 0)::bigint AS lab_cost_micros,
+         COALESCE(SUM(estimated_cost_micros), 0)::bigint AS total_cost_micros
+       FROM model_call_logs`,
+      [labId],
+    );
+    const row = res.rows[0];
+    return {
+      labCalls: Number(row?.lab_calls ?? 0),
+      labCostMicros: Number(row?.lab_cost_micros ?? 0),
+      totalCostMicros: Number(row?.total_cost_micros ?? 0),
+    };
+  }
 }
 
 export interface InMemorySubmissionState {
@@ -1008,6 +1036,25 @@ export class InMemoryJobStore implements WorkerJobStore {
       }
     }
     return total;
+  }
+
+  async getLlmUsageSummary(labId: string): Promise<LlmUsageSummary> {
+    let labCalls = 0;
+    let labCostMicros = 0;
+    let totalCostMicros = 0;
+    for (const [subId, logs] of this.callLogs.entries()) {
+      const sub = this.submissions.get(subId);
+      const isTargetLab = sub?.labId === labId;
+      for (const entry of logs.values()) {
+        const micros = usdToMicros(entry.estimatedCostUsd);
+        totalCostMicros += micros;
+        if (isTargetLab) {
+          labCalls += 1;
+          labCostMicros += micros;
+        }
+      }
+    }
+    return { labCalls, labCostMicros, totalCostMicros };
   }
 
   async startListening(onNotify: () => void): Promise<void> {

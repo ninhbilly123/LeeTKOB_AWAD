@@ -1,0 +1,182 @@
+.headerRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.autoRefreshToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.kpiGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.9rem;
+  margin-bottom: 1rem;
+}
+
+.kpiCard {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.kpiLabel {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.kpiValue {
+  font-size: 1.55rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.kpiSub {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.budgetCard {
+  margin-bottom: 1rem;
+}
+
+.budgetHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
+}
+
+.budgetProgress {
+  appearance: none;
+  border: 0 solid;
+  overflow: clip;
+  display: block;
+  inline-size: 100%;
+  block-size: 0.85rem;
+  --progress-bar-radius: 1e5px;
+  border-radius: var(--progress-bar-radius);
+  background: var(--bg-subtle);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.1);
+}
+
+.budgetProgress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.budgetProgress::-webkit-progress-value {
+  background: var(--progress-bar-fill, var(--brand-600));
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 0.3s;
+}
+
+.budgetProgress::-moz-progress-bar {
+  background: var(--progress-bar-fill, var(--brand-600));
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 0.3s;
+}
+
+.budgetOk {
+  --progress-bar-fill: var(--brand-600);
+}
+
+.budgetWarn {
+  --progress-bar-fill: var(--status-warn-border, #d97706);
+}
+
+.budgetExceeded {
+  --progress-bar-fill: var(--status-fail-border, #dc2626);
+}
+
+.alertBox {
+  border-radius: var(--radius-sm);
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  font-size: 0.9rem;
+}
+
+.alertWarn {
+  border: 1px solid var(--status-warn-border, #d97706);
+  background: var(--status-warn-bg, #fffbeb);
+  color: var(--status-warn-text, #92400e);
+}
+
+.alertFail {
+  border: 1px solid var(--status-fail-border);
+  background: var(--status-fail-bg);
+  color: var(--status-fail-text);
+}
+
+.twoCol {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.pillRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.5rem;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  font-size: 0.82rem;
+}
+
+.statusBadge {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.statusOk {
+  background: var(--status-pass-bg, #ecfdf5);
+  color: var(--status-pass-text, #065f46);
+  border: 1px solid var(--status-pass-border, #6ee7b7);
+}
+
+.statusWarning {
+  background: var(--status-warn-bg, #fffbeb);
+  color: var(--status-warn-text, #92400e);
+  border: 1px solid var(--status-warn-border, #f59e0b);
+}
+
+.statusExceeded {
+  background: var(--status-fail-bg);
+  color: var(--status-fail-text);
+  border: 1px solid var(--status-fail-border);
+}

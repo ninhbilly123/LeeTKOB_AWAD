@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import sys
 import threading
+import time
+import uuid
+from datetime import UTC, datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -22,6 +26,16 @@ from src.semantic_checker import check_submission, is_model_off
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8000
 MAX_REQUEST_BYTES = 1_048_576  # 1 MiB safety cap for internal check requests
+_REQUEST_ID_RE = re.compile(r"^[\w.:-]{1,128}$")
+
+
+def resolve_request_id(raw: str | None) -> str:
+    """Return sanitized incoming X-Request-Id or generate a fresh UUID."""
+    if raw is not None:
+        trimmed = raw.strip()
+        if _REQUEST_ID_RE.match(trimmed):
+            return trimmed
+    return str(uuid.uuid4())
 
 
 class CheckerRequestError(ValueError):
@@ -130,27 +144,38 @@ class CheckerRequestHandler(BaseHTTPRequestHandler):
         # Emit concise single-line structured logs without ever logging prompts or secrets.
         sys.stderr.write(f"[checker-http] {self.address_string()} - {format % args}\n")
 
-    def _send_json(self, status: HTTPStatus, body: dict[str, Any]) -> None:
+    def _send_json(
+        self,
+        status: HTTPStatus,
+        body: dict[str, Any],
+        *,
+        request_id: str | None = None,
+    ) -> None:
         encoded = json.dumps(body, ensure_ascii=False).encode("utf-8")
         self.send_response(int(status))
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(encoded)))
+        if request_id:
+            self.send_header("X-Request-Id", request_id)
         self.end_headers()
         self.wfile.write(encoded)
 
     def do_GET(self) -> None:  # noqa: N802
+        request_id = resolve_request_id(self.headers.get("X-Request-Id"))
         if self.path == "/health":
             off = is_model_off() if self.server.model_off is None else self.server.model_off
             self._send_json(
                 HTTPStatus.OK,
                 {"status": "ok", "service": "checker", "modelOff": off},
+                request_id=request_id,
             )
             return
-        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not Found"})
+        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not Found"}, request_id=request_id)
 
     def do_POST(self) -> None:  # noqa: N802
+        request_id = resolve_request_id(self.headers.get("X-Request-Id"))
         if self.path != "/check":
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not Found"})
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not Found"}, request_id=request_id)
             return
 
         content_length_raw = self.headers.get("Content-Length", "")
@@ -160,6 +185,7 @@ class CheckerRequestHandler(BaseHTTPRequestHandler):
             self._send_json(
                 HTTPStatus.BAD_REQUEST,
                 {"error": "Missing or invalid Content-Length header."},
+                request_id=request_id,
             )
             return
 
@@ -167,6 +193,7 @@ class CheckerRequestHandler(BaseHTTPRequestHandler):
             self._send_json(
                 HTTPStatus.BAD_REQUEST,
                 {"error": f"Request body size must be between 1 and {MAX_REQUEST_BYTES} bytes."},
+                request_id=request_id,
             )
             return
 
@@ -177,15 +204,17 @@ class CheckerRequestHandler(BaseHTTPRequestHandler):
             self._send_json(
                 HTTPStatus.BAD_REQUEST,
                 {"error": f"Invalid JSON payload: {exc}"},
+                request_id=request_id,
             )
             return
 
         try:
             req = parse_check_request(parsed_json)
         except CheckerRequestError as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)}, request_id=request_id)
             return
 
+        started = time.monotonic()
         try:
             off = is_model_off() if self.server.model_off is None else self.server.model_off
             active_transport = (
@@ -209,14 +238,51 @@ class CheckerRequestHandler(BaseHTTPRequestHandler):
             )
         except Exception as exc:
             sys.stderr.write(
-                f"[checker-http] Unhandled error in POST /check: {type(exc).__name__}\n"
+                json.dumps(
+                    {
+                        "ts": datetime.now(UTC).isoformat(),
+                        "level": "error",
+                        "service": "checker",
+                        "event": "check_error",
+                        "requestId": request_id,
+                        "submissionId": req["submission_id"],
+                        "errorType": type(exc).__name__,
+                    }
+                )
+                + "\n"
             )
             self._send_json(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
                 {"error": "Internal checker error."},
+                request_id=request_id,
             )
             return
-        self._send_json(HTTPStatus.OK, dict(result))
+
+        call_logs = result.get("callLogs", [])
+        sys.stderr.write(
+            json.dumps(
+                {
+                    "ts": datetime.now(UTC).isoformat(),
+                    "level": "info",
+                    "service": "checker",
+                    "event": "check_completed",
+                    "requestId": request_id,
+                    "submissionId": req["submission_id"],
+                    "model": result.get("model"),
+                    "calls": len(call_logs),
+                    "inputTokens": sum(int(c.get("inputTokens", 0)) for c in call_logs),
+                    "outputTokens": sum(int(c.get("outputTokens", 0)) for c in call_logs),
+                    "estimatedCostUsd": round(
+                        sum(float(c.get("estimatedCostUsd", 0.0)) for c in call_logs), 8
+                    ),
+                    "latencyMs": int((time.monotonic() - started) * 1000),
+                    "costCapExceeded": bool(req["cost_cap_exceeded"]),
+                    "modelOff": bool(off),
+                }
+            )
+            + "\n"
+        )
+        self._send_json(HTTPStatus.OK, dict(result), request_id=request_id)
 
 
 def create_server(
