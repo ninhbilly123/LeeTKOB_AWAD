@@ -35,10 +35,14 @@ services:
 
   checker:
     environment:
-      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env for real semantic checking}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite-preview}
+      LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?Set ANTHROPIC_API_KEY in .env for real semantic checking}
+      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-https://api.mwapi.dev}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-4-5-20251001}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
       MODEL_OFF: ${MODEL_OFF:-0}
-      CHECKER_MIN_INTERVAL_MS: ${CHECKER_MIN_INTERVAL_MS:-3000}
+      CHECKER_MIN_INTERVAL_MS: ${CHECKER_MIN_INTERVAL_MS:-300}
     logging: *json-logging
 
   docker-proxy:

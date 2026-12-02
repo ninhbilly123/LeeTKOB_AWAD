@@ -83,12 +83,14 @@ DATABASE_NAME=leetkob
 DATABASE_PORT=5432
 DB_POOL_MAX=15
 
-# CHỈ container checker nhận GEMINI_API_KEY (judge-worker tự từ chối khởi động nếu thấy biến này)
-GEMINI_API_KEY=<dan-api-key-gemini-cua-ban>
-GEMINI_MODEL=gemini-3.1-flash-lite-preview
+# CHỈ container checker nhận LLM API key (judge-worker tự từ chối khởi động nếu thấy biến này)
+LLM_PROVIDER=anthropic
+ANTHROPIC_API_KEY=<dan-api-key-claude-cua-ban>
+ANTHROPIC_BASE_URL=https://api.mwapi.dev
+ANTHROPIC_MODEL=claude-haiku-4-5-20251001
 MODEL_OFF=0
 CHECKER_PORT=8000
-CHECKER_MIN_INTERVAL_MS=3000
+CHECKER_MIN_INTERVAL_MS=300
 
 SANDBOX_MODE=docker
 SANDBOX_IMAGE=leetkob-cpp-sandbox:pa3
@@ -137,9 +139,9 @@ curl -sf "${PUBLIC_URL}/api/health"
 # 2. Xác nhận các cổng nội bộ KHÔNG bị hở ra ngoài (phải timeout / refused)
 # Kiểm tra nhanh: curl --max-time 3 http://<VM-IP>:3000/health -> PHẢI lỗi kết nối!
 
-# 3. Kiểm tra bảo mật: judge-worker không có GEMINI_API_KEY
+# 3. Kiểm tra bảo mật: judge-worker không có ANTHROPIC_API_KEY / GEMINI_API_KEY / LLM_API_KEY
 # (Chạy trên VM):
-docker compose -f docker-compose.yml -f docker-compose.prod.yml exec judge-worker env | grep -i GEMINI || echo "OK: no GEMINI key in judge-worker"
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec judge-worker env | grep -iE 'ANTHROPIC|GEMINI|LLM_API_KEY' || echo "OK: no LLM key in judge-worker"
 
 # 4. Chạy bộ kiểm thử E2E PA#3/PA#4 đầu-cuối nhắm thẳng vào URL công khai
 # (gồm: TA tạo lab sort-merge, SV nộp compliant/violation/injection, cross-class TA 403, Publish 409/200)

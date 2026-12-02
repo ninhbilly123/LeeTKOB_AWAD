@@ -10,11 +10,11 @@ from datetime import UTC, datetime
 from src.guardrails import make_unsure_findings, validate_and_map_llm_output
 from src.hard_rules import check_hard_rule
 from src.llm_client import (
-    DEFAULT_GEMINI_MODEL,
     DEFAULT_TIMEOUT_SECONDS,
-    GeminiHttpTransport,
     LlmTransport,
+    create_default_transport,
     estimate_cost_usd,
+    resolve_default_model,
 )
 from src.models import (
     CallStatus,
@@ -60,7 +60,7 @@ def check_submission(
 ) -> CheckerResult:
     """Run hard rules first, then evaluate semantic constraints via the LLM."""
     checked_at = datetime.now(UTC).isoformat()
-    resolved_model = model or os.environ.get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL
+    resolved_model = model or resolve_default_model()
     off = is_model_off() if model_off is None else model_off
 
     findings_by_id: dict[str, ConstraintFinding] = {}
@@ -118,7 +118,7 @@ def check_submission(
 
     sanitized = sanitize_cpp_source(source_code, student_identifiers=student_identifiers)
     prompt = build_semantic_prompt(statement, semantic_constraints, sanitized)
-    active_transport = transport if transport is not None else GeminiHttpTransport()
+    active_transport = transport if transport is not None else create_default_transport()
 
     call_logs: list[ModelCallLog] = []
     semantic_findings: list[ConstraintFinding] = []
@@ -179,7 +179,14 @@ def check_submission(
             err_msg = str(exc)
             err_summary = (
                 err_msg.split(":", 1)[0]
-                if err_msg.startswith(("Gemini HTTP ", "Gemini network error"))
+                if err_msg.startswith(
+                    (
+                        "Anthropic HTTP ",
+                        "Anthropic network error",
+                        "Gemini HTTP ",
+                        "Gemini network error",
+                    )
+                )
                 else type(exc).__name__
             )
             semantic_findings = make_unsure_findings(

@@ -112,10 +112,10 @@ npm run format:check
 
 ## 5. Security & Spending Policy
 
-- **Secrets:** Credentials belong in environment variables. `.env.example` contains variable names with empty values. The Gitleaks history scan and its limits are recorded in [docs/evidence/secret-scan.md](docs/evidence/secret-scan.md); a scan does not prove the absence of every possible credential. `GEMINI_API_KEY` is scoped strictly to the internal `checker` service and is never exposed to the browser, `judge-worker`, or C++ sandbox containers.
-- **Current plan:** **Gemini API free tier** (Google AI Studio, project LeeTKOB; see [docs/evidence/free-tier.md](docs/evidence/free-tier.md)). Offline test suites (`npm run test`) use fake transports and make zero real model calls (`$0.00`).
-- **Model and measured PA#3 cost:** `gemini-3.1-flash-lite` (invoked via `gemini-3.1-flash-lite-preview` against host **`generativelanguage.googleapis.com`**). Actual spend on Free tier is **$0.00**; estimated paid-tier equivalent measured from the committed real dev-set run is **`~$0.011 USD` per 80-submission lab** (full arithmetic in Section 7 below and [AI-LOG.md](AI-LOG.md)).
-- **Cost controls:** Application-level per-lab call cap (`MAX_LLM_CALLS_PER_LAB`), per-call timeout (`DEFAULT_TIMEOUT_SECONDS = 30.0`, `CHECKER_TIMEOUT_MS`), and request pacing (`CHECKER_MIN_INTERVAL_MS`, default `3000` ms) safely route excess/timed-out checks to `unsure`, alongside provider Free-tier quotas. No paid billing account or configured provider monetary cap is claimed; any future switch to paid usage requires setting a deliberate spending control first. See [Gemini billing](https://ai.google.dev/gemini-api/docs/billing).
+- **Secrets:** Credentials belong in environment variables. `.env.example` contains variable names with empty values. The Gitleaks history scan and its limits are recorded in [docs/evidence/secret-scan.md](docs/evidence/secret-scan.md); a scan does not prove the absence of every possible credential. LLM API keys (`ANTHROPIC_API_KEY`, `LLM_API_KEY`, `GEMINI_API_KEY`) are scoped strictly to the internal `checker` service and are never exposed to the browser, `judge-worker`, or C++ sandbox containers.
+- **Current plan:** **Prepaid `$100` Claude API 30-day plan** (`$100 API Claude 30D - BHF`, Anthropic Messages API proxy at **`https://api.mwapi.dev`**; hard prepaid `$100` spending limit with zero overage billing). Offline test suites (`npm run test`) use fake transports and make zero real model calls (`$0.00`). Legacy `GeminiHttpTransport` (`GEMINI_API_KEY` / `generativelanguage.googleapis.com`) remains supported as a fallback provider.
+- **Model and measured PA#4 cost:** `claude-haiku-4-5-20251001` via **`api.mwapi.dev`** (list-rate estimate `$1.00 / 1M` input tokens, `$5.00 / 1M` output tokens). Measured full eval (`leetkob-eval` `39/39` OK + `leetkob-eval-team` `12/12` OK = `51/51` calls): `69,468` input + `9,606` output tokens → **`$0.1175 USD` per full CI run** (`~$0.088` for dev set / `~$0.18` per 80-submission lab; historical PA#3 Gemini Free-tier baseline preserved in Section 7 and [AI-LOG.md](AI-LOG.md)).
+- **Cost controls:** Hard prepaid `$100` / 30-day provider cap, application-level per-lab call cap (`MAX_LLM_CALLS_PER_LAB`), per-call timeout (`DEFAULT_TIMEOUT_SECONDS = 30.0`, `CHECKER_TIMEOUT_MS`), and request pacing (`CHECKER_MIN_INTERVAL_MS`, default `300` ms for Anthropic / `3000` ms for Gemini) safely route excess/timed-out checks to `unsure`.
 
 ## 6. Runtime & Security Architecture (PA#3)
 
@@ -129,8 +129,8 @@ npm run format:check
 
 The Python constraint checker reads `problems/<id>/statement.md`, `problems/<id>/constraints.json`, and `solutions/<id>/*.cpp` without reading labels or requiring per-problem settings.
 
-- **Held-out outbound model host:** `generativelanguage.googleapis.com` (`https://generativelanguage.googleapis.com/v1beta`, invoked via Python `urllib.request.urlopen`, which honors `HTTPS_PROXY` / `HTTP_PROXY` inside restricted marking containers).
-- **Rate-limit & pacing controls:** `GeminiHttpTransport` defaults to `CHECKER_MIN_INTERVAL_MS=3000` (`3.0s` spacing across calls in a CLI run), `DEFAULT_TIMEOUT_SECONDS=30.0`, and retries transient `HTTP 429`/`502`/`503`/`504` up to 3 times honoring both `Retry-After` headers and Gemini JSON `retryDelay` hints. Pass `marking.env` externally (never commit `marking.env` to git or include it in submission ZIPs).
+- **Held-out outbound model host:** `api.mwapi.dev` (`https://api.mwapi.dev/v1/messages`, Anthropic Messages API for `claude-haiku-4-5-20251001`, invoked via Python `urllib.request.urlopen`, which honors `HTTPS_PROXY` / `HTTP_PROXY` inside restricted marking containers; fallback `generativelanguage.googleapis.com` remains supported when `GEMINI_API_KEY` is supplied).
+- **Rate-limit & pacing controls:** `AnthropicHttpTransport` defaults to `CHECKER_MIN_INTERVAL_MS=300` (`GeminiHttpTransport` defaults to `3000` ms), `DEFAULT_TIMEOUT_SECONDS=30.0`, and retries transient `HTTP 429`/`502`/`503`/`504`/`529` up to 4 times honoring `Retry-After` and JSON `retryDelay` hints. Pass `marking.env` externally (never commit `marking.env` to git or include it in submission ZIPs).
 
 ### Run locally (from `checker/`)
 
@@ -138,8 +138,13 @@ The Python constraint checker reads `problems/<id>/statement.md`, `problems/<id>
 # Offline mode (hard rules only, semantic constraints become "unsure")
 MODEL_OFF=1 python3 -m src --data ../leetkob-eval --output ../predictions-model-off.jsonl
 
-# Real Gemini API mode (requires GEMINI_API_KEY in backend environment)
-GEMINI_API_KEY="$GEMINI_API_KEY" python3 -m src --data ../leetkob-eval --output ../predictions.jsonl --call-log ../call-log.jsonl
+# Real Claude API mode (primary — requires ANTHROPIC_API_KEY & ANTHROPIC_BASE_URL in backend env)
+ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" ANTHROPIC_BASE_URL="https://api.mwapi.dev" \
+  python3 -m src --data ../leetkob-eval --output ../predictions.jsonl --call-log ../call-log.jsonl
+
+# Optional Gemini fallback mode (requires GEMINI_API_KEY)
+LLM_PROVIDER=gemini GEMINI_API_KEY="$GEMINI_API_KEY" \
+  python3 -m src --data ../leetkob-eval --output ../predictions.jsonl --call-log ../call-log.jsonl
 ```
 
 ### Build and run with Docker (`MODEL_OFF=1`, offline)

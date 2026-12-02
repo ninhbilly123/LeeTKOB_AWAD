@@ -32,7 +32,7 @@ check_var() {
 check_var "JWT_SECRET"
 check_var "DATABASE_PASSWORD"
 check_var "CORS_ORIGINS"
-check_var "GEMINI_API_KEY"
+check_var "ANTHROPIC_API_KEY"
 if [[ "${DEPLOY_MODE}" == "https" ]]; then
   check_var "PUBLIC_DOMAIN"
 fi
