@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MockApiClient } from './api/mock-client';
 import { BANNED_STD_SORT_CPP, CLEAN_MERGE_SORT_CPP } from './api/mock-seed';
@@ -94,6 +94,8 @@ describe('LeeTKOB Frontend PA#3 Flows', () => {
       target: { value: 'Quick Sort — Phân hoạch Hoare' },
     });
 
+    const createLabSpy = vi.spyOn(client, 'createLab');
+
     // Step 1 -> Step 2 -> Step 3 -> Step 4
     fireEvent.click(screen.getByRole('button', { name: /Tiếp theo/i }));
     expect(screen.getByRole('heading', { name: /Bước 2: Bộ Test Case/i })).toBeTruthy();
@@ -101,14 +103,57 @@ describe('LeeTKOB Frontend PA#3 Flows', () => {
     fireEvent.click(screen.getByRole('button', { name: /Tiếp theo/i }));
     expect(screen.getByText(/Thông báo minh bạch phía Sinh viên \(FAQ-06\)/i)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: /Tiếp theo/i }));
+    const step3NextButton = screen.getByRole('button', { name: /Tiếp theo/i });
+    fireEvent.click(step3NextButton);
     expect(screen.getByDisplayValue(/64 KB \(C\+\+17 g\+\+ -O2\)/i)).toBeTruthy();
+    expect(createLabSpy).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: /Tạo bài Lab/i }));
+    const step4SubmitButton = screen.getByRole('button', { name: /Tạo bài Lab/i });
+    // Regression: Step 3 "Tiếp theo" and Step 4 "Tạo bài Lab" must use distinct DOM nodes
+    // so browsers do not fire form submit when mutating type="button" -> type="submit" during click.
+    expect(step4SubmitButton).not.toBe(step3NextButton);
+
+    fireEvent.click(step4SubmitButton);
 
     await waitFor(() => {
       expect(screen.getByText(/Quick Sort — Phân hoạch Hoare/i)).toBeTruthy();
     });
+    expect(createLabSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('advances instead of prematurely submitting if form submit fires before Step 4', async () => {
+    const client = new MockApiClient({ judgeStepDelayMs: 0 });
+    const createLabSpy = vi.spyOn(client, 'createLab');
+    const ta1Session = await loginAs(client, 'ta1@leetkob.edu.vn');
+
+    render(
+      <App
+        apiClient={client}
+        initialPath="/ta/classes/cls_1/labs/new"
+        initialSession={ta1Session}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Tạo bài Lab mới/i })).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByLabelText(/Tiêu đề bài Lab/i), {
+      target: { value: 'Enter Key Guard Lab' },
+    });
+
+    // Advance to Step 3 (index 2)
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp theo/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp theo/i }));
+    expect(screen.getByText(/Thông báo minh bạch phía Sinh viên \(FAQ-06\)/i)).toBeTruthy();
+
+    // Simulate browser form submit on Step 3 (e.g., pressing Enter inside an input)
+    const form = screen.getByRole('button', { name: /Tiếp theo/i }).closest('form');
+    expect(form).not.toBeNull();
+    fireEvent.submit(form!);
+
+    expect(screen.getByDisplayValue(/64 KB \(C\+\+17 g\+\+ -O2\)/i)).toBeTruthy();
+    expect(createLabSpy).not.toHaveBeenCalled();
   });
 
   it('enforces FAQ-02 & FAQ-08 student privacy boundary and supports Idempotency-Key retry', async () => {
