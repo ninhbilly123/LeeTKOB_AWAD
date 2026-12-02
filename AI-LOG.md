@@ -1133,3 +1133,20 @@ Team Members:
   - Updated `docs/task/pa4-team-tasks.md` to record Task N2 handover to Khoa with links to `docker-compose.prod.yml` and `deploy/README.md`.
 - **Rejected**: Exposing `gateway:3000` directly to the internet, enabling gzip compression on SSE routes (buffers realtime frames), using `:latest` for Caddy, or baking any real credentials into config files.
 - **Validation**: Validated `docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile https config` with dummy env values, validated `deploy/Caddyfile` via `caddy:2.8.4-alpine` `caddy validate`, checked bash syntax & markdown links, and ran offline quality gates.
+
+---
+
+## 2026-12-02 — Harden Gemini HTTP Transient Retry, `retryDelay` Parsing & Diagnostics (`feat/pa4-five-guardrails`)
+
+- **Tool**: Antigravity.
+- **Asked for**: Diagnose and fix the PR #57 `Eval Gate` failure (`run 46779303415`: `7/39 OK`, `PROVIDER_ERROR:32`, `45.9%` recall, `37.3%` unsure on `leetkob-eval`), verify locally, update `AI-LOG.md`, and push to re-run CI.
+- **Kept**: Byte-identical `leetkob-eval/` and `leetkob-eval-team/`, all 5 PA#4 guardrails in `checker/src/guardrails.py` & `checker/src/semantic_checker.py` untouched in strictness, zero real API calls in unit tests, and zero secrets/headers exposed in error messages.
+- **Changed**:
+  - `checker/src/llm_client.py`: Increased `DEFAULT_MAX_TRANSIENT_RETRIES` from `2` to `4` with capped exponential backoff (`min(20s, 2 * 2^attempt)` = `2s, 4s, 8s, 16s`) bounded by the per-call `deadline`; extended `_parse_retry_after_seconds` to parse Google Gemini JSON error `error.details[].retryDelay` and `"retry in Xs"` text (reading up to 8 KiB before truncating `detail` to 300 chars) alongside HTTP `Retry-After` headers; added bounded retry for transient non-timeout network drops (`URLError`, `http.client.HTTPException`, `ConnectionError`) while keeping `TimeoutError` fail-fast.
+  - `checker/src/semantic_checker.py` & `checker/src/cli.py`: Surfaced concise secret-free HTTP/network error prefixes (`Gemini HTTP <code>` / `Gemini network error`) in `PROVIDER_ERROR` findings and emitted non-`OK` call status warnings to `stderr` in CLI runs for CI diagnosability.
+  - `checker/tests/test_checker_hardening.py`: Added offline unit tests covering Google JSON `retryDelay` parsing, 3-attempt HTTP `503` burst recovery, `RemoteDisconnected` retry vs `TimeoutError` fail-fast, and secret-free `PROVIDER_ERROR` reason summaries.
+- **Rejected**: Disabling or weakening any of the 5 guardrails, increasing `eval.mjs` failure thresholds, or retrying `TimeoutError` past the Guardrail 3 wall-clock budget.
+- **Validation**:
+  - Ran all four canonical offline quality gates (`PYTHON=.venv/bin/python npm run lint`, `format:check`, `typecheck`, `test`): all passed (Gateway `24/24` suites / `140` tests, Web `11/11` files / `38` tests, Judge `7/7` suites / `27` tests, Checker `54/54` tests).
+  - Ran `MODEL_OFF=1` CLI on `leetkob-eval-team` scored by `eval.mjs`: `0` wrongful, `3/3` ban-list violations caught, `exit 1`.
+  - Ran live real-model `leetkob-eval` (`MODEL_OFF=0`, `--timeout 60 --delay-ms 5000`): **`39/39 OK`**, **`0` wrongful**, **`100.0% (37/37)` recall**, **`0.0% (0/102)` unsure** (`PASS`), `32,846` in / `4,791` out tokens (`$0.005201` paid-tier est. / `$0.00` free tier).
