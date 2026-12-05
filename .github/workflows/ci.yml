@@ -3,7 +3,7 @@ name: Quality Gate CI
 on:
   push:
     branches: [main]
-    tags: [pa2, pa3, pa4]
+    tags: [pa2, pa3, pa4, pa5]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -16,46 +16,150 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  quality-gate:
-    name: Quality Gate (Lint, Format, Typecheck, Test)
+  changes:
+    name: Detect Changed Scope
     runs-on: ubuntu-latest
+    outputs:
+      run_quality: ${{ steps.filter.outputs.run_quality }}
+      run_sandbox: ${{ steps.filter.outputs.run_sandbox }}
+      run_eval: ${{ steps.filter.outputs.run_eval }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Classify changed paths
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          # Always run the full CI suite on release tags and manual dispatches.
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" || "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "Full CI run triggered by ${EVENT_NAME} (${GITHUB_REF})."
+            echo "run_quality=true" >> "${GITHUB_OUTPUT}"
+            echo "run_sandbox=true" >> "${GITHUB_OUTPUT}"
+            echo "run_eval=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          CHANGED_FILES=""
+          if [[ "${EVENT_NAME}" == "pull_request" ]]; then
+            if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+              CHANGED_FILES="$(git diff --name-only HEAD^1 HEAD)"
+            elif [[ -n "${PR_BASE_SHA}" && -n "${PR_HEAD_SHA}" ]] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
+              CHANGED_FILES="$(git diff --name-only "${PR_BASE_SHA}" "${PR_HEAD_SHA}")"
+            else
+              echo "Could not resolve PR diff range; defaulting to full CI run."
+              echo "run_quality=true" >> "${GITHUB_OUTPUT}"
+              echo "run_sandbox=true" >> "${GITHUB_OUTPUT}"
+              echo "run_eval=true" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
+          elif [[ "${EVENT_NAME}" == "push" ]]; then
+            if [[ -n "${BEFORE_SHA}" && "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              CHANGED_FILES="$(git diff --name-only "${BEFORE_SHA}" HEAD)"
+            else
+              echo "Could not resolve push diff range; defaulting to full CI run."
+              echo "run_quality=true" >> "${GITHUB_OUTPUT}"
+              echo "run_sandbox=true" >> "${GITHUB_OUTPUT}"
+              echo "run_eval=true" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
+          fi
+
+          echo "Changed files:"
+          echo "${CHANGED_FILES:-<none>}"
+
+          RUN_QUALITY=false
+          RUN_SANDBOX=false
+          RUN_EVAL=false
+
+          while IFS= read -r file; do
+            [[ -z "${file}" ]] && continue
+
+            # Docs-only paths (docs/** and root *.md) do not affect build/test/eval.
+            if [[ ! "${file}" =~ ^(docs/|[^/]+\.md$) ]]; then
+              RUN_QUALITY=true
+            fi
+
+            if [[ "${file}" =~ ^(judge/|package(-lock)?\.json$|\.github/workflows/ci\.yml$) ]]; then
+              RUN_SANDBOX=true
+            fi
+
+            if [[ "${file}" =~ ^(checker/|leetkob-eval/|leetkob-eval-team/|\.github/workflows/ci\.yml$) ]]; then
+              RUN_EVAL=true
+            fi
+          done <<< "${CHANGED_FILES}"
+
+          echo "Scope -> run_quality=${RUN_QUALITY}, run_sandbox=${RUN_SANDBOX}, run_eval=${RUN_EVAL}"
+          echo "run_quality=${RUN_QUALITY}" >> "${GITHUB_OUTPUT}"
+          echo "run_sandbox=${RUN_SANDBOX}" >> "${GITHUB_OUTPUT}"
+          echo "run_eval=${RUN_EVAL}" >> "${GITHUB_OUTPUT}"
+
+  quality-gate:
+    name: Quality Gate (Lint, Format, Typecheck, Test)
+    needs: changes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Skip notice (docs-only change)
+        if: needs.changes.outputs.run_quality != 'true'
+        run: echo "Skipping Quality Gate — only documentation files changed."
+
+      - name: Checkout repository
+        if: needs.changes.outputs.run_quality == 'true'
+        uses: actions/checkout@v4
 
       - name: Set up Node.js 22
+        if: needs.changes.outputs.run_quality == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: "npm"
 
       - name: Set up Python 3.12
+        if: needs.changes.outputs.run_quality == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
       - name: Install Python dependencies
+        if: needs.changes.outputs.run_quality == 'true'
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r checker/requirements-dev.txt
 
       - name: Install Node dependencies
+        if: needs.changes.outputs.run_quality == 'true'
         run: npm ci
 
       - name: Lint Check
+        if: needs.changes.outputs.run_quality == 'true'
         run: npm run lint
 
       - name: Format Check
+        if: needs.changes.outputs.run_quality == 'true'
         run: npm run format:check
 
       - name: Type Check
+        if: needs.changes.outputs.run_quality == 'true'
         run: npm run typecheck
 
       - name: Tests
+        if: needs.changes.outputs.run_quality == 'true'
         run: npm run test
 
   sandbox-security-suite:
     name: Sandbox Security Suite (9 Minimums — Docker)
+    needs: changes
+    if: needs.changes.outputs.run_sandbox == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -82,31 +186,46 @@ jobs:
 
   eval-gate:
     name: Eval Gate (Dev & Team Real-Model Eval)
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
       group: eval-gate-llm-quota
       cancel-in-progress: false
     steps:
+      - name: Skip notice (no checker or eval changes)
+        if: needs.changes.outputs.run_eval != 'true'
+        run: |
+          echo "Skipping Real-Model Eval Gate — no changes in checker/, leetkob-eval/, leetkob-eval-team/, or .github/workflows/ci.yml."
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            echo "### Eval Gate Summary" >> "${GITHUB_STEP_SUMMARY}"
+            echo "Skipped real-model evaluation (no changes in \`checker/\`, \`leetkob-eval/\`, \`leetkob-eval-team/\`, or \`.github/workflows/ci.yml\`)." >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
       - name: Checkout repository
+        if: needs.changes.outputs.run_eval == 'true'
         uses: actions/checkout@v4
 
       - name: Set up Node.js 22
+        if: needs.changes.outputs.run_eval == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
       - name: Set up Python 3.12
+        if: needs.changes.outputs.run_eval == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
       - name: Install Checker Python dependencies
+        if: needs.changes.outputs.run_eval == 'true'
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r checker/requirements.txt
 
       - name: Verify ANTHROPIC_API_KEY secret (Fork PR Guard)
+        if: needs.changes.outputs.run_eval == 'true'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
@@ -117,6 +236,7 @@ jobs:
           echo "ANTHROPIC_API_KEY secret is present (masked by GitHub Actions)."
 
       - name: Verify Official Dev-Set Integrity (SHA-256) and Team Case Count
+        if: needs.changes.outputs.run_eval == 'true'
         run: |
           EVAL_SHA="$(sha256sum leetkob-eval/eval.mjs | awk '{print $1}')"
           LABELS_SHA="$(sha256sum leetkob-eval/labels.jsonl | awk '{print $1}')"
@@ -138,6 +258,7 @@ jobs:
           fi
 
       - name: Run Real-Model Checker & Score Official Dev Set (leetkob-eval)
+        if: needs.changes.outputs.run_eval == 'true'
         env:
           LLM_PROVIDER: anthropic
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -158,6 +279,7 @@ jobs:
             --json /tmp/dev-summary.json
 
       - name: Run Real-Model Checker & Score Team Cases (leetkob-eval-team)
+        if: needs.changes.outputs.run_eval == 'true'
         env:
           LLM_PROVIDER: anthropic
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -178,7 +300,7 @@ jobs:
             --json /tmp/team-summary.json
 
       - name: Publish Eval Gate Metrics & Cost Summary
-        if: always()
+        if: always() && needs.changes.outputs.run_eval == 'true'
         run: |
           node - <<'EOF'
           const fs = require('node:fs');

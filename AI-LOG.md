@@ -681,7 +681,6 @@ Team Members:
 - **Validation**:
   - Ran all four canonical root quality gates + Gateway e2e + all 3 TS workspace builds: `npm run lint` (PASSED), `npm run format:check` (PASSED), `npm run typecheck` (PASSED — TS + `mypy` 16 files), `npm run test` (**166/166 passed**: Gateway Jest 11 suites / 102 tests, Web Vitest 2 suites / 11 tests, Judge Jest 4 suites / 19 tests, Checker Pytest 34 tests), `npm run test:e2e --workspace=gateway` (1/1), and `npm run build` for `gateway`, `web`, and `judge` (all PASSED).
 
-
 ---
 
 ## 2026-11-29 — Connect Web Frontend to NestJS Gateway & Full-Stack Docker Compose (Phạm An Ninh)
@@ -751,7 +750,7 @@ Team Members:
 - **Changed**:
   - **Gateway & Judge Bug Fixes (`gateway/`, `judge/`):**
     - Scoped `lab_test_cases.id` with `lab.id` prefix in `PostgresPersistence.saveLab` (`tc_<labId>_<tcId>`) so two labs submitting `tc_1`/`tc_2` never overwrite each other on PostgreSQL.
-    - Added `gateway/src/labs/constraint-metadata.util.ts` to derive `check_type` (`HARD_RULE` | `LLM`) and `ban_patterns` directly from `constraint_text` (`Do not use/call ... \`...\``) on Postgres save (matching `checker/src/hard_rules.py` per Proposal §2.1) and canonicalize `'SEMANTIC_LLM' -> 'LLM'`.
+    - Added `gateway/src/labs/constraint-metadata.util.ts` to derive `check_type` (`HARD_RULE` | `LLM`) and `ban_patterns` directly from `constraint_text` (`Do not use/call ... \`...\``) on Postgres save (matching `checker/src/hard_rules.py`per Proposal §2.1) and canonicalize`'SEMANTIC_LLM' -> 'LLM'`.
     - Normalized case-insensitive `username` and `invite_code` lookups (`LOWER(username)` / `UPPER(invite_code)`).
     - Fixed `submission_jobs` lifecycle in both `gateway/src/persistence/postgres.store.ts` and `judge/src/queue/job-store.ts`: reset `attempts = 0` & `last_error = NULL` on `JUDGE -> CHECK` transition, and atomically mark `submissions.pipeline_status = 'JUDGE_ERROR'` when stale `JUDGE` jobs exhaust `max_attempts` in `requeueStaleJobs`.
     - Fixed `PostgresPersistence.recordCheckerResult` `ON CONFLICT` clause to preserve `review_status`/`is_sampled_pass` whenever `ta_decision IS NOT NULL`.
@@ -890,6 +889,7 @@ Team Members:
 - **Validation**:
   - **4 Offline Quality Gates + Builds:** `npm run lint` (PASSED), `npm run format:check` (PASSED), `npm run typecheck` (PASSED), `npm run test` (**223/223 passed**: Gateway 18 suites / 121 tests, Web 7 files / 29 tests, Judge 6 suites / 26 tests, Checker 47 tests), `npm run build` for `gateway` & `web` (PASSED).
   - **Live Docker Compose + Playwright + PostgreSQL (`http://127.0.0.1:8080`):** Verified end-to-end live flow on 2 published labs (`lab_b867e229` ACCEPTED: `student1` score updated `7 -> 10 / 10` with green banner & TA reason; `lab_458cf408` REJECTED: score kept `7 / 10`, `Bị bác (không thể mở lại — FAQ-14)` shown, no re-appeal button; `0` overflow; confirmed persisted `grade_appeals` & `SUBMIT_GRADE_APPEAL`/`RESOLVE_GRADE_APPEAL` rows in PostgreSQL).
+
 ## 2026-11-29 — Publish & TA Review Audit Log Metadata Snapshot (`feat/publish-audit-metadata`)
 
 - **Tool**: Antigravity (Contract First + Live PostgreSQL E2E verification).
@@ -992,7 +992,6 @@ Team Members:
   - **4 Offline Quality Gates + 3 Builds:** `npm run lint` (PASSED), `npm run format:check` (PASSED), `npm run typecheck` (PASSED), `npm run test` (**248/248 passed**: Gateway 23 suites / 136 tests, Web 11 files / 38 tests, Judge 7 suites / 27 tests, Checker 47 tests), `npm run build` for `gateway`, `web`, and `judge` (PASSED).
   - **Live Docker Compose + Nginx + PostgreSQL 16 + Playwright (`http://127.0.0.1:8080`, `MODEL_OFF=0`):** Verified `nginx -t` syntax OK; verified IDOR `403` on SSE and unbuffered SSE streaming via Nginx (`snapshot` `JUDGING` at `t = 114ms`, `update` `COMPLETED`/`AC` `2/2` + `done` at `t = 4044ms`, `0` leaked code/findings); verified real Chrome student submit opened a single `GET /api/submissions/.../events => [200] OK` stream with zero polling fallback requests and updated live to `AC (2/2)` (`AC T1 7ms`, `AC T2 8ms`).
 
-
 ---
 
 ## 2026-11-29 — PA#3 Submission Handover Documentation, Rubric Audit & Packaging (`docs/pa3-submission-handover`)
@@ -1002,7 +1001,7 @@ Team Members:
 - **Kept**: Byte-identical official dev set (`leetkob-eval/`), committed real-model evidence (`docs/evidence/pa3-real-run/`), team cases (`leetkob-eval-team/`), historical `PA2.md`, zero edits to application or test code, and local-only untracked files (`docs/remaining-gaps.md`, `docs/rubric/PA2_rubric.md`) excluded from git and submission ZIP.
 - **Changed**:
   - Created root `PA3.md` covering deployment status (honestly recording local Docker Compose only — no public URL hosted yet), all 5 seeded demo accounts (`admin`, `ta1`, `ta2`, `student1`, `student2`), Gemini API Free-tier cost controls & 80-submission arithmetic (`$0.00` actual / `~$0.011 USD` paid est.), `pa3` tag CI links (Quality Gate + 9-minimum Docker Sandbox Security Suite), Checker CLI + Docker `MODEL_OFF=1` commands, committed real-model dev-set run (`docs/evidence/pa3-real-run/`), `leetkob-eval-team/`, and honest backup-recording status.
-  - Replaced `SELF_ASSESSMENT_REPORT.md` with the 8-row PA#3 rubric self-assessment (**`95 / 100`** claimed: Criterion 1 honestly calibrated to `10/15` for local-only deployment without public URL/recording; Criteria 2–8 at `85/85` with concrete file/PR/commit/CI links) plus a clear *What we did not manage* section.
+  - Replaced `SELF_ASSESSMENT_REPORT.md` with the 8-row PA#3 rubric self-assessment (**`95 / 100`** claimed: Criterion 1 honestly calibrated to `10/15` for local-only deployment without public URL/recording; Criteria 2–8 at `85/85` with concrete file/PR/commit/CI links) plus a clear _What we did not manage_ section.
   - Synced outdated PA#2 placeholder wording in `README.md` Sections 3, 5, and 6 to reflect PA#3 runtime reality (`0001`–`0004` migrations, real Gemini checker, standalone judge worker, sandbox, SSE) and checked off completed PA#3 tasks in `docs/task/pa3-team-tasks.md`.
 - **Rejected**: Fabricating a public deployment URL or screen-recording link, inflating Criterion 1 to `15/15` without a live public URL (which risks an Honesty Adjustment penalty), or including untracked local-only notes/`node_modules`/`.env` in the submission archive.
 - **Validation**:
@@ -1062,6 +1061,7 @@ Team Members:
   - **`.gitignore`, `.env.example`, `README.md`:** Added `marking.env` / `marking.*.env` to `.gitignore`, added `CHECKER_MIN_INTERVAL_MS=` to `.env.example`, and documented `generativelanguage.googleapis.com`, `MAX_LLM_CALLS_PER_LAB`, `CHECKER_MIN_INTERVAL_MS`, and `429` backoff in `README.md`.
 - **Rejected**: Hardcoding `--delay-ms 4500` in CLI only (which would miss `docker run` invocations that only pass `--data`/`--output`), or bypassing Python's default proxy-aware `urllib.request.urlopen`.
 - **Validation**: `ruff format --check checker` (PASSED — 20 files), `ruff check checker` (PASSED), `mypy checker/src checker/tests` (PASSED — 20 files), `pytest checker` (**52/52 passed**).
+
 ## 2026-12-01 — Harden Five LLM Guardrails in Five Separate Commits + Mutation Checks (`K1`, `feat/pa4-five-guardrails`)
 
 - **Tool**: Antigravity.
@@ -1082,6 +1082,7 @@ Team Members:
     - Guardrail 3 (`Timeout` — disabled wall-clock deadline check): **FAILED** (`1 failed, 12 deselected`).
     - Guardrail 4 (`Cost cap` — disabled `if cost_cap_exceeded:`): **FAILED** (`1 failed, 12 deselected`).
     - Guardrail 5 (`No deduction` — disabled `_FORBIDDEN_MARK_KEYS` and extra-key checks): **FAILED** (`1 failed, 12 deselected`).
+
 ## 2026-12-01 — PA#4 Seeded `HMAC-SHA256` 10% Pass Sampling, Migration `0005` & Human Gate Contract Tests (`feat/pa4-seeded-pass-sample-and-human-gate`)
 
 - **Tool**: Antigravity (Contract First authoring, PostgreSQL expand-migrate-contract SQL migration, NestJS/Supertest contract testing, Docker Compose local PostgreSQL verification).
@@ -1091,11 +1092,10 @@ Team Members:
   - **Contract & Migration (`docs/contract/reviews-and-results.md`, `gateway/migrations/0005_add_lab_sample_seed.{up,down}.sql`, `gateway/src/persistence/migrations.ts`):** Documented seeded `HMAC-SHA256(sampleSeed, findingId)` sampling, added `labs.sample_seed` (`NOT NULL`, non-empty `CHECK`) with safe backfill, and updated `LATEST_MIGRATION_VERSION` to `0005_add_lab_sample_seed`.
   - **Uniform Seeded Sampling (`gateway/src/submissions/pass-sampling.ts`, `submissions.store.ts`, `postgres.store.ts`):** Extracted shared `computeSeededPassSampleUpdates` ranking unreviewed counting `AC` `pass` findings uniformly by `HMAC-SHA256(sampleSeed, findingId)` and toggling top `ceil(0.10 * total_pass)`, eliminating sequential first-submission bias.
   - **Tests (`gateway/test/pa4-human-gate.contract.spec.ts`, `gateway/test/database-hardening.spec.ts`):** Added 3 contract tests covering sequential 20-submission fixed-seed sampling (`pa4-fixed-seed-2026`), direct `POST /labs/:labId/publish` refusals (`409` TA pending, `403` student, `403` other-class TA), Guardrail 5 score isolation, pre-publish redaction, and `COST_CAP_EXCEEDED` TA surface; updated migration/rebalance assertions in `database-hardening.spec.ts`.
-- **Rejected**: Keeping incremental `ORDER BY RANDOM() LIMIT deficit` sampling (which always sampled the first `pass` submission 100% of the time and violated PA#4 Criterion 4 *"not the first ones"*).
+- **Rejected**: Keeping incremental `ORDER BY RANDOM() LIMIT deficit` sampling (which always sampled the first `pass` submission 100% of the time and violated PA#4 Criterion 4 _"not the first ones"_).
 - **Validation**:
   - **4 Offline Quality Gates:** `npm run lint` (PASSED), `npm run format:check` (PASSED), `npm run typecheck` (PASSED), `npm run test` (**PASSED**: Gateway 24/24 suites, Web 11/11 files / 38 tests, Judge 7/7 suites / 27 tests, Checker 47/47 tests).
   - **Local Docker Compose (`gateway-migrate` + `gateway`):** Verified `0005_add_lab_sample_seed.up.sql` applied cleanly (`Exited 0`) against local PostgreSQL 16 and `gateway` started cleanly.
-
 
 ---
 
@@ -1111,7 +1111,6 @@ Team Members:
   - Updated `PA4.md` Section 2 with exact required-check, fork-PR guard, and `CODEOWNERS` documentation.
 - **Rejected**: Using `pull_request_target` (secret exfiltration hazard on fork PRs), skipping `eval-gate` as green when `GEMINI_API_KEY` is empty, reading pre-committed `predictions.jsonl` inside CI, or using `--timeout 25` which caused Free-tier timeouts in prior Run 3 (`75.7%` recall).
 - **Validation**: Ran all 4 canonical offline quality gates (`npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run test`) locally plus YAML syntax validation; verified `Eval Gate (Dev & Team Real-Model Eval)` live on GitHub Actions PR before enabling it as a required status check on `main`.
-
 
 ---
 
@@ -1129,7 +1128,6 @@ Team Members:
   - Updated `PA4.md` Section 2 with all verified PR/commit/run links and exact live 1-CI-run cost, and updated `docs/task/pa4-team-tasks.md`.
 - **Rejected**: Silencing the single team-set timeout on PR #54 with `continue-on-error` or weakening `eval.mjs` thresholds; instead tuned Free-tier pacing cleanly (`--timeout 60 --delay-ms 5000`) and verified `51/51` OK calls across consecutive live runs.
 - **Validation**: Verified Ruleset `26341754` live via GitHub API, verified PR #55 `mergeStateStatus` transition `BLOCKED` (`7d6687c` / `46760817600`) → `CLEAN` (`e868aab` / `46761906962`), verified `0` broken local Markdown links in `PA4.md`, and ran `npm run lint` + `npm run format:check`.
-
 
 ---
 
@@ -1178,13 +1176,13 @@ Team Members:
 
 ---
 
-## 2026-12-02 — PA#4 Task D3: Quantified *Where We Stop It* Section (`docs/pa4-where-we-stop-it`)
+## 2026-12-02 — PA#4 Task D3: Quantified _Where We Stop It_ Section (`docs/pa4-where-we-stop-it`)
 
 - **Tool**: Antigravity (Synthesizing Topic 10 risk/cost analysis from observed PA#3/PA#4 dev & CI runs into `PA4.md`).
-- **Asked for**: Complete the *Where We Stop It* section of `PA4.md` (`pa4-team-tasks.md` Task `D3`, PA#4 Rubric Criterion 4) using the team's own observed metrics, explaining why the human gate sits on `Publish` rather than every verdict, and quantifying the cost of unsampled `90%` `pass` findings.
+- **Asked for**: Complete the _Where We Stop It_ section of `PA4.md` (`pa4-team-tasks.md` Task `D3`, PA#4 Rubric Criterion 4) using the team's own observed metrics, explaining why the human gate sits on `Publish` rather than every verdict, and quantifying the cost of unsampled `90%` `pass` findings.
 - **Kept**: Existing `PA4.md` sections (`N1` CI cost, 3 repeated dev runs, 5 guardrails, Red-Team placeholder) untouched, zero fabricated numbers, and `guide/` kept untracked/local-only.
 - **Changed**:
-  - Updated `PA4.md` Section 5 (*Where We Stop It*) with concrete 80-submission / 160-pair lab arithmetic, 4-layer error-detection pipeline, `POST /labs/:labId/publish` (`409`/`403`) rationale vs. synchronous blocking, and explicit expected missed-violation calculation (`90% × N_violating × (1 - recall)`) across our observed `75.7% – 97.3%` dev recall and `100%` CI recall (`46757668984`, `46761906962`).
+  - Updated `PA4.md` Section 5 (_Where We Stop It_) with concrete 80-submission / 160-pair lab arithmetic, 4-layer error-detection pipeline, `POST /labs/:labId/publish` (`409`/`403`) rationale vs. synchronous blocking, and explicit expected missed-violation calculation (`90% × N_violating × (1 - recall)`) across our observed `75.7% – 97.3%` dev recall and `100%` CI recall (`46757668984`, `46761906962`).
 - **Rejected**: Leaving qualitative-only bullets without quantifying unsampled `pass` risk or TA review time savings as required by Criterion 4 and Task `D3`.
 - **Validation**: Verified all cited numbers (`0 / 65` wrongful deductions, `$0.00695` CI cost, `44,730` input / `6,203–6,210` output tokens, `75.7% – 97.3%` dev recall, `26 / 102` timeout flips) directly against `PA4.md` Sections 2–3 and committed `docs/evidence/pa4-dev-runs/` artifacts.
 
@@ -1205,7 +1203,6 @@ Team Members:
   - **Run 3 (`d2579ed`):** `37 OK`, `1 TIMEOUT`, `1 PROVIDER_ERROR` (`HTTP 503`), `0` wrongful, `97.3% (36/37)` recall, `3.9% (4/102)` unsure, `exit 0` (`PASS`), `30,980` in / `4,494` out (`$0.00490`).
   - **Stability across all 3 runs:** `5 / 102` pairs changed verdict (all switching between `pass`/`violation` and `unsure` due to transient `TIMEOUT`/`503`; `0` flips between `pass` and `violation`), recall `97.3% – 100.0%`, unsure `0.0% – 3.9%`, average dev cost `$0.00506` / run.
 
-
 ---
 
 ## 2026-12-02 — Migrate Checker & CI to Claude Anthropic API, Fix Wizard Step 4, Add C2 `.zip` Upload & I4 Budget/Observability (`PR #60, #62, #63, #64`)
@@ -1222,3 +1219,19 @@ Team Members:
   - Rejected naming dev-set problems or specific code patterns in `checker/src/sanitizer.py` when tuning Claude Haiku 4.5's decision policy (kept strictly problem-agnostic for the unseen held-out set).
   - Rejected committing `.env` or `marking.env` into git or packing them inside the submission ZIP, and rejected claiming any points for Criterion 5 (Red-team report) since no red-team report was authored (`0/20` claimed honestly in `SELF_ASSESSMENT_REPORT.md`).
 - **Validation**: All 4 canonical offline quality gates (`npm run lint`, `format:check`, `typecheck`, `test`) and live GitHub Actions CI (`Quality Gate`, `Sandbox Security Suite`, `Eval Gate`) passed on `main` (`9616c1f`, run `46900037900`: `51/51` OK, `0` wrongful, `100.0%` recall, `0.0%` unsure, `$0.117203` est.), followed by 3 consecutive real-model Claude dev-set runs on `9616c1f` recorded in `PA4.md`.
+
+---
+
+## 2026-12-03 — PA#5 Gap Analysis & Team Task Allocation (`docs/add-pa5-rubric-and-tasks`)
+
+- **Tool**: Antigravity (Auditing `main` commit `5c9434b` against `docs/rubric/PA5_rubric.md` and authoring `docs/task/pa5-team-tasks.md`).
+- **Asked for**: Read `docs/rubric/PA5_rubric.md`, audit the live `LeeTKOB_AWAD` codebase for remaining PA#5 gaps across all 6 criteria, and create a structured PA#5 task breakdown assigning **70%** of the workload to Nguyễn Nhật Duy (`23120244`) and **30%** split evenly between Huỳnh Đăng Khoa (`23120285`, 15%) and Phạm An Ninh (`23120314`, 15%).
+- **Kept**: Exact repository task-plan format from `docs/task/pa4-team-tasks.md`, zero edits to application source code, tests, eval sets, or existing untracked local notes (`docs/remaining-gaps.md`, `docs/rubric/PA2_rubric.md`).
+- **Changed**:
+  - Added `docs/rubric/PA5_rubric.md` and created `docs/task/pa5-team-tasks.md` with:
+    1. Code-verified gap analysis on `5c9434b` across all 6 rubric criteria (missing `GET /version` + UI footer commit SHA + `deploy/rollback.sh` + `.gitignore` `ACCESS.md`; missing `resolvedByName` in appeal view & 6-step E2E walkthrough script; missing unified structured JSON logs in `judge`/`checker`, cross-queue distributed trace spans, HTTP request/error rate + `% unsure` dashboard metrics, read-only `OBSERVER` role, and live-fired SLO alert; missing `load/` + `load/Dockerfile` + `load/RESULT.md` for 80 concurrent submissions; missing `docs/postmortem/`).
+    2. Explicit `100%` (`20 SP` / `40h`) task allocation: Duy `D1`–`D6` (`70%` / `14 SP` / `28h`), Khoa `K1`–`K2` (`15%` / `3 SP` / `6h`), Ninh `N1`–`N2` (`15%` / `3 SP` / `6h`), dependency Mermaid diagram, milestone schedule (`03/12`–`16/12/2026`), and anti-penalty pre-submission checklist.
+- **Rejected**:
+  - Rejected leaving Markdown links pointing to not-yet-created deliverable paths (`../../load/RESULT.md`, `../../` for `load/`); caught by our automated relative-link audit script (`1` broken link detected) and replaced with inline code spans so `48/48` links resolve cleanly.
+  - Rejected assuming `ObservabilityController` (`ADMIN`-only) satisfied PA#5's read-only observability requirement; explicitly scoped a dedicated read-only `OBSERVER` role in Task `D4`.
+- **Validation**: Verified `48/48` relative Markdown links resolve to existing repository files (`0` broken), verified workload percentages (`70% + 15% + 15% = 100%`, `14 + 3 + 3 = 20 SP`) and `npm run format:check` / `npm run lint` before opening the PR.
