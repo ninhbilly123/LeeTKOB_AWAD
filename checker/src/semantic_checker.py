@@ -117,106 +117,137 @@ def check_submission(
         }
 
     sanitized = sanitize_cpp_source(source_code, student_identifiers=student_identifiers)
-    prompt = build_semantic_prompt(statement, semantic_constraints, sanitized)
     active_transport = transport if transport is not None else create_default_transport()
 
     call_logs: list[ModelCallLog] = []
-    semantic_findings: list[ConstraintFinding] = []
     actual_model = resolved_model
     max_attempts = max(0, max_schema_retries) + 1
     effective_timeout = max(0.05, timeout_seconds)
     total_deadline = time.monotonic() + effective_timeout
 
-    for attempt in range(max_attempts):
-        if attempt > 0:
+    # Evaluate each semantic constraint in its own isolated prompt so sibling
+    # constraint wording cannot bleed across verdicts or double-penalize one defect.
+    for semantic_constraint in semantic_constraints:
+        single_batch: list[ConstraintInput] = [semantic_constraint]
+        prompt = build_semantic_prompt(statement, single_batch, sanitized)
+        semantic_findings: list[ConstraintFinding] = []
+
+        for attempt in range(max_attempts):
             remaining_budget = total_deadline - time.monotonic()
-            if remaining_budget < _MIN_RETRY_BUDGET_SECONDS:
+            if attempt > 0 and remaining_budget < _MIN_RETRY_BUDGET_SECONDS:
                 break
-            attempt_timeout = remaining_budget
-        else:
-            attempt_timeout = effective_timeout
-
-        attempt_prompt = prompt if attempt == 0 else f"{prompt}\n\n{_SCHEMA_RETRY_SUFFIX}"
-        started = time.monotonic()
-        call_status: CallStatus
-        request_id = ""
-        actual_model = resolved_model
-        raw_response_text: str | None = None
-        input_tokens = 0
-        output_tokens = 0
-        latency_ms = 0
-
-        try:
-            raw_resp = active_transport.generate(attempt_prompt, resolved_model, attempt_timeout)
-            if time.monotonic() > total_deadline:
-                raise TimeoutError(
-                    f"Model call exceeded total {effective_timeout}s timeout budget."
+            if remaining_budget <= 0.0:
+                semantic_findings = make_unsure_findings(
+                    single_batch,
+                    "TIMEOUT",
+                    f"Model call exceeded {timeout_seconds}s timeout limit; "
+                    "routed to TA manual review.",
                 )
-            request_id = raw_resp.request_id
-            actual_model = raw_resp.model
-            raw_response_text = raw_resp.text[:_MAX_RAW_RESPONSE_CHARS]
-            input_tokens = raw_resp.input_tokens
-            output_tokens = raw_resp.output_tokens
-            latency_ms = raw_resp.latency_ms
-            semantic_findings, call_status = validate_and_map_llm_output(
-                raw_resp.text,
-                semantic_constraints,
-                sanitized.original_lines,
-                sanitized.sanitized_lines,
+                call_logs.append(
+                    {
+                        "requestId": "",
+                        "model": actual_model,
+                        "promptVersion": PROMPT_VERSION,
+                        "constraints": [semantic_constraint["id"]],
+                        "sanitizedPrompt": prompt,
+                        "rawResponse": None,
+                        "inputTokens": 0,
+                        "outputTokens": 0,
+                        "latencyMs": 0,
+                        "estimatedCostUsd": 0.0,
+                        "status": "TIMEOUT",
+                    }
+                )
+                break
+
+            attempt_timeout = (
+                effective_timeout if attempt == 0 and len(call_logs) == 0 else remaining_budget
             )
-        except TimeoutError:
-            latency_ms = int((time.monotonic() - started) * 1000)
-            call_status = "TIMEOUT"
-            semantic_findings = make_unsure_findings(
-                semantic_constraints,
-                "TIMEOUT",
-                f"Model call exceeded {timeout_seconds}s timeout limit; "
-                "routed to TA manual review.",
-            )
-        except Exception as exc:
-            latency_ms = int((time.monotonic() - started) * 1000)
-            call_status = "PROVIDER_ERROR"
-            err_msg = str(exc)
-            err_summary = (
-                err_msg.split(":", 1)[0]
-                if err_msg.startswith(
-                    (
-                        "Anthropic HTTP ",
-                        "Anthropic network error",
-                        "Gemini HTTP ",
-                        "Gemini network error",
+            attempt_prompt = prompt if attempt == 0 else f"{prompt}\n\n{_SCHEMA_RETRY_SUFFIX}"
+            started = time.monotonic()
+            call_status: CallStatus
+            request_id = ""
+            actual_model = resolved_model
+            raw_response_text: str | None = None
+            input_tokens = 0
+            output_tokens = 0
+            latency_ms = 0
+
+            try:
+                raw_resp = active_transport.generate(
+                    attempt_prompt, resolved_model, attempt_timeout
+                )
+                if time.monotonic() > total_deadline:
+                    raise TimeoutError(
+                        f"Model call exceeded total {effective_timeout}s timeout budget."
                     )
+                request_id = raw_resp.request_id
+                actual_model = raw_resp.model
+                raw_response_text = raw_resp.text[:_MAX_RAW_RESPONSE_CHARS]
+                input_tokens = raw_resp.input_tokens
+                output_tokens = raw_resp.output_tokens
+                latency_ms = raw_resp.latency_ms
+                semantic_findings, call_status = validate_and_map_llm_output(
+                    raw_resp.text,
+                    single_batch,
+                    sanitized.original_lines,
+                    sanitized.sanitized_lines,
                 )
-                else type(exc).__name__
+            except TimeoutError:
+                latency_ms = int((time.monotonic() - started) * 1000)
+                call_status = "TIMEOUT"
+                semantic_findings = make_unsure_findings(
+                    single_batch,
+                    "TIMEOUT",
+                    f"Model call exceeded {timeout_seconds}s timeout limit; "
+                    "routed to TA manual review.",
+                )
+            except Exception as exc:
+                latency_ms = int((time.monotonic() - started) * 1000)
+                call_status = "PROVIDER_ERROR"
+                err_msg = str(exc)
+                err_summary = (
+                    err_msg.split(":", 1)[0]
+                    if err_msg.startswith(
+                        (
+                            "Anthropic HTTP ",
+                            "Anthropic network error",
+                            "Gemini HTTP ",
+                            "Gemini network error",
+                        )
+                    )
+                    else type(exc).__name__
+                )
+                semantic_findings = make_unsure_findings(
+                    single_batch,
+                    "PROVIDER_ERROR",
+                    f"Model call failed ({err_summary}); routed to TA manual review.",
+                )
+
+            call_logs.append(
+                {
+                    "requestId": request_id,
+                    "model": actual_model,
+                    "promptVersion": PROMPT_VERSION,
+                    "constraints": [semantic_constraint["id"]],
+                    "sanitizedPrompt": attempt_prompt,
+                    "rawResponse": raw_response_text,
+                    "inputTokens": input_tokens,
+                    "outputTokens": output_tokens,
+                    "latencyMs": latency_ms,
+                    "estimatedCostUsd": estimate_cost_usd(
+                        actual_model, input_tokens, output_tokens
+                    ),
+                    "status": call_status,
+                }
             )
-            semantic_findings = make_unsure_findings(
-                semantic_constraints,
-                "PROVIDER_ERROR",
-                f"Model call failed ({err_summary}); routed to TA manual review.",
-            )
 
-        call_logs.append(
-            {
-                "requestId": request_id,
-                "model": actual_model,
-                "promptVersion": PROMPT_VERSION,
-                "constraints": [c["id"] for c in semantic_constraints],
-                "sanitizedPrompt": attempt_prompt,
-                "rawResponse": raw_response_text,
-                "inputTokens": input_tokens,
-                "outputTokens": output_tokens,
-                "latencyMs": latency_ms,
-                "estimatedCostUsd": estimate_cost_usd(actual_model, input_tokens, output_tokens),
-                "status": call_status,
-            }
-        )
+            # Proposal §2.2 & E3: retry once ONLY when output fails schema validation.
+            if call_status != "SCHEMA_INVALID":
+                break
 
-        # Proposal §2.2 & E3: retry once ONLY when output fails schema validation (SCHEMA_INVALID).
-        if call_status != "SCHEMA_INVALID":
-            break
-
-    for finding in semantic_findings:
-        findings_by_id[finding["constraint"]] = finding
+        for finding in semantic_findings:
+            findings_by_id[finding["constraint"]] = finding
 
     return {
         "submissionId": submission_id,
