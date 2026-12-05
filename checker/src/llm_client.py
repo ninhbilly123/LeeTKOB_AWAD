@@ -21,9 +21,66 @@ DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 DEFAULT_ANTHROPIC_VERSION = "2023-06-01"
 DEFAULT_ANTHROPIC_MAX_TOKENS = 2048
 DEFAULT_ANTHROPIC_MIN_INTERVAL_MS = 300
+_ANTHROPIC_VERDICT_TOOL_NAME = "submit_constraint_verdicts"
+_ANTHROPIC_VERDICT_TOOL_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "results": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "constraint": {
+                        "type": "string",
+                        "description": "Exact constraint ID from the input list.",
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": (
+                            "Concise analysis of whether the code satisfies or breaks "
+                            "this constraint on its own literal wording."
+                        ),
+                    },
+                    "verdict": {
+                        "type": "string",
+                        "enum": ["pass", "violation", "unsure"],
+                        "description": (
+                            "Final verdict: pass, violation (only when unambiguously "
+                            "broken), or unsure."
+                        ),
+                    },
+                    "evidence": {
+                        "type": "array",
+                        "description": (
+                            "Exact 1-based lines proving a violation; empty array [] "
+                            "when verdict is pass."
+                        ),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "line": {"type": "integer"},
+                                "text": {"type": "string"},
+                            },
+                            "required": ["line", "text"],
+                            "additionalProperties": False,
+                        },
+                    },
+                },
+                "required": ["constraint", "reason", "verdict", "evidence"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["results"],
+    "additionalProperties": False,
+}
 _ANTHROPIC_SYSTEM_PROMPT = (
-    "Return ONLY a single raw JSON object with no markdown code fences, "
-    "no backticks, and no surrounding prose."
+    "You are a precise C++ assignment constraint verifier. "
+    "Evaluate each constraint strictly and independently on its literal wording; "
+    "avoid wrongful deductions by returning violation only when the constraint is "
+    "unambiguously broken. "
+    f"Always submit your verdicts via the `{_ANTHROPIC_VERDICT_TOOL_NAME}` tool "
+    "using only the declared schema fields — never include deduction, score, points, or marks."
 )
 
 DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite-preview"
@@ -345,6 +402,20 @@ class AnthropicHttpTransport:
             "max_tokens": self._max_tokens,
             "temperature": 0.0,
             "system": _ANTHROPIC_SYSTEM_PROMPT,
+            "tools": [
+                {
+                    "name": _ANTHROPIC_VERDICT_TOOL_NAME,
+                    "description": (
+                        "Submit structured constraint verification verdicts and exact "
+                        "evidence lines without any deduction or score fields."
+                    ),
+                    "input_schema": _ANTHROPIC_VERDICT_TOOL_SCHEMA,
+                }
+            ],
+            "tool_choice": {
+                "type": "tool",
+                "name": _ANTHROPIC_VERDICT_TOOL_NAME,
+            },
             "messages": [{"role": "user", "content": prompt}],
         }
         body_bytes = json.dumps(payload).encode("utf-8")
@@ -418,11 +489,25 @@ class AnthropicHttpTransport:
         parsed = json.loads(raw_bytes.decode("utf-8"))
 
         content_blocks = parsed.get("content") or []
-        text = "".join(
-            str(block.get("text", ""))
-            for block in content_blocks
-            if isinstance(block, dict) and block.get("type") == "text"
-        )
+        tool_input: dict[str, Any] | None = None
+        for block in content_blocks:
+            if (
+                isinstance(block, dict)
+                and block.get("type") == "tool_use"
+                and block.get("name") == _ANTHROPIC_VERDICT_TOOL_NAME
+                and isinstance(block.get("input"), dict)
+            ):
+                tool_input = block["input"]
+                break
+
+        if tool_input is not None:
+            text = json.dumps(tool_input, ensure_ascii=False)
+        else:
+            text = "".join(
+                str(block.get("text", ""))
+                for block in content_blocks
+                if isinstance(block, dict) and block.get("type") == "text"
+            )
 
         usage = parsed.get("usage") or {}
         input_tokens = (

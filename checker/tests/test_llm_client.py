@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from src.cli import main
+from src.guardrails import validate_and_map_llm_output
 from src.llm_client import (
     DEFAULT_ANTHROPIC_MODEL,
     DEFAULT_GEMINI_HOST,
@@ -27,6 +28,7 @@ from src.llm_client import (
     resolve_default_model,
     resolve_provider,
 )
+from src.models import ConstraintInput
 
 
 class _FakeOkResponse:
@@ -270,6 +272,81 @@ def test_anthropic_transport_sends_messages_payload_and_retries_429_529() -> Non
     assert payload["model"] == "claude-haiku-4-5-20251001"
     assert payload["temperature"] == 0.0
     assert payload["messages"] == [{"role": "user", "content": "check this code"}]
+    assert payload["tool_choice"] == {"type": "tool", "name": "submit_constraint_verdicts"}
+    assert len(payload["tools"]) == 1
+    assert payload["tools"][0]["name"] == "submit_constraint_verdicts"
+
+
+def test_anthropic_transport_extracts_tool_use_json_and_preserves_fence_rejection() -> None:
+    """Forced tool_use yields raw JSON for guardrails; plain fenced text is never stripped."""
+    tool_result = {
+        "results": [
+            {
+                "constraint": "C2",
+                "verdict": "violation",
+                "evidence": [{"line": 2, "text": "std::sort(v.begin(), v.end());"}],
+                "reason": "Uses std::sort instead of custom merge sort.",
+            }
+        ]
+    }
+    responses = iter(
+        [
+            {
+                "id": "msg_tool_ok",
+                "type": "message",
+                "model": "claude-haiku-4-5-20251001",
+                "stop_reason": "tool_use",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_01",
+                        "name": "submit_constraint_verdicts",
+                        "input": tool_result,
+                    }
+                ],
+                "usage": {"input_tokens": 100, "output_tokens": 40},
+            },
+            {
+                "id": "msg_fenced_fallback",
+                "type": "message",
+                "model": "claude-haiku-4-5-20251001",
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": f"```json\n{json.dumps(tool_result)}\n```"}],
+                "usage": {"input_tokens": 100, "output_tokens": 42},
+            },
+        ]
+    )
+
+    def fake_opener(req: urllib.request.Request, timeout: float) -> _FakeOkResponse:
+        return _FakeOkResponse(next(responses))
+
+    transport = AnthropicHttpTransport(
+        api_key="sk-offline-test",
+        base_url="https://api.mwapi.dev",
+        opener=fake_opener,
+        min_interval_ms=0,
+        max_transient_retries=0,
+    )
+    constraints: list[ConstraintInput] = [{"id": "C2", "text": "Implement merge sort manually."}]
+    code_lines = ["int main() {", "  std::sort(v.begin(), v.end());", "}"]
+
+    ok_resp = transport.generate("prompt", "claude-haiku-4-5-20251001", timeout_seconds=10.0)
+    assert json.loads(ok_resp.text) == tool_result
+    findings, status = validate_and_map_llm_output(
+        ok_resp.text, constraints, code_lines, code_lines
+    )
+    assert status == "OK"
+    assert findings[0]["verdict"] == "violation"
+    assert findings[0]["evidence"] == [{"line": 2, "text": "std::sort(v.begin(), v.end());"}]
+
+    fenced_resp = transport.generate("prompt", "claude-haiku-4-5-20251001", timeout_seconds=10.0)
+    assert fenced_resp.text.startswith("```json")
+    fenced_findings, fenced_status = validate_and_map_llm_output(
+        fenced_resp.text, constraints, code_lines, code_lines
+    )
+    assert fenced_status == "SCHEMA_INVALID"
+    assert fenced_findings[0]["verdict"] == "unsure"
+    assert fenced_findings[0]["unsureReason"] == "SCHEMA_INVALID"
 
 
 def test_provider_and_model_resolution_prefers_anthropic_and_keeps_gemini_fallback() -> None:

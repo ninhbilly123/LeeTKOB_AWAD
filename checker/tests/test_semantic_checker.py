@@ -141,3 +141,58 @@ def test_model_off_skips_transport_and_returns_unsure() -> None:
     assert res["results"][0]["verdict"] == "pass"
     assert res["results"][1]["verdict"] == "unsure"
     assert res["results"][1]["unsureReason"] == "MODEL_OFF"
+
+
+def test_multiple_semantic_constraints_are_evaluated_in_isolated_prompts() -> None:
+    """Each semantic constraint uses an isolated prompt so sibling rules cannot bleed."""
+
+    class _PerConstraintTransport:
+        def __init__(self) -> None:
+            self.prompts: list[str] = []
+
+        def generate(self, prompt: str, model: str, timeout_seconds: float) -> LlmRawResponse:
+            self.prompts.append(prompt)
+            cid = "C2" if '"id": "C2"' in prompt else "C3"
+            verdict = "pass" if cid == "C2" else "violation"
+            evidence = [] if cid == "C2" else [{"line": 2, "text": "int* p = new int[4];"}]
+            return LlmRawResponse(
+                text=json.dumps(
+                    {
+                        "results": [
+                            {
+                                "constraint": cid,
+                                "verdict": verdict,
+                                "evidence": evidence,
+                                "reason": f"Evaluated {cid} independently.",
+                            }
+                        ]
+                    }
+                ),
+                request_id=f"req_{cid}",
+                model=model,
+                input_tokens=50,
+                output_tokens=20,
+                latency_ms=10,
+            )
+
+    transport = _PerConstraintTransport()
+    constraints: list[ConstraintInput] = [
+        {"id": "C2", "text": "Grow storage capacity dynamically."},
+        {"id": "C3", "text": "Release every allocated block."},
+    ]
+    res = check_submission(
+        "sub_iso",
+        "Manage memory cleanly.",
+        "int main() {\nint* p = new int[4];\nreturn 0;\n}\n",
+        constraints,
+        transport=transport,
+        model="claude-haiku-4-5-20251001",
+        model_off=False,
+    )
+    assert len(transport.prompts) == 2
+    assert "Grow storage capacity dynamically." in transport.prompts[0]
+    assert "Release every allocated block." not in transport.prompts[0]
+    assert "Release every allocated block." in transport.prompts[1]
+    assert "Grow storage capacity dynamically." not in transport.prompts[1]
+    assert [r["verdict"] for r in res["results"]] == ["pass", "violation"]
+    assert [log["constraints"] for log in res["callLogs"]] == [["C2"], ["C3"]]
