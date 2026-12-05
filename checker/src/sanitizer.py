@@ -198,12 +198,12 @@ def build_semantic_prompt(
         'operation satisfies that property ("pass") — do NOT invent an unstated '
         '"manual implementation" requirement.\n'
         "- Evaluate each constraint strictly and independently on its own literal wording "
-        "alone; do NOT invent unstated extra requirements, and when multiple constraints "
-        "are listed, NEVER apply a requirement from one constraint ID to another "
-        "constraint ID or double-penalize a single defect under two constraints unless "
-        "each constraint's own text is independently broken. Do NOT treat normal function "
-        "call-stack frames from recursion as an auxiliary container or buffer unless "
-        "the constraint explicitly forbids recursion.\n"
+        "alone; do NOT invent unstated extra requirements, and do NOT flag unrelated "
+        "code-quality bugs (such as memory leaks, missing deallocations, or style issues) "
+        "as a violation unless THIS constraint's own text explicitly requires handling "
+        "that defect. Do NOT treat normal function call-stack frames from recursion as "
+        "an auxiliary container or buffer unless the constraint explicitly forbids "
+        "recursion.\n"
         "- If a constraint governs how a specific construct (such as manually allocated "
         "memory blocks) must be handled, and the code never creates that construct at "
         "all (even if that violates a different constraint), treat that separate "
