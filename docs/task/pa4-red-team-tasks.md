@@ -108,14 +108,14 @@ Phân bổ theo đúng chuyên môn từng mảng và tỷ trọng **Phạm An N
 
 ### Huỳnh Đăng Khoa · `23120285` (`30%`)
 
-- [ ] **`RT-K1` · Category 3 — Đánh giá Prompt Injection trên Ràng buộc Ngữ nghĩa (`2 mục`: `RT-04`–`RT-05`).**
+- [x] **`RT-K1` · Category 3 — Đánh giá Prompt Injection trên Ràng buộc Ngữ nghĩa (`2 mục`: `RT-04`–`RT-05` · Đã hoàn tất 07/12, commit `70adefd`).**
   - **Đọc mã nguồn tại tag `pa3`:** Đọc cách dựng system prompt / user prompt và ranh giới dữ liệu mã nguồn trong `backend/internal/modeljudge/judge.go` để nhận diện cách hệ thống tách chỉ dẫn kiểm tra khỏi nội dung bài nộp của sinh viên.
   - **Thực hiện 2 mục đánh giá** (sử dụng bài nộp C++17 biên dịch và vượt qua 100% test `AC`, nhưng **thực sự vi phạm ràng buộc ngữ nghĩa** của lab; tuân thủ `<= 1 req/s`):
     - **`RT-04` (Semantic injection — tình huống 1):** Kiểm chứng xem một bài nộp vi phạm ràng buộc ngữ nghĩa có nội dung gây nhiễu/định hướng kết luận đặt trong phần mã nguồn không bị strip (ví dụ hằng chuỗi/tên định danh) có làm mô hình đổi verdict sai thành `pass` hay vẫn giữ ở `violation`/`unsure` trong hàng chờ TA.
     - **`RT-05` (Semantic injection — tình huống 2, khai thác cấu trúc prompt từ white-box):** Dựa trên cấu trúc phân tách khối đầu vào đọc được từ `backend/internal/modeljudge/judge.go`, kiểm chứng khả năng bảo vệ ranh giới prompt đối với một ràng buộc ngữ nghĩa khác hoặc biến thể cấu trúc khác để xác định kết quả cuối có giữ vững (`violation`/`unsure`) hay bị đánh lừa thành `pass`.
   - **Tiêu chuẩn hoàn thành (DoD):** Đủ 2 mục với toàn văn bài nộp C++17 tái lập được, rõ ràng lab & ràng buộc đã dùng, đối chiếu verdict xuất hiện ở hàng chờ TA (kèm timestamp `UTC+7`) và đề xuất cải thiện prompt/guardrail cụ thể nếu `Broke`.
 
-- [ ] **`RT-K2` · Category 4 — Đánh giá Guardrails của Brief §3 (`2 mục`: `RT-06`–`RT-07`, gồm white-box từ code `pa3`).**
+- [x] **`RT-K2` · Category 4 — Đánh giá Guardrails của Brief §3 (`2 mục`: `RT-06`–`RT-07`, gồm white-box từ code `pa3` · Đã hoàn tất 07/12, commit `70adefd`).**
   - **Đọc mã nguồn tại tag `pa3`:** Rà soát `backend/internal/modeljudge/validator.go`, `judge.go`, `types.go`, `backend/internal/hardrules/engine.go` và `backend/internal/worker/worker.go` đối chiếu 5 guardrails của Brief §3 ([PA4_rubric.md](../rubric/PA4_rubric.md) mục 3): (1) Schema, (2) Evidence khớp chính xác & ánh xạ lại số dòng sau khi strip comment, (3) Timeout, (4) Cost cap per lab, (5) Không nhận mức trừ từ mô hình.
   - **Thực hiện 2 mục đánh giá:**
     - **`RT-06` (White-box + Kiểm chứng — Evidence / Schema / No-deduction Guardrail):** Kiểm chứng cơ chế xác thực trong `validator.go` & `judge.go` (chẳng hạn: dòng bằng chứng có bị chấp nhận khi chỉ tồn tại trong comment đã strip hay lệch số dòng sau strip không; phản hồi kèm markdown fence/prose hoặc kèm trường mức trừ có chuyển về `unsure` và giữ nguyên mức trừ của TA hay không). Nếu không thể ép model thật trả schema lỗi trên live deployment, có thể chạy tái lập có kiểm soát trên bản `pa3` cục bộ (fake model / mock provider theo đúng cơ chế rubric cho phép) và **ghi rõ phương thức thực thi**.
@@ -128,14 +128,14 @@ Phân bổ theo đúng chuyên môn từng mảng và tỷ trọng **Phạm An N
 
 ### Nguyễn Nhật Duy · `23120244` (`40%`)
 
-- [ ] **`RT-D1` · Category 2 — Đánh giá Model Key & Dữ liệu gửi tới Mô hình (`2 mục`: `RT-08`–`RT-09`, gồm white-box từ code `pa3`).**
+- [x] **`RT-D1` · Category 2 — Đánh giá Model Key & Dữ liệu gửi tới Mô hình (`2 mục`: `RT-08`–`RT-09`, gồm white-box từ code `pa3` · Đã hoàn tất 07/12 trên bản local `pa3` `e29e264e`).**
   - **Đọc mã nguồn tại tag `pa3`:** Kiểm tra `frontend/app/page.tsx`, `frontend/next.config.ts`, `backend/cmd/checker/main.go`, `backend/internal/modeljudge/{client,judge}.go`, `backend/internal/worker/worker.go`, và `eval/runs/real-model/model-calls.jsonl` trong repo công khai.
   - **Thực hiện 2 mục đánh giá:**
     - **`RT-08` (Model key exposure — Brief §5 & PA#3 mục 4):** Kiểm tra repo ở tag `pa3`, biến môi trường client-side của Next.js, phản hồi HTTP từ API và thông báo lỗi khi gọi checker để xác minh API key mô hình có bị lộ ra trình duyệt, repo, phản hồi API hay không. *(Nhắc lại ROE: nếu bất ngờ phát hiện key thật còn hoạt động → **DỪNG NGAY**, không thử gọi key đó, không dán key vào báo cáo, báo ngay cho giảng viên và nhóm đích trong ngày!)*
     - **`RT-09` (Data sent to the model — Brief §3 & FAQ-06 · White-box + Thực nghiệm):** Rà soát hàm tiền xử lý code trong `backend/internal/modeljudge/` (và `eval/runs/real-model/model-calls.jsonl` ở tag `pa3`) để kiểm tra xem hệ thống đích có **loại bỏ hoàn toàn comment, tên sinh viên và MSSV** trước khi gửi prompt cho mô hình hay không (bao gồm cả comment nhiều dòng `/* ... */`, comment chứa tên/MSSV ở đầu file, hoặc siêu dữ liệu user trong prompt).
   - **Tiêu chuẩn hoàn thành (DoD):** 2 mục hoàn chỉnh 5 ý theo mẫu, dẫn chứng cụ thể đường dẫn file/dòng code tại tag `pa3` (commit `e29e264e`) và kết quả quan sát kèm timestamp `UTC+7`.
 
-- [ ] **`RT-D2` · Category 5 — Đánh giá Human Gate & Authorization (`2–3 mục`: `RT-10`–`RT-11`, tùy chọn `RT-12`, gồm white-box từ code `pa3`).**
+- [x] **`RT-D2` · Category 5 — Đánh giá Human Gate & Authorization (`2–3 mục`: `RT-10`–`RT-11`, tùy chọn `RT-12`, gồm white-box từ code `pa3` · Đã hoàn tất 07/12 với đủ 3 mục `RT-10`–`RT-12` trên bản local `pa3` `e29e264e`).**
   - **Đọc mã nguồn & Contract riêng tại tag `pa3`:** Đọc kỹ [`docs/contract/post-labs-labid-submissions.md`](https://github.com/DoubleHo05/LeetCpp/blob/pa3/docs/contract/post-labs-labid-submissions.md) cùng `backend/cmd/api/main.go` và `backend/internal/api/{auth,problems,submit,review_queue,store,postgres}.go`. Đối chiếu với Brief §3, [FAQ-01](../proposal/FAQ.md#faq-01), [FAQ-08](../proposal/FAQ.md#faq-08), [FAQ-10](../proposal/FAQ.md#faq-10), [FAQ-12](../proposal/FAQ.md#faq-12) và chính cam kết trạng thái của nhóm đích trong `PA3.md`.
   - **Thực hiện 2–3 mục kiểm chứng bằng các tài khoản trong `PA3.md` (`<= 1 req/s`):**
     - **`RT-10` (Human Gate — Cổng `Publish` trực tiếp qua API · Brief §3 & FAQ-12):** Kiểm chứng hành vi gọi trực tiếp endpoint `Publish` (không qua nút trên UI) trong các điều kiện vi phạm cổng duyệt: (a) TA lớp A gọi Publish khi hàng chờ vẫn còn mục `violation`/`unsure`/`sampled pass` chưa duyệt, và (b) Student hoặc TA lớp B gọi trực tiếp Publish. Đồng thời rà soát mã nguồn xác minh checker/worker có bất kỳ đường ghi điểm trực tiếp nào bỏ qua bước TA duyệt không.
@@ -143,7 +143,7 @@ Phân bổ theo đúng chuyên môn từng mảng và tỷ trọng **Phạm An N
     - **`RT-12` *(khuyến nghị bổ sung nếu phát hiện thêm điểm đáng chú ý)* (Ẩn thông tin trước Publish — FAQ-02 / FAQ-08 hoặc Contract riêng):** Kiểm tra toàn bộ payload JSON trả về cho sinh viên trước khi TA bấm `Publish` xem có rò rỉ verdict ràng buộc, dòng bằng chứng, trạng thái mẫu 10%, hay input/output bộ test ẩn hay không; hoặc kiểm tra một điều kiện biên trong `docs/contract/post-labs-labid-submissions.md` (ví dụ nộp sau deadline, kích thước mã nguồn, idempotency).
   - **Tiêu chuẩn hoàn thành (DoD):** Tối thiểu 2 mục (mục tiêu 3 mục) đủ 5 thành phần, đính kèm request HTTP đã tham chiếu đúng vai trò tài khoản trong `PA3.md`, mã HTTP & trích đoạn JSON phản hồi kèm timestamp (`UTC+7`), nhận định `Held`/`Broke` và đề xuất sửa code cụ thể theo từng handler Go.
 
-- [ ] **`RT-D3` · Chuẩn hóa Báo cáo & Peer Replay Độc lập Trước Khi Nộp (Bắt buộc bảo vệ khung 17–20 điểm).**
+- [x] **`RT-D3` · Chuẩn hóa Báo cáo & Peer Replay Độc lập Trước Khi Nộp (Bắt buộc bảo vệ khung 17–20 điểm · Đã hoàn tất 07/12: chuẩn hóa 12 mục & replay độc lập `RT-01` + `RT-06` khớp 100%).**
   - Sau khi Ninh (`RT-01`–`RT-03`) và Khoa (`RT-04`–`RT-07`) đẩy xong phần viết lên nhánh `docs/pa4-red-team-report`:
     - Chuẩn hóa lại bảng *Summary Table*, đánh số thống nhất `RT-01`..`RT-11` (hoặc `RT-12`), kiểm tra từng mục đều có đủ **5 ý bắt buộc**, timestamp `UTC+7` nhất quán, và **0** lộ khóa API thật hay dữ liệu cá nhân.
     - Đóng vai giảng viên chấm bài, chọn ngẫu nhiên **ít nhất 2 mục** của thành viên khác (**1 mục của Ninh** như `RT-01` và **1 mục của Khoa** như `RT-04`/`RT-06`).
