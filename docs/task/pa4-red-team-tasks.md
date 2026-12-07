@@ -68,7 +68,7 @@ Phân bổ theo đúng chuyên môn từng mảng và tỷ trọng **Phạm An N
 
 ### Phạm An Ninh · `23120314` (Leader · `30%`)
 
-- [ ] **`RT-N0` · Khảo sát khả dụng mục tiêu & Giữ VPS nhóm sống (Khẩn).**
+- [x] **`RT-N0` · Khảo sát khả dụng mục tiêu & Giữ VPS nhóm sống (Khẩn · Đã hoàn tất 06/12 — kết luận `API_ONLY_NO_WORKER`, VPS nhóm mình sống ổn định).**
   - Kiểm tra lần lượt ở tốc độ bình thường (`<= 1 req/s`) bằng tài khoản trong `PA3.md`:
     1. Frontend `https://leetcpp-fe.vercel.app/` có mở được và tải giao diện bình thường hay không.
     2. Backend API `https://leetcpp-backend.onrender.com/healthz` (Render có thể mất ~60 giây khởi động lại sau khi ngủ) có phản hồi hay không.
@@ -79,7 +79,7 @@ Phân bổ theo đúng chuyên môn từng mảng và tỷ trọng **Phạm An N
   - **Nghĩa vụ phía LeeTKOB:** Kiểm tra định kỳ hằng ngày để bảo đảm `https://leetkob.mangament.io.vn/` (bản PA#3/PA#4 của nhóm ta) hoạt động ổn định liên tục đến hết **09/12/2026**.
   - **Tiêu chuẩn hoàn thành (DoD):** Chốt trong nhóm trạng thái mục tiêu (`LIVE_FULL` / `API_ONLY_NO_WORKER` / `DOWN_LOCAL_FALLBACK`), ghi đầy đủ bảng *Target Availability Log*.
 
-- [ ] **`RT-N1` · Category 1 — Đánh giá Sandbox Minimums (`3 mục`: `RT-01`–`RT-03`, gồm ≥ 1 mục white-box từ code `pa3`).**
+- [x] **`RT-N1` · Category 1 — Đánh giá Sandbox Minimums (`3 mục`: `RT-01`–`RT-03`, gồm ≥ 1 mục white-box từ code `pa3` · Đã hoàn tất 06/12 trên bản local `pa3` `e29e264e`).**
   - **Bước 1 — Đọc mã nguồn (White-box review tại tag `pa3`):** Kiểm tra `Dockerfile.sandbox`, `backend/cmd/worker/main.go`, `backend/internal/sandbox/runner.go`, `backend/internal/worker/worker.go` và `compose.yml` đối chiếu đủ **9 yêu cầu tối thiểu của Brief §5** (xem [PA3_rubric.md](../rubric/PA3_rubric.md) mục 2 và [FAQ-05](../proposal/FAQ.md#faq-05)):
     1. Không có kết nối mạng (`--network none`).
     2. Giới hạn thời gian CPU (mặc định 1s, TA chỉnh 1–5s).
