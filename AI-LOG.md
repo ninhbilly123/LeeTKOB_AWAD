@@ -1235,3 +1235,17 @@ Team Members:
   - Rejected leaving Markdown links pointing to not-yet-created deliverable paths (`../../load/RESULT.md`, `../../` for `load/`); caught by our automated relative-link audit script (`1` broken link detected) and replaced with inline code spans so `48/48` links resolve cleanly.
   - Rejected assuming `ObservabilityController` (`ADMIN`-only) satisfied PA#5's read-only observability requirement; explicitly scoped a dedicated read-only `OBSERVER` role in Task `D4`.
 - **Validation**: Verified `48/48` relative Markdown links resolve to existing repository files (`0` broken), verified workload percentages (`70% + 15% + 15% = 100%`, `14 + 3 + 3 = 20 SP`) and `npm run format:check` / `npm run lint` before opening the PR.
+
+---
+
+## 2026-12-08 — Author Comprehensive System Architecture Guide (`docs/architecture-guide`)
+
+- **Tool**: Antigravity (Parallel multi-service codebase audit across `gateway/`, `judge/`, `checker/`, `web/`, `deploy/`, and `.github/workflows/ci.yml`).
+- **Asked for**: Act as Principal Software Architect to analyze the entire `LeeTKOB_AWAD` codebase without speculation and author a comprehensive onboarding document (`ARCHITECTURE.md` at repository root) covering all 7 required architectural sections with Mermaid diagrams (`flowchart`, `sequenceDiagram`, `erDiagram`), exact file-path citations, and concrete technical debt/gotchas, then push branch `docs/architecture-guide` without opening a PR to `main`.
+- **Kept**: Zero changes to application source code, tests, SQL migrations, CI workflows, or eval datasets; strictly branched off latest `main` (`4b37c06`).
+- **Changed**:
+  - Created [`ARCHITECTURE.md`](ARCHITECTURE.md) with 7 sections and 6 Mermaid diagrams (High-Level Architecture, Docker Compose Bootstrapping, Auth/Refresh Rotation, FAQ-07 Constraint Revision, End-to-End Submission → Outbox → Sandbox → Checker → SSE, Human-in-the-Loop TA Review → Publish → Appeals, and 17-table PostgreSQL ER Diagram), complete environment variable catalog, 9-layer sandbox defense table, and 20 code-verified gotchas/technical debt items (including Caddy 1 MiB vs Nginx 3 MiB ZIP limit mismatch, `MAX_LLM_CALLS_PER_LAB` prod mismatch, `enrollStudentInClass` `dropped_at` bug, `assertMigrationsApplied` missing `0004`, and Gateway vs Judge 10% pass-sampling divergence).
+- **Rejected**:
+  - Rejected splitting into multiple fragmented files in `docs/` per user confirmation to keep a single self-contained `ARCHITECTURE.md` at root.
+  - Rejected guessing any unverified behavior (e.g., confirmed `judge/` still uses `ORDER BY RANDOM()` while `gateway/` uses `HMAC-SHA256(sample_seed, findingId)` directly in source before documenting).
+- **Validation**: Ran automated path-citation audit verifying all 63 concrete repository file paths cited in `ARCHITECTURE.md` exist (`0` broken links).
