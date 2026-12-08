@@ -1235,3 +1235,51 @@ Team Members:
   - Rejected leaving Markdown links pointing to not-yet-created deliverable paths (`../../load/RESULT.md`, `../../` for `load/`); caught by our automated relative-link audit script (`1` broken link detected) and replaced with inline code spans so `48/48` links resolve cleanly.
   - Rejected assuming `ObservabilityController` (`ADMIN`-only) satisfied PA#5's read-only observability requirement; explicitly scoped a dedicated read-only `OBSERVER` role in Task `D4`.
 - **Validation**: Verified `48/48` relative Markdown links resolve to existing repository files (`0` broken), verified workload percentages (`70% + 15% + 15% = 100%`, `14 + 3 + 3 = 20 SP`) and `npm run format:check` / `npm run lint` before opening the PR.
+
+---
+
+## 2026-12-07 — Complete PA#4 Red-Team Tasks `RT-D1`, `RT-D2`, and `RT-D3` (`docs/pa4-red-team-report`, Nguyễn Nhật Duy)
+
+- **Tool**: Antigravity (White-box source audit of `DoubleHo05/LeetCpp@pa3` `e29e264e`, offline Go verification tests in `golang:1.24-alpine --network none`, local Docker Peer Replay, and report authoring).
+- **Asked for**: Complete Duy's (`23120244`, `40%`) assigned PA#4 Criterion 5 Red-Team tasks (`RT-D1`: Category 2 `RT-08`–`RT-09`, `RT-D2`: Category 5 `RT-10`–`RT-12`, and `RT-D3`: report standardization + independent Peer Replay of `>= 2` ROE-safe peer entries) on branch `docs/pa4-red-team-report` and document exact verification steps for handover.
+- **Kept**:
+  - Preserved Ninh's `RT-N0` / `RT-01`–`RT-03` and Khoa's `RT-04`–`RT-07` findings untouched in `docs/red-team/23120021-23120065.md`.
+  - Kept all testing strictly offline/local against an ephemeral scratch clone of `DoubleHo05/LeetCpp@pa3` (`e29e264e5f258d77eaf0185a9b7830de267f2716`) with zero real secrets, zero real PII, and zero live automated requests against the target deployment.
+  - Added 5 standalone-reproducible entries (`RT-08`–`RT-12`, bringing the report to **12 entries** across all **5/5 categories**):
+    - `RT-08` (`Held`): Repo-wide secret scan + offline `TestRT08_ModelKeyIsolation` confirming `MODEL_API_KEY` stays server-side in header `x-goog-api-key` and does not leak in HTTP 401/network errors or `eval/runs/real-model/model-calls.jsonl`, with hardening notes for exported `RealModelClient.APIKey` and root `Dockerfile.checker`.
+    - `RT-09` (`Broke`): Discovered ISO C++17 digit-separator lexer desync (`100'000`) in `backend/internal/hardrules/engine.go:93-107` that leaves all subsequent `//` and `/* ... */` comments (with synthetic PII) unstripped in `userPrompt` and `model_call_logs.user_prompt` while also blinding `hardrules.Engine.EvaluateConstraint` on `std::sort` (verified `7/7` `AC` on `sort-merge` with `g++ -std=c++17 -O2`); also verified `identityRegex` (`validator.go:15`) misses Vietnamese diacritics/strings/identifiers while wiping valid C++ `name = ...` code.
+    - `RT-10` (`Broke` vs FAQ-12; core Brief §3 gate `Held`): Verified `401`/`403`/`404`/`409` on unauthorized and unreviewed `Publish` calls and checker write-path isolation, while proving `POST /labs/{labId}/publish` succeeds (`200 OK`) 24 hours before `ClosesAt`, permanently locking out students with `409 "the lab has been published"`, and `POST /verdicts/{verdictId}/review` accepts arbitrary deductions without verdict/evidence validation (FAQ-09/FAQ-11).
+    - `RT-11` (`Held`): Verified `14/14` cross-class TA (`ta-class-b` -> indistinguishable `404` / `403`) and cross-student IDOR (`student-2` -> indistinguishable `404`) controls across all 6 API endpoints wired in `cmd/api/main.go`, noting raw `err.Error()` SQL error exposure in `review_queue.go:112`.
+    - `RT-12` (`Broke` on target contract `sizeBytes >= 1` & FAQ-05 `64 KB`; pre-Publish hiding `Held`): Verified `GET /labs/{labId}` and `GET /submissions/{id}` hide test I/O and constraint verdicts/evidence before Publish, while `POST /labs/{labId}/submissions` accepts `0`-byte empty files (`201 Created`, violating `docs/contract/post-labs-labid-submissions.md:104`) and `100 KiB` files (`201 Created`, exceeding FAQ-05's `64 KB` cap).
+- **Changed**:
+  - Updated `Execution environment` in `docs/red-team/23120021-23120065.md` so it honestly reflects that `RT-08`–`RT-12` ran locally/offline against `pa3` (`e29e264e`) rather than claiming live Render API execution.
+  - Refined `RT-09`'s Case B block comment from ASCII `"Sinh vien"` to `"Ho ten"` after the initial offline run revealed `identityRegex` partially masked `"Sinh vien"` inside the otherwise unstripped `/* ... */` block comment, and made `RT-09`'s Go test block fully self-contained with its own `package` and `import` declarations so graders can replay it independently of `RT-08`.
+  - Updated task completion checkboxes in `docs/task/pa4-red-team-tasks.md`.
+- **Rejected**:
+  - Rejected claiming live Render API results for `RT-10`–`RT-12` without executing them live; documented the local `pa3` `httptest` execution honestly per PA#4 rubric §5 and supplied a manual live-check checklist for the user.
+  - Rejected replaying ROE 1-time-limit entries (`RT-02`, `RT-03`, `RT-07`) during `RT-D3` Peer Replay; replayed only ROE-safe entries `RT-01` and `RT-06`.
+- **Validation**:
+  - Ran `TestRT08`, `TestRT09`, `TestRT10`, `TestRT11`, `TestRT12`, and independent `RT-06` Peer Replay offline in `golang:1.24-alpine --network none` against `DoubleHo05/LeetCpp@pa3` (`e29e264e`): all passed and `RT-06` matched `10/10` (`9/10` held, duplicate JSON key `Broke`).
+  - Compiled `rt09_digit_sep.cpp` with `g++ -std=c++17 -O2` and verified `7/7` `AC` on `sort-merge/tests/*.in`.
+  - Executed independent `RT-01` Peer Replay on local Docker Engine `29.4.3` with freshly built `leetkob-sandbox:latest`: matched Ninh's report (`workerResult="accepted"`, `exitCode=0`, `stdoutBytes=112`, all 5 diagnostic lines identical, `0` lingering containers).
+  - Verified zero secrets/PII, zero `[TODO]` markers remaining in `docs/red-team/23120021-23120065.md`, and clean `git diff` on `docs/pa4-red-team-report`.
+
+---
+
+## 2026-12-08 — Complete PA#4 Red-Team Tasks `RT-N0`, `RT-N1`, and `RT-N2` Final QA (`docs/pa4-red-team-report`, Phạm An Ninh)
+
+- **Tool**: Antigravity (Live availability checks, white-box sandbox audit of `DoubleHo05/LeetCpp@pa3` `e29e264e`, local Docker sandbox verification, branch integration, and final rubric/ROE QA audit).
+- **Asked for**: Execute Ninh's (`23120314`, `30%`) PA#4 Criterion 5 Red-Team tasks (`RT-N0` target availability & own VPS verification, `RT-N1` Category 1 Sandbox Minimums `RT-01`–`RT-03`, and `RT-N2` final report QA, integrating Duy's branch `docs/pa4-red-team-duy` into `docs/pa4-red-team-report`, updating `AI-LOG.md`, and preparing PR #69 for merge into `main`).
+- **Kept**:
+  - Verified live availability of target (`https://leetcpp-fe.vercel.app/` HTTP `200`, `https://leetcpp-backend.onrender.com/healthz` HTTP `204`, worker stuck at `"queued"` across `15` polls + `+5 min` follow-up → confirmed `API_ONLY_NO_WORKER`) and our own VPS (`https://leetkob.mangament.io.vn/api/health` HTTP `200` on `2026-12-06` and re-verified `2026-12-08`).
+  - Built unmodified `DoubleHo05/LeetCpp@pa3` (`e29e264e`) `Dockerfile.sandbox` in an out-of-repo scratch clone and executed `RT-01` (`Held`: network/non-root/read-only/no socket/no secrets), `RT-02` (`Broke` vs FAQ-05: hardcoded `256 KiB` output cap `< 1 MB` & per-test recompile under shared `5s` wall timeout), and `RT-03` (`Broke` on FAQ-05 PIDs `64` vs `16`; `Held` on Brief §5 #4 `256m` memory+swap OOM-kill), strictly respecting ROE (`<= 1` check per resource type).
+  - Fast-forward merged Khoa (`RT-04`–`RT-07`) and Duy (`RT-08`–`RT-12`, Peer Replay `RT-01`/`RT-06`) cleanly into `docs/pa4-red-team-report`.
+- **Changed**:
+  - During `RT-N2` final QA, caught that `RT-07`'s `TestRT07_CostCapPerLab_Missing` used `context`, `fmt`, and `time` which were absent from `RT-06`'s `import` block (`rt_guardrails_probe_test.go`); converted `RT-07` into a standalone `rt07_costcap_probe_test.go` with complete `package` and `import` declarations so a grader replaying `RT-07` in isolation compiles cleanly on the first try.
+  - Fixed a minor prose delimiter typo in `RT-05` (`R"END_CODE(...)"END_CODE"` → `R"END_CODE(...)END_CODE"`).
+- **Rejected**:
+  - Rejected committing scratch clones, test binaries, or any target credentials/tokens into the repository.
+  - Rejected unsubmitting our PA#4 submission or redeploying `https://leetkob.mangament.io.vn/` before `22:00` Dec 9, 2026.
+- **Validation**:
+  - Ran automated QA audit on `docs/red-team/23120021-23120065.md`: `12/12` entries present with all 5 required fields + `UTC+7` timestamps, `5/5` rubric categories covered, both `Held` and `Broke` reported, `2/2` independent Peer Replays (`RT-01`, `RT-06`) matched, `0` live secrets/JWT/PII/TODO markers, balanced code fences (`56`), and verified `modelTransport`/`FakeModelClient` exist in target `pa3`.
+  - Re-verified `https://leetkob.mangament.io.vn/api/health` returned `HTTP 200 {"status":"ok","persistence":"postgres"}` on `2026-12-08`, and corroborated `RT-11` on the live Render API with 2 read-only `GET` requests (`<= 1 req/s`, `2s` apart: `ta-class-b` on Class A lab and `student-2` on `student-1`'s submission both returned `HTTP 404`).
