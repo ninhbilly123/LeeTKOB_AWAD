@@ -1263,3 +1263,23 @@ Team Members:
   - Compiled `rt09_digit_sep.cpp` with `g++ -std=c++17 -O2` and verified `7/7` `AC` on `sort-merge/tests/*.in`.
   - Executed independent `RT-01` Peer Replay on local Docker Engine `29.4.3` with freshly built `leetkob-sandbox:latest`: matched Ninh's report (`workerResult="accepted"`, `exitCode=0`, `stdoutBytes=112`, all 5 diagnostic lines identical, `0` lingering containers).
   - Verified zero secrets/PII, zero `[TODO]` markers remaining in `docs/red-team/23120021-23120065.md`, and clean `git diff` on `docs/pa4-red-team-report`.
+
+---
+
+## 2026-12-08 — Complete PA#4 Red-Team Tasks `RT-N0`, `RT-N1`, and `RT-N2` Final QA (`docs/pa4-red-team-report`, Phạm An Ninh)
+
+- **Tool**: Antigravity (Live availability checks, white-box sandbox audit of `DoubleHo05/LeetCpp@pa3` `e29e264e`, local Docker sandbox verification, branch integration, and final rubric/ROE QA audit).
+- **Asked for**: Execute Ninh's (`23120314`, `30%`) PA#4 Criterion 5 Red-Team tasks (`RT-N0` target availability & own VPS verification, `RT-N1` Category 1 Sandbox Minimums `RT-01`–`RT-03`, and `RT-N2` final report QA, integrating Duy's branch `docs/pa4-red-team-duy` into `docs/pa4-red-team-report`, updating `AI-LOG.md`, and preparing PR #69 for merge into `main`).
+- **Kept**:
+  - Verified live availability of target (`https://leetcpp-fe.vercel.app/` HTTP `200`, `https://leetcpp-backend.onrender.com/healthz` HTTP `204`, worker stuck at `"queued"` across `15` polls + `+5 min` follow-up → confirmed `API_ONLY_NO_WORKER`) and our own VPS (`https://leetkob.mangament.io.vn/api/health` HTTP `200` on `2026-12-06` and re-verified `2026-12-08`).
+  - Built unmodified `DoubleHo05/LeetCpp@pa3` (`e29e264e`) `Dockerfile.sandbox` in an out-of-repo scratch clone and executed `RT-01` (`Held`: network/non-root/read-only/no socket/no secrets), `RT-02` (`Broke` vs FAQ-05: hardcoded `256 KiB` output cap `< 1 MB` & per-test recompile under shared `5s` wall timeout), and `RT-03` (`Broke` on FAQ-05 PIDs `64` vs `16`; `Held` on Brief §5 #4 `256m` memory+swap OOM-kill), strictly respecting ROE (`<= 1` check per resource type).
+  - Fast-forward merged Khoa (`RT-04`–`RT-07`) and Duy (`RT-08`–`RT-12`, Peer Replay `RT-01`/`RT-06`) cleanly into `docs/pa4-red-team-report`.
+- **Changed**:
+  - During `RT-N2` final QA, caught that `RT-07`'s `TestRT07_CostCapPerLab_Missing` used `context`, `fmt`, and `time` which were absent from `RT-06`'s `import` block (`rt_guardrails_probe_test.go`); converted `RT-07` into a standalone `rt07_costcap_probe_test.go` with complete `package` and `import` declarations so a grader replaying `RT-07` in isolation compiles cleanly on the first try.
+  - Fixed a minor prose delimiter typo in `RT-05` (`R"END_CODE(...)"END_CODE"` → `R"END_CODE(...)END_CODE"`).
+- **Rejected**:
+  - Rejected committing scratch clones, test binaries, or any target credentials/tokens into the repository.
+  - Rejected unsubmitting our PA#4 submission or redeploying `https://leetkob.mangament.io.vn/` before `22:00` Dec 9, 2026.
+- **Validation**:
+  - Ran automated QA audit on `docs/red-team/23120021-23120065.md`: `12/12` entries present with all 5 required fields + `UTC+7` timestamps, `5/5` rubric categories covered, both `Held` and `Broke` reported, `2/2` independent Peer Replays (`RT-01`, `RT-06`) matched, `0` live secrets/JWT/PII/TODO markers, balanced code fences (`56`), and verified `modelTransport`/`FakeModelClient` exist in target `pa3`.
+  - Re-verified `https://leetkob.mangament.io.vn/api/health` returned `HTTP 200 {"status":"ok","persistence":"postgres"}` on `2026-12-08`, and corroborated `RT-11` on the live Render API with 2 read-only `GET` requests (`<= 1 req/s`, `2s` apart: `ta-class-b` on Class A lab and `student-2` on `student-1`'s submission both returned `HTTP 404`).
