@@ -1985,6 +1985,7 @@ export class MockApiClient implements LeeTkobApiClient {
       status: 'PENDING',
       taDecisionReason: null,
       resolvedBy: null,
+      resolvedByName: null,
       createdAt: new Date(nowMs).toISOString(),
       resolvedAt: null,
     };
@@ -2088,6 +2089,7 @@ export class MockApiClient implements LeeTkobApiClient {
     appeal.status = decision;
     appeal.taDecisionReason = trimmed;
     appeal.resolvedBy = user.id;
+    appeal.resolvedByName = user.displayName;
     appeal.resolvedAt = resolvedAt;
 
     if (decision === 'ACCEPTED') {
