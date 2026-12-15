@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Response, NextFunction } from 'express';
+import {
+  extractLabIdFromPath,
+  extractSubmissionIdFromPath,
+  formatStructuredLogJson,
+  normalizeObservabilityLogEntry,
+} from './observability/log-redactor';
 import { AuthenticatedRequest } from './submissions/submissions.types';
 
 function resolveRequestId(rawHeader: string | string[] | undefined): string {
@@ -51,21 +57,26 @@ export function configureApplication(app: NestExpressApplication): void {
         const rawPath = (request.originalUrl || request.url || '/').split('?')[0];
         const status = response.statusCode;
         const level = status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info';
-        process.stdout.write(
-          `${JSON.stringify({
-            ts: new Date().toISOString(),
-            level,
-            service: 'gateway',
-            event: 'http_request',
-            requestId,
+        const submissionId = request.submissionId ?? extractSubmissionIdFromPath(rawPath);
+        const labId = extractLabIdFromPath(rawPath);
+        const entry = normalizeObservabilityLogEntry({
+          level,
+          service: 'gateway',
+          traceId: requestId,
+          requestId,
+          submissionId,
+          labId,
+          event: 'http_request',
+          durationMs: Math.max(0, Date.now() - startedMs),
+          metadata: {
             method: request.method,
             path: rawPath,
             status,
-            durationMs: Math.max(0, Date.now() - startedMs),
             userId: request.user?.id ?? null,
             role: request.user?.role ?? null,
-          })}\n`,
-        );
+          },
+        });
+        process.stdout.write(`${formatStructuredLogJson(entry)}\n`);
       });
     }
 

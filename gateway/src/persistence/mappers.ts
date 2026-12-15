@@ -164,6 +164,7 @@ export function mapSubmissionRow(row: Record<string, unknown>): Submission {
     manualScoredBy: row.manual_scored_by ? String(row.manual_scored_by) : null,
     manualScoredAt: row.manual_scored_at ? toIsoString(row.manual_scored_at) : null,
     isCounting: Boolean(row.is_counting),
+    traceId: row.trace_id ? String(row.trace_id) : null,
     submittedAt: toIsoString(row.submitted_at),
     judgedAt: row.judged_at ? toIsoString(row.judged_at) : null,
     idempotencyKey: String(row.idempotency_key),

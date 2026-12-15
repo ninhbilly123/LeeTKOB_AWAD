@@ -19,6 +19,17 @@ import {
   computePercentile,
   resolveLlmBudgetLimits,
 } from '../observability/observability.types';
+import {
+  type ObservabilityLogEntry,
+  type ObservabilityLogQuery,
+  type RecordObservabilityLogInput,
+  type RecordTraceSpanInput,
+  type SubmissionTraceSpanRecord,
+  type SubmissionTraceView,
+  normalizeObservabilityLogEntry,
+  normalizeTraceSpanRecord,
+  sanitizeObservabilityMetadata,
+} from '../observability/log-redactor';
 import { computeSeededPassSampleUpdates, generateLabSampleSeed } from './pass-sampling';
 import {
   CheckerCompletionInput,
@@ -75,6 +86,8 @@ export class SubmissionStore {
   >();
   private readonly idempotencyRecords = new Map<string, IdempotencyRecord<unknown>>();
   private readonly auditLogs: InMemoryAuditLogEntry[] = [];
+  private readonly observabilityLogs: ObservabilityLogEntry[] = [];
+  private readonly traceSpans: SubmissionTraceSpanRecord[] = [];
   private readonly localUpdateListeners = new Set<(submissionId: string) => void>();
   private readonly labSampleSeeds = new Map<string, string>();
   private overrideSampleSeed?: string;
@@ -111,6 +124,8 @@ export class SubmissionStore {
     this.modelCallLogs.clear();
     this.idempotencyRecords.clear();
     this.auditLogs.length = 0;
+    this.observabilityLogs.length = 0;
+    this.traceSpans.length = 0;
     this.labSampleSeeds.clear();
     this.overrideSampleSeed = undefined;
   }
@@ -1125,6 +1140,8 @@ export class SubmissionStore {
       : [params.studentId];
 
     const submittedAt = new Date(params.receivedAt).toISOString();
+    const nowIso = new Date().toISOString();
+    const traceId = params.traceId?.trim() || randomUUID();
     const submission: Submission = {
       id: `sub_${randomUUID()}`,
       labId: params.labId,
@@ -1132,13 +1149,58 @@ export class SubmissionStore {
       code: params.code,
       status: 'QUEUED',
       isCounting: true,
+      traceId,
       submittedAt,
       idempotencyKey: params.idempotencyKey,
     };
     this.saveSubmission(submission);
 
-    const job = buildSubmissionJob(submission, lab, new Date().toISOString(), studentIdentifiers);
+    const job = buildSubmissionJob(submission, lab, nowIso, studentIdentifiers);
     this.jobs.set(job.id, job);
+
+    const submitSpan = normalizeTraceSpanRecord(
+      {
+        submissionId: submission.id,
+        traceId,
+        service: 'gateway',
+        spanName: 'http.submit',
+        status: 'OK',
+        startedAt: submittedAt,
+        endedAt: nowIso,
+        metadata: {
+          labId: submission.labId,
+          jobId: job.id,
+          codeBytes: Buffer.byteLength(submission.code, 'utf8'),
+          testCaseCount: (lab.testCases ?? []).length,
+          constraintCount: (lab.constraints ?? []).length,
+        },
+      },
+      studentIdentifiers,
+    );
+    this.traceSpans.push(submitSpan);
+
+    this.observabilityLogs.push(
+      normalizeObservabilityLogEntry(
+        {
+          ts: nowIso,
+          level: 'info',
+          service: 'gateway',
+          traceId,
+          requestId: traceId,
+          submissionId: submission.id,
+          labId: submission.labId,
+          event: 'submission_accepted',
+          durationMs: submitSpan.durationMs,
+          metadata: {
+            jobId: job.id,
+            status: submission.status,
+            testCaseCount: (lab.testCases ?? []).length,
+            constraintCount: (lab.constraints ?? []).length,
+          },
+        },
+        studentIdentifiers,
+      ),
+    );
 
     const result: SubmissionResponse = {
       id: submission.id,
@@ -1433,6 +1495,88 @@ export class SubmissionStore {
         llmPassReviewed,
         llmPassOverriddenToViolation,
       }),
+    };
+  }
+
+  async recordObservabilityLogAsync(
+    input: RecordObservabilityLogInput,
+    extraPii?: ReadonlyArray<string>,
+  ): Promise<ObservabilityLogEntry> {
+    if (this.usePostgres) {
+      return this.postgres!.recordObservabilityLog(input, extraPii);
+    }
+    const entry = normalizeObservabilityLogEntry(input, extraPii);
+    this.observabilityLogs.push(entry);
+    return { ...entry, metadata: { ...entry.metadata } };
+  }
+
+  async recordTraceSpanAsync(
+    input: RecordTraceSpanInput,
+    extraPii?: ReadonlyArray<string>,
+  ): Promise<SubmissionTraceSpanRecord> {
+    if (this.usePostgres) {
+      return this.postgres!.recordTraceSpan(input, extraPii);
+    }
+    const span = normalizeTraceSpanRecord(input, extraPii);
+    this.traceSpans.push(span);
+    return { ...span, metadata: { ...span.metadata } };
+  }
+
+  async getSubmissionLogsAsync(query: ObservabilityLogQuery): Promise<ObservabilityLogEntry[]> {
+    if (this.usePostgres) {
+      return this.postgres!.getSubmissionLogs(query);
+    }
+    const limit = Math.min(500, Math.max(1, Math.floor(query.limit ?? 200)));
+    const subId = query.submissionId?.trim();
+    const traceId = query.traceId?.trim();
+
+    let filtered = this.observabilityLogs;
+    if (subId) {
+      filtered = filtered.filter((entry) => entry.submissionId === subId);
+    }
+    if (traceId) {
+      filtered = filtered.filter((entry) => entry.traceId === traceId);
+    }
+
+    const sorted = [...filtered].sort((a, b) =>
+      subId || traceId
+        ? a.ts.localeCompare(b.ts) || a.id.localeCompare(b.id)
+        : b.ts.localeCompare(a.ts) || b.id.localeCompare(a.id),
+    );
+    return sorted.slice(0, limit).map((entry) => ({
+      ...entry,
+      metadata: sanitizeObservabilityMetadata(entry.metadata),
+    }));
+  }
+
+  async getSubmissionTraceAsync(submissionId: string): Promise<SubmissionTraceView> {
+    if (this.usePostgres) {
+      return this.postgres!.getSubmissionTrace(submissionId);
+    }
+    const trimmedId = submissionId.trim();
+    const spans = this.traceSpans
+      .filter((s) => s.submissionId === trimmedId)
+      .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id))
+      .map((s) => ({
+        ...s,
+        metadata: sanitizeObservabilityMetadata(s.metadata),
+      }));
+
+    const traceId = spans[0]?.traceId ?? this.submissions.get(trimmedId)?.traceId ?? null;
+    let totalDurationMs = 0;
+    if (spans.length > 0) {
+      const minStart = Math.min(...spans.map((s) => Date.parse(s.startedAt)));
+      const maxEnd = Math.max(...spans.map((s) => Date.parse(s.endedAt)));
+      if (Number.isFinite(minStart) && Number.isFinite(maxEnd) && maxEnd >= minStart) {
+        totalDurationMs = Math.round(maxEnd - minStart);
+      }
+    }
+
+    return {
+      submissionId: trimmedId,
+      traceId,
+      totalDurationMs,
+      spans,
     };
   }
 }

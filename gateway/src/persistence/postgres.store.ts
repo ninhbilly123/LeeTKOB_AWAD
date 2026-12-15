@@ -53,6 +53,17 @@ import {
   UserProfile,
   UserRole,
 } from '../submissions/submissions.types';
+import {
+  type ObservabilityLogEntry,
+  type ObservabilityLogQuery,
+  type RecordObservabilityLogInput,
+  type RecordTraceSpanInput,
+  type SubmissionTraceSpanRecord,
+  type SubmissionTraceView,
+  normalizeObservabilityLogEntry,
+  normalizeTraceSpanRecord,
+  sanitizeObservabilityMetadata,
+} from '../observability/log-redactor';
 import { assertMigrationsApplied } from './migrations';
 import {
   centipointsToPoints,
@@ -78,6 +89,7 @@ export interface AtomicCreateSubmissionParams {
   idempotencyKey: string;
   payloadHash: string;
   receivedAt: number;
+  traceId?: string;
 }
 
 export interface OptionalIdempotencyParams {
@@ -114,6 +126,7 @@ export function buildSubmissionJob(
   return {
     id: `job_${randomUUID()}`,
     submissionId: submission.id,
+    traceId: submission.traceId ?? null,
     labId: submission.labId,
     studentId: submission.studentId,
     studentIdentifiers: normalizedIdentifiers,
@@ -1269,6 +1282,7 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
         : [params.studentId];
 
       const submittedAt = new Date(params.receivedAt).toISOString();
+      const traceId = params.traceId?.trim() || randomUUID();
       const submission: Submission = {
         id: `sub_${randomUUID()}`,
         labId: params.labId,
@@ -1277,6 +1291,7 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
         status: 'QUEUED',
         checkerStatus: 'NOT_APPLICABLE',
         isCounting: true,
+        traceId,
         submittedAt,
         idempotencyKey: params.idempotencyKey,
       };
@@ -1299,8 +1314,8 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
       await client.query(
         `INSERT INTO submissions (
            id, lab_id, student_id, code, pipeline_status, total_tests,
-           is_counting, idempotency_key, checker_status, submitted_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+           is_counting, idempotency_key, checker_status, submitted_at, trace_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
         [
           submission.id,
           submission.labId,
@@ -1312,15 +1327,94 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
           submission.idempotencyKey,
           'NOT_APPLICABLE',
           submission.submittedAt,
+          traceId,
         ],
       );
 
       await client.query(
         `INSERT INTO submission_jobs (
            id, submission_id, lab_id, stage, status, attempts, max_attempts,
-           available_at, payload, created_at, updated_at
-         ) VALUES ($1, $2, $3, 'JUDGE', 'PENDING', 0, 3, $4, $5::jsonb, $4, $4)`,
-        [job.id, job.submissionId, job.labId, nowIso, JSON.stringify(job)],
+           available_at, payload, created_at, updated_at, trace_id
+         ) VALUES ($1, $2, $3, 'JUDGE', 'PENDING', 0, 3, $4, $5::jsonb, $4, $4, $6)`,
+        [job.id, job.submissionId, job.labId, nowIso, JSON.stringify(job), traceId],
+      );
+
+      const submitSpan = normalizeTraceSpanRecord(
+        {
+          submissionId: submission.id,
+          traceId,
+          service: 'gateway',
+          spanName: 'http.submit',
+          status: 'OK',
+          startedAt: submittedAt,
+          endedAt: nowIso,
+          metadata: {
+            labId: submission.labId,
+            jobId: job.id,
+            codeBytes: Buffer.byteLength(submission.code, 'utf8'),
+            testCaseCount: testCases.length,
+            constraintCount: constraints.length,
+          },
+        },
+        studentIdentifiers,
+      );
+      await client.query(
+        `INSERT INTO submission_trace_spans (
+           id, submission_id, trace_id, service, span_name, status,
+           started_at, ended_at, duration_ms, metadata_json
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)`,
+        [
+          submitSpan.id,
+          submitSpan.submissionId,
+          submitSpan.traceId,
+          submitSpan.service,
+          submitSpan.spanName,
+          submitSpan.status,
+          submitSpan.startedAt,
+          submitSpan.endedAt,
+          submitSpan.durationMs,
+          JSON.stringify(submitSpan.metadata),
+        ],
+      );
+
+      const submitLog = normalizeObservabilityLogEntry(
+        {
+          ts: nowIso,
+          level: 'info',
+          service: 'gateway',
+          traceId,
+          requestId: traceId,
+          submissionId: submission.id,
+          labId: submission.labId,
+          event: 'submission_accepted',
+          durationMs: submitSpan.durationMs,
+          metadata: {
+            jobId: job.id,
+            status: submission.status,
+            testCaseCount: testCases.length,
+            constraintCount: constraints.length,
+          },
+        },
+        studentIdentifiers,
+      );
+      await client.query(
+        `INSERT INTO observability_logs (
+           id, ts, level, service, trace_id, request_id, submission_id,
+           lab_id, event, duration_ms, metadata_json
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)`,
+        [
+          submitLog.id,
+          submitLog.ts,
+          submitLog.level,
+          submitLog.service,
+          submitLog.traceId,
+          submitLog.requestId,
+          submitLog.submissionId,
+          submitLog.labId,
+          submitLog.event,
+          submitLog.durationMs,
+          JSON.stringify(submitLog.metadata),
+        ],
       );
 
       await client.query(
@@ -3527,6 +3621,181 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
         llmPassReviewed: Number(t?.llm_pass_reviewed ?? 0),
         llmPassOverriddenToViolation: Number(t?.llm_pass_overridden ?? 0),
       }),
+    };
+  }
+
+  async recordObservabilityLog(
+    input: RecordObservabilityLogInput,
+    extraPii?: ReadonlyArray<string>,
+  ): Promise<ObservabilityLogEntry> {
+    const entry = normalizeObservabilityLogEntry(input, extraPii);
+    await this.requirePool().query(
+      `INSERT INTO observability_logs (
+         id, ts, level, service, trace_id, request_id, submission_id,
+         lab_id, event, duration_ms, metadata_json
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)`,
+      [
+        entry.id,
+        entry.ts,
+        entry.level,
+        entry.service,
+        entry.traceId,
+        entry.requestId,
+        entry.submissionId,
+        entry.labId,
+        entry.event,
+        entry.durationMs,
+        JSON.stringify(entry.metadata),
+      ],
+    );
+    return entry;
+  }
+
+  async recordTraceSpan(
+    input: RecordTraceSpanInput,
+    extraPii?: ReadonlyArray<string>,
+  ): Promise<SubmissionTraceSpanRecord> {
+    const span = normalizeTraceSpanRecord(input, extraPii);
+    await this.requirePool().query(
+      `INSERT INTO submission_trace_spans (
+         id, submission_id, trace_id, service, span_name, status,
+         started_at, ended_at, duration_ms, metadata_json
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)`,
+      [
+        span.id,
+        span.submissionId,
+        span.traceId,
+        span.service,
+        span.spanName,
+        span.status,
+        span.startedAt,
+        span.endedAt,
+        span.durationMs,
+        JSON.stringify(span.metadata),
+      ],
+    );
+    return span;
+  }
+
+  /**
+   * Read-only structured log query (PA#5 D3/D4): strictly selects metadata columns only,
+   * never joins prompts, source code, raw LLM responses, or user PII.
+   */
+  async getSubmissionLogs(query: ObservabilityLogQuery): Promise<ObservabilityLogEntry[]> {
+    const limit = Math.min(500, Math.max(1, Math.floor(query.limit ?? 200)));
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+
+    if (query.submissionId?.trim()) {
+      params.push(query.submissionId.trim());
+      conditions.push(`submission_id = $${params.length}`);
+    }
+    if (query.traceId?.trim()) {
+      params.push(query.traceId.trim());
+      conditions.push(`trace_id = $${params.length}`);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const orderClause =
+      conditions.length > 0 ? 'ORDER BY ts ASC, id ASC' : 'ORDER BY ts DESC, id DESC';
+    params.push(limit);
+
+    const res = await this.requirePool().query<{
+      id: string;
+      ts: string | Date;
+      level: ObservabilityLogEntry['level'];
+      service: ObservabilityLogEntry['service'];
+      trace_id: string | null;
+      request_id: string | null;
+      submission_id: string | null;
+      lab_id: string | null;
+      event: string;
+      duration_ms: number | null;
+      metadata_json: unknown;
+    }>(
+      `SELECT id, ts, level, service, trace_id, request_id, submission_id,
+              lab_id, event, duration_ms, metadata_json
+       FROM observability_logs
+       ${whereClause}
+       ${orderClause}
+       LIMIT $${params.length}`,
+      params,
+    );
+
+    return res.rows.map((row) => ({
+      id: String(row.id),
+      ts: toIsoString(row.ts),
+      level: row.level,
+      service: row.service,
+      traceId: row.trace_id ? String(row.trace_id) : null,
+      requestId: row.request_id ? String(row.request_id) : null,
+      submissionId: row.submission_id ? String(row.submission_id) : null,
+      labId: row.lab_id ? String(row.lab_id) : null,
+      event: String(row.event),
+      durationMs:
+        row.duration_ms === null || row.duration_ms === undefined ? null : Number(row.duration_ms),
+      metadata: sanitizeObservabilityMetadata(
+        parseJsonColumn<Record<string, unknown>>(row.metadata_json, {}),
+      ),
+    }));
+  }
+
+  /**
+   * Read-only distributed trace query for a single submissionId (PA#5 D3/D4).
+   * Strictly omits prompts, source code, raw responses, and student PII.
+   */
+  async getSubmissionTrace(submissionId: string): Promise<SubmissionTraceView> {
+    const trimmedId = submissionId.trim();
+    const res = await this.requirePool().query<{
+      id: string;
+      submission_id: string;
+      trace_id: string;
+      service: SubmissionTraceSpanRecord['service'];
+      span_name: SubmissionTraceSpanRecord['spanName'];
+      status: SubmissionTraceSpanRecord['status'];
+      started_at: string | Date;
+      ended_at: string | Date;
+      duration_ms: number;
+      metadata_json: unknown;
+    }>(
+      `SELECT id, submission_id, trace_id, service, span_name, status,
+              started_at, ended_at, duration_ms, metadata_json
+       FROM submission_trace_spans
+       WHERE submission_id = $1
+       ORDER BY started_at ASC, id ASC`,
+      [trimmedId],
+    );
+
+    const spans: SubmissionTraceSpanRecord[] = res.rows.map((row) => ({
+      id: String(row.id),
+      submissionId: String(row.submission_id),
+      traceId: String(row.trace_id),
+      service: row.service,
+      spanName: row.span_name,
+      status: row.status,
+      startedAt: toIsoString(row.started_at),
+      endedAt: toIsoString(row.ended_at),
+      durationMs: Math.max(0, Number(row.duration_ms ?? 0)),
+      metadata: sanitizeObservabilityMetadata(
+        parseJsonColumn<Record<string, unknown>>(row.metadata_json, {}),
+      ),
+    }));
+
+    const traceId = spans[0]?.traceId ?? null;
+    let totalDurationMs = 0;
+    if (spans.length > 0) {
+      const minStart = Math.min(...spans.map((s) => Date.parse(s.startedAt)));
+      const maxEnd = Math.max(...spans.map((s) => Date.parse(s.endedAt)));
+      if (Number.isFinite(minStart) && Number.isFinite(maxEnd) && maxEnd >= minStart) {
+        totalDurationMs = Math.round(maxEnd - minStart);
+      }
+    }
+
+    return {
+      submissionId: trimmedId,
+      traceId,
+      totalDurationMs,
+      spans,
     };
   }
 }
