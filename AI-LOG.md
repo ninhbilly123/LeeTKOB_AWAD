@@ -1253,7 +1253,8 @@ Team Members:
   - Extracted `formatBuildCommit` and `formatBuildTime` from `web/src/components/AppFooter.tsx` into `web/src/utils/build-info.ts` after `npm run lint --workspace=web` flagged `react-refresh/only-export-components`.
   - Added `await waitFor(...)` in `web/src/components/AppFooter.spec.tsx` after Vitest reported an unwrapped React `act(...)` state update on `/admin/classes`.
   - Fixed a TypeScript generic variance mismatch in `gateway/test/grading-seed.spec.ts` caught by `npm run typecheck` (`jest.fn` collapsed generic `<R>` on `PgPoolLike['query']`; replaced with a typed generic async function) and formatted `seed-grading.cli.ts` after `npm run format:check` flagged it.
-  - Sanitized `PREV_COMMIT` when naming pre-migration dump files in `deploy/deploy.sh` (`tr -c 'A-Za-z0-9._-' '_'`) to avoid path separators in backup filenames.
+  - Sanitized `PREV_COMMIT` when naming pre-migration dump files in `deploy/deploy.sh` (`tr -c 'A-Za-z0-9._-' '_'`) to avoid path separators in backup filenames, and resolved `WEB_PORT` from `.env` (default `8080`) in both `deploy/deploy.sh` and `deploy/rollback.sh` health probes.
+  - Synced `docs/contract/auth-and-labs.md` (after explicit Tier 2 approval) following `.agents/skills/write-api-contract/SKILL.md` to document `GET /version` (`GET /v1/version`), `VersionResponse`, and the additive `commit` field on `GET /health` (`HealthResponse`).
 - **Rejected**:
   - Passing `APP_COMMIT_SHA: ${APP_COMMIT_SHA:-dev}` into `gateway.environment` in `docker-compose.yml` — doing so would override the baked-in release SHA to `'dev'` whenever `deploy/rollback.sh` restarts `:previous` images with `--no-build`; baked `ENV APP_COMMIT_SHA` directly into `gateway/Dockerfile` instead.
   - Hardcoding passwords or reusing PA#3 demo credentials (`admin123`, `ta123`, `student123`) in `seed-grading.cli.ts`, or committing `ACCESS.md` / `deploy/backups/` to git.
