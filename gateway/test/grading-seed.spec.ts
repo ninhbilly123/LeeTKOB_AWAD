@@ -49,8 +49,9 @@ describe('Dedicated PA#5 Grading Account Provisioning (Task D1)', () => {
               { version: '0003_add_refresh_tokens' },
               { version: '0004_harden_constraint_revisions' },
               { version: '0005_add_lab_sample_seed' },
+              { version: '0006_add_observability_traces_and_alerts' },
             ] as unknown as R[],
-            rowCount: 5,
+            rowCount: 6,
           };
         }
         return { rows: [] as R[], rowCount: 0 };
