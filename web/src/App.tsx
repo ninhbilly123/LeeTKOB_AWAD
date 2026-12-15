@@ -2,6 +2,7 @@ import type { LeeTkobApiClient } from './api/client.interface';
 import { ApiClientProvider } from './api/client-context';
 import { defaultHomePathForRole, useAuth } from './auth/auth-context-core';
 import { AuthProvider } from './auth/auth-context';
+import { AppFooter } from './components/AppFooter';
 import { AppHeader } from './components/AppHeader';
 import { ForbiddenPanel } from './components/StatePanels';
 import { AdminClassesPage } from './pages/admin/AdminClassesPage';
@@ -106,10 +107,13 @@ export function App({ apiClient, initialPath, initialSession }: AppProps) {
     <ApiClientProvider client={apiClient}>
       <AuthProvider initialSession={initialSession}>
         <RouterProvider initialPath={initialPath}>
-          <AppHeader />
-          <main>
-            <AppRoutes />
-          </main>
+          <div className="app-shell">
+            <AppHeader />
+            <main id="main-content" className="app-main">
+              <AppRoutes />
+            </main>
+            <AppFooter />
+          </div>
         </RouterProvider>
       </AuthProvider>
     </ApiClientProvider>

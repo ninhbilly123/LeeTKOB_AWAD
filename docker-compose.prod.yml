@@ -1,9 +1,13 @@
-# Production hardening overlay for public PA#4 / PA#5 deployment (Task N2).
+# Production hardening overlay for public PA#4 / PA#5 deployment (Tasks N2 & D1).
 # Usage:
-#   # Option A — Public VPS with automatic Let's Encrypt HTTPS via Caddy (ports 80/443):
+#   # Preferred one-command deploy & rollback (sets APP_COMMIT_SHA, tags :previous, backs up DB):
+#   ./deploy/deploy.sh
+#   ./deploy/rollback.sh
+#
+#   # Manual Option A — Public VPS with automatic Let's Encrypt HTTPS via Caddy (ports 80/443):
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile https up -d --build
 #
-#   # Option B — Reverse tunnel (e.g., cloudflared forwarding https://<domain> -> http://127.0.0.1:8080):
+#   # Manual Option B — Reverse tunnel (e.g., cloudflared forwarding https://<domain> -> http://127.0.0.1:8080):
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 #
 # Always build the isolated C++17 sandbox image first (required by judge-worker):

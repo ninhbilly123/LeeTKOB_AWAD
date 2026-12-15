@@ -17,6 +17,13 @@ describe('AppController (e2e)', () => {
     return request(app.getHttpServer())
       .get('/health')
       .expect(200)
-      .expect({ status: 'ok', persistence: 'memory' });
+      .expect({ status: 'ok', persistence: 'memory', commit: 'dev' });
+  });
+
+  it('/version (GET)', () => {
+    return request(app.getHttpServer())
+      .get('/version')
+      .expect(200)
+      .expect({ commit: 'dev', buildTime: null, service: 'leetkob-gateway' });
   });
 });

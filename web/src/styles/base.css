@@ -66,6 +66,16 @@ textarea {
   border: 0;
 }
 
+.app-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-main {
+  flex: 1 0 auto;
+}
+
 .container-page {
   max-width: 1200px;
   margin-inline: auto;

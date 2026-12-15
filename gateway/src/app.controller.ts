@@ -1,5 +1,5 @@
 import { Controller, Get } from '@nestjs/common';
-import { AppService, HealthResponse } from './app.service';
+import { AppService, HealthResponse, VersionResponse } from './app.service';
 
 @Controller()
 export class AppController {
@@ -8,5 +8,10 @@ export class AppController {
   @Get('health')
   async getHealth(): Promise<HealthResponse> {
     return this.appService.getHealth();
+  }
+
+  @Get('version')
+  getVersion(): VersionResponse {
+    return this.appService.getVersion();
   }
 }
