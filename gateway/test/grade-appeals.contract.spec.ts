@@ -406,4 +406,253 @@ describe('Grade Appeals Contract (G2: FAQ-13 7-day window & FAQ-14 single-shot a
       .expect(409);
     expect(expiredRes.body.type).toBe('https://leetkob.edu.vn/errors/appeal-window-expired');
   });
+
+  it('returns resolvedByName, resolvedAt, and taDecisionReason across student/TA endpoints and enforces PA#5 Criterion 2 walkthrough errors', async () => {
+    const ta1Token = await login('ta1', 'ta123');
+    const student1Token = await login('student1', 'student123');
+    const student2Token = await login('student2', 'student123');
+
+    const labRes = await request(app.getHttpServer())
+      .post('/labs')
+      .set('Authorization', `Bearer ${ta1Token}`)
+      .set('Content-Type', 'application/json')
+      .send({
+        classId: 'class_cs101',
+        title: 'PA5 Criterion 2 Walkthrough Lab',
+        statement: 'Implement merge sort without calling std::sort.',
+        deadline: '2099-12-31T23:59:59.000Z',
+        testCases: [{ id: 'tc1', input: '3\n3 1 2\n', expectedOutput: '1 2 3\n', isHidden: true }],
+        constraints: [
+          { id: 'C1', text: 'Do not call `std::sort`.', deduction: 3 },
+          { id: 'C2', text: 'Sort with a merge sort you wrote yourself.', deduction: 4 },
+        ],
+      })
+      .expect(201);
+    const labId = labRes.body.id as string;
+
+    // Student 1 compliant submission, Student 2 violates both C1 and C2
+    const sub1Res = await request(app.getHttpServer())
+      .post(`/labs/${labId}/submissions`)
+      .set('Authorization', `Bearer ${student1Token}`)
+      .set('Idempotency-Key', randomUUID())
+      .set('Content-Type', 'application/json')
+      .send({ code: 'int main() { return 0; }' })
+      .expect(201);
+    const sub2Res = await request(app.getHttpServer())
+      .post(`/labs/${labId}/submissions`)
+      .set('Authorization', `Bearer ${student2Token}`)
+      .set('Idempotency-Key', randomUUID())
+      .set('Content-Type', 'application/json')
+      .send({ code: '#include <algorithm>\nint main() { return 0; }' })
+      .expect(201);
+    const sub1Id = sub1Res.body.id as string;
+    const sub2Id = sub2Res.body.id as string;
+
+    for (const submissionId of [sub1Id, sub2Id]) {
+      await submissionStore.recordJudgeResultAsync({
+        submissionId,
+        overallVerdict: 'AC',
+        compileOutput: null,
+        testResults: [{ ordinal: 1, verdict: 'AC', timeMs: 10, memoryKb: 2048 }],
+        maxTimeMs: 10,
+        maxMemoryKb: 2048,
+        judgedAt: new Date().toISOString(),
+      });
+    }
+
+    await submissionStore.recordCheckerResultAsync({
+      submissionId: sub1Id,
+      labId,
+      findings: [
+        {
+          constraintCode: 'C1',
+          source: 'HARD_RULE',
+          verdict: 'pass',
+          unsureReason: null,
+          evidence: [],
+          reason: null,
+        },
+        {
+          constraintCode: 'C2',
+          source: 'LLM',
+          verdict: 'pass',
+          unsureReason: null,
+          evidence: [],
+          reason: 'Valid merge sort.',
+        },
+      ],
+      callLogs: [],
+    });
+    await submissionStore.recordCheckerResultAsync({
+      submissionId: sub2Id,
+      labId,
+      findings: [
+        {
+          constraintCode: 'C1',
+          source: 'HARD_RULE',
+          verdict: 'violation',
+          unsureReason: null,
+          evidence: [{ line: 1, text: '#include <algorithm>' }],
+          reason: 'Uses forbidden library sort.',
+        },
+        {
+          constraintCode: 'C2',
+          source: 'LLM',
+          verdict: 'violation',
+          unsureReason: null,
+          evidence: [{ line: 2, text: 'int main() { return 0; }' }],
+          reason: 'Missing custom merge sort.',
+        },
+      ],
+      callLogs: [],
+    });
+
+    const fndC1 = `fnd_${sub2Id}_C1`;
+    const fndC2 = `fnd_${sub2Id}_C2`;
+
+    // Step 2: Early appeal before Publish MUST fail with RFC 9457 409 lab-not-published
+    const earlyAppeal = await request(app.getHttpServer())
+      .post(`/labs/${labId}/submissions/${sub2Id}/findings/${fndC1}/appeals`)
+      .set('Authorization', `Bearer ${student2Token}`)
+      .set('Content-Type', 'application/json')
+      .send({ reason: 'Trying to appeal before lab grades are published.' })
+      .expect(409);
+    expect(earlyAppeal.headers['content-type']).toMatch(/application\/problem\+json/);
+    expect(earlyAppeal.body.type).toBe('https://leetkob.edu.vn/errors/lab-not-published');
+
+    // Step 3: TA resolves review queue (including any 10% sampled pass) and publishes after deadline
+    const queueRes = await request(app.getHttpServer())
+      .get(`/labs/${labId}/review-queue?scope=counted`)
+      .set('Authorization', `Bearer ${ta1Token}`)
+      .expect(200);
+    for (const item of queueRes.body.items as Array<{
+      findingId: string;
+      submissionId: string;
+      constraintCode: string;
+      verdict: string;
+      reviewStatus: string;
+      configuredDeduction: number;
+    }>) {
+      if (item.reviewStatus !== 'PENDING_REVIEW') continue;
+      const isViolation = item.submissionId === sub2Id;
+      await request(app.getHttpServer())
+        .patch(`/labs/${labId}/submissions/${item.submissionId}/findings/${item.findingId}`)
+        .set('Authorization', `Bearer ${ta1Token}`)
+        .set('Content-Type', 'application/json')
+        .send(
+          isViolation
+            ? {
+                decision: 'VIOLATION',
+                deduction: item.configuredDeduction,
+                evidence: [{ line: 1, text: '#include <algorithm>' }],
+                reason: `Confirmed ${item.constraintCode} violation.`,
+              }
+            : { decision: 'PASS', deduction: 0, reason: 'Sampled pass verified.' },
+        )
+        .expect(200);
+    }
+
+    const lab = labsStore.getLab(labId)!;
+    labsStore.saveLab({ ...lab, deadline: '2020-01-01T00:00:00.000Z' });
+    await request(app.getHttpServer())
+      .post(`/labs/${labId}/publish`)
+      .set('Authorization', `Bearer ${ta1Token}`)
+      .expect(200);
+
+    // Step 5: Student 2 appeals C1 & C2; PENDING appeals have resolvedByName === null
+    const apl1Create = await request(app.getHttpServer())
+      .post(`/labs/${labId}/submissions/${sub2Id}/findings/${fndC1}/appeals`)
+      .set('Authorization', `Bearer ${student2Token}`)
+      .set('Content-Type', 'application/json')
+      .send({ reason: 'Requesting TA review for C1 deduction.' })
+      .expect(201);
+    expect(apl1Create.body.resolvedBy).toBeNull();
+    expect(apl1Create.body.resolvedByName).toBeNull();
+
+    const apl2Create = await request(app.getHttpServer())
+      .post(`/labs/${labId}/submissions/${sub2Id}/findings/${fndC2}/appeals`)
+      .set('Authorization', `Bearer ${student2Token}`)
+      .set('Content-Type', 'application/json')
+      .send({ reason: 'My merge sort helper is implemented iteratively.' })
+      .expect(201);
+    expect(apl2Create.body.resolvedByName).toBeNull();
+
+    // TA rejects C1 with reason and accepts C2 with reason
+    const rejectRes = await request(app.getHttpServer())
+      .patch(`/labs/${labId}/appeals/${apl1Create.body.id as string}`)
+      .set('Authorization', `Bearer ${ta1Token}`)
+      .set('Content-Type', 'application/json')
+      .send({ decision: 'REJECTED', reason: 'Direct std::sort call verified on line 1.' })
+      .expect(200);
+    expect(rejectRes.body.resolvedBy).toBe('usr_ta_01');
+    expect(rejectRes.body.resolvedByName).toBe('TA Nguyễn Minh Tuấn');
+    expect(rejectRes.body.resolvedAt).toEqual(expect.any(String));
+    expect(rejectRes.body.taDecisionReason).toBe('Direct std::sort call verified on line 1.');
+
+    const acceptRes = await request(app.getHttpServer())
+      .patch(`/labs/${labId}/appeals/${apl2Create.body.id as string}`)
+      .set('Authorization', `Bearer ${ta1Token}`)
+      .set('Content-Type', 'application/json')
+      .send({ decision: 'ACCEPTED', reason: 'Bottom-up merge sort confirmed on re-inspection.' })
+      .expect(200);
+    expect(acceptRes.body.resolvedBy).toBe('usr_ta_01');
+    expect(acceptRes.body.resolvedByName).toBe('TA Nguyễn Minh Tuấn');
+    expect(acceptRes.body.resolvedAt).toEqual(expect.any(String));
+
+    // TA list endpoint and Student result endpoint both return resolvedByName + resolvedAt + taDecisionReason
+    const taAppeals = await request(app.getHttpServer())
+      .get(`/labs/${labId}/appeals`)
+      .set('Authorization', `Bearer ${ta1Token}`)
+      .expect(200);
+    expect(taAppeals.body.appeals).toHaveLength(2);
+    for (const item of taAppeals.body.appeals as Array<{
+      resolvedByName: string | null;
+      resolvedAt: string | null;
+      taDecisionReason: string | null;
+    }>) {
+      expect(item.resolvedByName).toBe('TA Nguyễn Minh Tuấn');
+      expect(item.resolvedAt).toEqual(expect.any(String));
+      expect(item.taDecisionReason).toEqual(expect.any(String));
+    }
+
+    const stu2Result = await request(app.getHttpServer())
+      .get(`/labs/${labId}/submissions/${sub2Id}`)
+      .set('Authorization', `Bearer ${student2Token}`)
+      .expect(200);
+    expect(stu2Result.body.finalScore).toBe(7); // 10 - 3 (C2 deduction removed)
+    expect(stu2Result.body.appeals).toHaveLength(2);
+    const rejectedAppeal = stu2Result.body.appeals.find(
+      (a: { id: string }) => a.id === apl1Create.body.id,
+    );
+    const acceptedAppeal = stu2Result.body.appeals.find(
+      (a: { id: string }) => a.id === apl2Create.body.id,
+    );
+    expect(rejectedAppeal.resolvedByName).toBe('TA Nguyễn Minh Tuấn');
+    expect(rejectedAppeal.resolvedAt).toEqual(expect.any(String));
+    expect(rejectedAppeal.taDecisionReason).toBe('Direct std::sort call verified on line 1.');
+    expect(acceptedAppeal.resolvedByName).toBe('TA Nguyễn Minh Tuấn');
+    expect(acceptedAppeal.resolvedAt).toEqual(expect.any(String));
+    expect(acceptedAppeal.taDecisionReason).toBe(
+      'Bottom-up merge sort confirmed on re-inspection.',
+    );
+
+    // Step 5 (FAQ-12): TA can still override score manually after rejected appeal
+    const manualRes = await request(app.getHttpServer())
+      .patch(`/labs/${labId}/submissions/${sub2Id}/manual-score`)
+      .set('Authorization', `Bearer ${ta1Token}`)
+      .set('Content-Type', 'application/json')
+      .send({ score: 8, reason: 'Post-publish manual adjustment per FAQ-12.' })
+      .expect(200);
+    expect(manualRes.body.finalScore).toBe(8);
+
+    // Step 6: Student 1 trying to appeal Student 2's submission MUST fail with RFC 9457 403 Forbidden
+    const crossStudentAppeal = await request(app.getHttpServer())
+      .post(`/labs/${labId}/submissions/${sub2Id}/findings/${fndC1}/appeals`)
+      .set('Authorization', `Bearer ${student1Token}`)
+      .set('Content-Type', 'application/json')
+      .send({ reason: 'Cross-student appeal attempt.' })
+      .expect(403);
+    expect(crossStudentAppeal.headers['content-type']).toMatch(/application\/problem\+json/);
+    expect(crossStudentAppeal.body.type).toBe('https://leetkob.edu.vn/errors/forbidden');
+  });
 });

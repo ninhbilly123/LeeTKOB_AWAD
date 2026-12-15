@@ -257,4 +257,122 @@ describe('Grade Appeals UI & Client (G2: FAQ-13 & FAQ-14)', () => {
     });
     expect(screen.queryByRole('button', { name: /Khiếu nại khoản trừ C2/i })).toBeNull();
   });
+
+  it('displays decision author (resolvedByName), timestamp, and reason on both ACCEPTED and REJECTED appeals across Student and TA views (PA#5 D2)', async () => {
+    const client = new MockApiClient({
+      judgeStepDelayMs: 0,
+      nowProvider: () => Date.parse('2027-02-01T10:30:00.000Z'),
+    });
+    const stu1 = await loginAs(client, 'student1@leetkob.edu.vn');
+    const ta1 = await loginAs(client, 'ta1@leetkob.edu.vn');
+
+    await client.reviewFinding(
+      ta1.accessToken,
+      'lab_sort_merge',
+      'sub_pa3_03',
+      'fnd_sub_pa3_03_C2',
+      {
+        decision: 'VIOLATION',
+        deduction: 5,
+        evidence: [{ line: 6, text: 'for (int i = 0; i < n; ++i) {' }],
+        reason: 'Iterative sort instead of merge sort.',
+      },
+    );
+    await client.publishLab(ta1.accessToken, 'lab_sort_merge');
+
+    const rejectedAppeal = await client.submitGradeAppeal(
+      stu1.accessToken,
+      'lab_sort_merge',
+      'sub_pa3_03',
+      'fnd_sub_pa3_03_C2',
+      'Xin TA xem lại hàm sắp xếp.',
+    );
+    const resolvedRejected = await client.resolveGradeAppeal(
+      ta1.accessToken,
+      'lab_sort_merge',
+      rejectedAppeal.id,
+      'REJECTED',
+      'Không có bước chia để trị merge sort.',
+    );
+    expect(resolvedRejected.resolvedByName).toBe(ta1.user.displayName);
+
+    // Student sees who decided, when, and why on REJECTED appeal
+    const stuRejected = render(
+      <App apiClient={client} initialPath="/student/labs/lab_sort_merge" initialSession={stu1} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/Không có bước chia để trị merge sort\./i)).toBeTruthy();
+      const decisionMeta = screen.getByText(/Người quyết định:/i);
+      expect(decisionMeta.textContent).toContain(ta1.user.displayName);
+      expect(decisionMeta.textContent).toMatch(/Lúc:.*2027/);
+    });
+    stuRejected.unmount();
+
+    // TA Appeals tab also shows who decided, when, and why
+    const taView = render(
+      <App apiClient={client} initialPath="/ta/labs/lab_sort_merge/review" initialSession={ta1} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /Khiếu nại của sinh viên/i })).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole('tab', { name: /Khiếu nại của sinh viên/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Không có bước chia để trị merge sort\./i)).toBeTruthy();
+      const taDecisionMeta = screen.getByText(/Người quyết định:/i);
+      expect(taDecisionMeta.textContent).toContain(ta1.user.displayName);
+      expect(taDecisionMeta.textContent).toMatch(/Đã chốt lúc:.*2027/);
+    });
+    taView.unmount();
+
+    // Separate client for ACCEPTED appeal verification on Student page
+    const acceptClient = new MockApiClient({
+      judgeStepDelayMs: 0,
+      nowProvider: () => Date.parse('2027-02-01T11:45:00.000Z'),
+    });
+    const stu1b = await loginAs(acceptClient, 'student1@leetkob.edu.vn');
+    const ta1b = await loginAs(acceptClient, 'ta1@leetkob.edu.vn');
+    await acceptClient.reviewFinding(
+      ta1b.accessToken,
+      'lab_sort_merge',
+      'sub_pa3_03',
+      'fnd_sub_pa3_03_C2',
+      {
+        decision: 'VIOLATION',
+        deduction: 5,
+        evidence: [{ line: 6, text: 'for (int i = 0; i < n; ++i) {' }],
+        reason: 'Iterative sort.',
+      },
+    );
+    await acceptClient.publishLab(ta1b.accessToken, 'lab_sort_merge');
+    const acceptedAppeal = await acceptClient.submitGradeAppeal(
+      stu1b.accessToken,
+      'lab_sort_merge',
+      'sub_pa3_03',
+      'fnd_sub_pa3_03_C2',
+      'Hàm merge sort nằm ở dòng 15.',
+    );
+    const resolvedAccepted = await acceptClient.resolveGradeAppeal(
+      ta1b.accessToken,
+      'lab_sort_merge',
+      acceptedAppeal.id,
+      'ACCEPTED',
+      'Xác nhận cài đúng merge sort đệ quy.',
+    );
+    expect(resolvedAccepted.resolvedByName).toBe(ta1b.user.displayName);
+
+    render(
+      <App
+        apiClient={acceptClient}
+        initialPath="/student/labs/lab_sort_merge"
+        initialSession={stu1b}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/10 \/ 10 điểm/i)).toBeTruthy();
+      expect(screen.getByText(/Xác nhận cài đúng merge sort đệ quy\./i)).toBeTruthy();
+      const acceptedMeta = screen.getByText(/Người quyết định:/i);
+      expect(acceptedMeta.textContent).toContain(ta1b.user.displayName);
+      expect(acceptedMeta.textContent).toMatch(/Lúc:.*2027/);
+    });
+  });
 });

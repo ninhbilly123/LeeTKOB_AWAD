@@ -321,12 +321,13 @@ Returned by `POST .../appeals`, `GET /labs/{labId}/appeals` (`appeals[]`), `PATC
   "status": "PENDING",
   "taDecisionReason": null,
   "resolvedBy": null,
+  "resolvedByName": null,
   "createdAt": "2026-11-26T09:00:00.000Z",
   "resolvedAt": null
 }
 ```
 - `status`: `"PENDING" | "ACCEPTED" | "REJECTED"`.
-- `taDecisionReason` and `resolvedAt`: `null` when `status === "PENDING"`, required non-empty string / ISO timestamp when `status` is `"ACCEPTED"` or `"REJECTED"`.
+- `taDecisionReason`, `resolvedBy`, `resolvedByName`, and `resolvedAt`: `null` when `status === "PENDING"`; populated when `status` is `"ACCEPTED"` or `"REJECTED"` (`resolvedByName` resolves the deciding TA/Admin's `displayName`, falling back to `username` then `resolvedBy`, so every resolved appeal records who decided, when, and why per `FAQ-13` & `FAQ-14`).
 
 ### 3.7 `ManualScoreResponse` & `StudentScoreAdjustmentItem` (`G3`, `F8`, `FAQ-04`, `FAQ-12`)
 Returned by `PATCH /labs/{labId}/submissions/{submissionId}/manual-score`:
@@ -569,6 +570,6 @@ Ordered with `PENDING` appeals first, then `createdAt DESC`.
 ## 5. Versions and the Legacy API
 
 1. **Active Path Versioning (`/v1` & Baseline Alias):** All endpoints in this contract are served identically at `/v1/...` and their unprefixed baseline paths.
-2. **Compatible (Non-Breaking) Additions:** Adding optional query params (`cursor`, `limit`), additive response pagination (`nextCursor`), optional `errors[]` extensions on `400`, `X-Request-Id` header on `500`, or additive metadata/post-Publish fields (`labTitle`, `studentName`, `maxTimeMs`, `maxMemoryKb`, `publishedAt`, `manualScore`, `manualScoreReason`, `scoreAdjustments`) without altering existing required keys or pre-publish student redaction invariants. Clients MUST ignore unknown JSON fields.
+2. **Compatible (Non-Breaking) Additions:** Adding optional query params (`cursor`, `limit`), additive response pagination (`nextCursor`), optional `errors[]` extensions on `400`, `X-Request-Id` header on `500`, or additive metadata/post-Publish fields (`labTitle`, `studentName`, `resolvedByName`, `maxTimeMs`, `maxMemoryKb`, `publishedAt`, `manualScore`, `manualScoreReason`, `scoreAdjustments`) without altering existing required keys or pre-publish student redaction invariants. Clients MUST ignore unknown JSON fields.
 3. **Breaking Changes:** Changing RFC 9457 error `type` URIs, weakening pre-publish student redaction, altering `decision` / `verdict` / `unsureReason` enums, or changing `POST /labs/{labId}/publish` idempotency semantics requires path versioning (`/v2/...`) with `Deprecation` (RFC 9745), `Sunset` (RFC 8594), and `Link` headers during migration.
 4. **Legacy Route Compatibility:** Both `GET /labs/{labId}/submissions/{submissionId}` (PA#3 canonical) and `GET /submissions/{submissionId}` (Web UI direct alias) are supported concurrently with identical authorization and Syllabus Rule enforcement.

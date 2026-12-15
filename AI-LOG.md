@@ -1263,3 +1263,25 @@ Team Members:
   - Gateway e2e (`npm run test:e2e --workspace=gateway`): `2/2` passed (`/health`, `/version`).
   - Production builds: `npm run build --workspace=gateway` (emitted `dist/persistence/seed-grading.cli.js`) and `npm run build --workspace=web` (verified `VITE_APP_COMMIT_SHA` baked into built bundle).
   - Script & config checks: `bash -n deploy/deploy.sh` & `bash -n deploy/rollback.sh` (exit `0`, LF line endings), `git check-ignore -v ACCESS.md ACCESS.pa5.md deploy/backups/test.dump` (all ignored), `docker compose -f docker-compose.yml config --quiet` & `docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet` (exit `0`).
+
+---
+
+## 2026-12-15 — Implement PA#5 Task D2: Appeal Decision Author/Timestamp UI, `resolvedByName` API & 6-Step Criterion 2 E2E Script (Nguyễn Nhật Duy)
+
+- **Tool**: Antigravity (Implementing PA#5 Task `D2` on branch `feat/pa5-appeals-realtime-walkthrough` with offline verification across all 4 workspaces).
+- **Asked for**: Complete the code, tests, contract sync, and automated 6-step walkthrough script for PA#5 Task `D2` (`docs/task/pa5-team-tasks.md`, Rubric Criterion 2): add `resolvedByName` to `GradeAppealView` so students and TAs always see who decided, when, and why; display decision author, timestamp, and TA reason on both `REJECTED` and `ACCEPTED` appeal views; verify SSE realtime verdict streaming and RFC 9457 error boundaries; and author `scripts/e2e-pa5-walkthrough.mjs` covering all 6 walkthrough steps under `FAQ-02`, `FAQ-08`, `FAQ-11`, `FAQ-12`, `FAQ-13`, `FAQ-14`.
+- **Kept**:
+  - `docs/contract/reviews-and-results.md`: Documented additive `resolvedByName` in `GradeAppealView` (Section 3.6 & Section 5) following `.agents/skills/write-api-contract/SKILL.md`.
+  - `gateway/src/submissions/submissions.service.ts` & `gateway/test/grade-appeals.contract.spec.ts`: Added cached user display-name lookup (`resolveUserDisplayName`) populating `resolvedByName` across `getSubmissionResultForStudent`, `submitGradeAppealForStudent`, `listGradeAppealsForTa`, and `resolveGradeAppealForTa`, plus expanded contract tests verifying `resolvedByName`, `resolvedAt`, `taDecisionReason`, early appeal `409 lab-not-published`, `FAQ-14` reopen refusal, `FAQ-12` post-publish manual score, and cross-student `403 forbidden`.
+  - `web/src/types/submission.ts`, `web/src/api/mock-client.ts`, `web/src/pages/student/StudentLabSolvePage.tsx`, `web/src/pages/ta/TaReviewQueuePage.tsx`, `web/src/api/grade-appeals.spec.tsx`: Rendered `Người quyết định` (`resolvedByName`), formatted `resolvedAt`, and `taDecisionReason` on both `REJECTED` and `ACCEPTED` appeals on Student and TA views, with Vitest regression coverage.
+  - `scripts/e2e-pa5-walkthrough.mjs`, `README.md`, `docs/task/pa5-team-tasks.md`: Added zero-dependency Node.js 22 automated 6-step walkthrough script with real `text/event-stream` SSE frame verification (`snapshot` → `done`), self-contained C++17 compliant/violating solutions, explicit `banPatterns` on `C1`, strict `FAQ-12` deadline waiting (no early-close backdoor), and verification of both `REJECTED` (`FAQ-14`) and `ACCEPTED` (`FAQ-11`) appeal branches + `FAQ-12` `scoreAdjustments` + Step 6 `403 forbidden`.
+- **Changed**:
+  - Replaced an overly broad `screen.getByText(/2027/)` assertion in `web/src/api/grade-appeals.spec.tsx` after Vitest caught multiple date nodes (`Hạn nộp`, `Công bố lúc`, `Lúc:`), scoping the check directly to the `Người quyết định:` metadata element so both author name and decision timestamp are verified strictly inside the appeal record.
+  - Formatted `gateway/src/submissions/submissions.service.ts` and `gateway/test/grade-appeals.contract.spec.ts` with Prettier after `npm run format:check` flagged style differences.
+  - Added explicit `banPatterns: ['std::sort', 'std::stable_sort', 'qsort']` alongside `checkType: 'HARD_RULE'` in `scripts/e2e-pa5-walkthrough.mjs` after auditing `gateway/src/labs/labs.controller.ts`.
+- **Rejected**:
+  - Adding an early-close lab button or bypassing the deadline gate in `scripts/e2e-pa5-walkthrough.mjs` (strictly forbidden by `FAQ-12`; uses a configurable short `DEADLINE_SECONDS` and waits for the deadline to pass instead).
+  - Quoting or importing dev-set solutions from `leetkob-eval/` inside `scripts/e2e-pa5-walkthrough.mjs` (uses self-contained C++17 solutions instead).
+- **Validation**:
+  - All 4 canonical offline quality gates passed: `npm run lint` (0 errors/warnings across Gateway, Web, Judge, Checker), `npm run format:check` (all 4 services clean), `npm run typecheck` (3 TS workspaces + Checker `mypy` 20 files clean), `npm run test` (**291/291 passed**: Gateway Jest 26 suites / 150 tests, Web Vitest 13 files / 46 tests, Judge Jest 8 suites / 31 tests, Checker Pytest 64 tests).
+  - Gateway e2e (`npm run test:e2e --workspace=gateway`): `1/1` passed; production builds (`npm run build --workspace=gateway`, `npm run build --workspace=web`): exit `0`; `node --check scripts/e2e-pa5-walkthrough.mjs`: exit `0` (LF line endings). Live HTTPS walkthrough verification on `https://leetkob.mangament.io.vn/` is ready to execute once deployed.
