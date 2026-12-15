@@ -138,10 +138,13 @@ else
   docker compose "${COMPOSE_FILES[@]}" up -d --build
 fi
 
-echo "==> [5/6] Waiting for local health and version checks (http://127.0.0.1:8080)..."
+WEB_PORT="${WEB_PORT:-$(read_env_var "WEB_PORT")}"
+WEB_PORT="${WEB_PORT:-8080}"
+
+echo "==> [5/6] Waiting for local health and version checks (http://127.0.0.1:${WEB_PORT})..."
 for i in $(seq 1 30); do
-  if curl -sf http://127.0.0.1:8080/healthz >/dev/null && curl -sf http://127.0.0.1:8080/api/health >/dev/null; then
-    VERSION_JSON="$(curl -sf http://127.0.0.1:8080/api/version || true)"
+  if curl -sf "http://127.0.0.1:${WEB_PORT}/healthz" >/dev/null && curl -sf "http://127.0.0.1:${WEB_PORT}/api/health" >/dev/null; then
+    VERSION_JSON="$(curl -sf "http://127.0.0.1:${WEB_PORT}/api/version" || true)"
     echo "    Health checks OK! /api/version => ${VERSION_JSON}"
     if [[ -n "${VERSION_JSON}" ]] && ! echo "${VERSION_JSON}" | grep -Fq "\"commit\":\"${APP_COMMIT_SHA}\""; then
       echo "WARNING: /api/version commit does not match expected APP_COMMIT_SHA=${APP_COMMIT_SHA}." >&2
@@ -167,5 +170,5 @@ if [[ "${DEPLOY_MODE}" == "https" ]]; then
   echo "Public HTTPS URL: https://${DOMAIN}"
   echo "Verify externally: curl -sf https://${DOMAIN}/healthz && curl -sf https://${DOMAIN}/api/health && curl -sf https://${DOMAIN}/api/version"
 else
-  echo "Loopback endpoint ready at http://127.0.0.1:8080 (point cloudflared tunnel here)."
+  echo "Loopback endpoint ready at http://127.0.0.1:${WEB_PORT} (point cloudflared tunnel here)."
 fi

@@ -12,10 +12,19 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT_DIR}"
 
 DEPLOY_MODE="${DEPLOY_MODE:-https}"
+ENV_FILE="${ROOT_DIR}/.env"
 BACKUP_DIR="${ROOT_DIR}/deploy/backups"
 COMPOSE_FILES=(-f docker-compose.yml -f docker-compose.prod.yml)
 SERVICE_IMAGES=(leetkob-gateway leetkob-web leetkob-checker leetkob-judge-worker)
 TARGET_REF=""
+
+read_env_var() {
+  local key="$1"
+  if [[ ! -f "${ENV_FILE}" ]]; then
+    return 0
+  fi
+  grep -E "^${key}=" "${ENV_FILE}" | tail -n 1 | cut -d'=' -f2- | tr -d '\r' || true
+}
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -88,10 +97,13 @@ else
   docker compose "${COMPOSE_FILES[@]}" up -d --no-build --force-recreate --no-deps gateway web checker judge-worker
 fi
 
-echo "==> [4/4] Waiting for rolled-back services to report healthy..."
+WEB_PORT="${WEB_PORT:-$(read_env_var "WEB_PORT")}"
+WEB_PORT="${WEB_PORT:-8080}"
+
+echo "==> [4/4] Waiting for rolled-back services to report healthy (http://127.0.0.1:${WEB_PORT})..."
 for i in $(seq 1 30); do
-  if curl -sf http://127.0.0.1:8080/healthz >/dev/null && curl -sf http://127.0.0.1:8080/api/health >/dev/null; then
-    VERSION_JSON="$(curl -sf http://127.0.0.1:8080/api/version || true)"
+  if curl -sf "http://127.0.0.1:${WEB_PORT}/healthz" >/dev/null && curl -sf "http://127.0.0.1:${WEB_PORT}/api/health" >/dev/null; then
+    VERSION_JSON="$(curl -sf "http://127.0.0.1:${WEB_PORT}/api/version" || true)"
     echo "    Rollback health checks OK! /api/version => ${VERSION_JSON}"
     break
   fi
