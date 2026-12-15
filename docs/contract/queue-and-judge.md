@@ -33,6 +33,7 @@ LeeTKOB uses the normalized `submission_jobs` table as a transactional outbox an
 {
   "id": "job_4b2a9d10-3c1f-4e8a-9b72-123456789abc",
   "submissionId": "sub_9f8c1b82-412e-4b68-8a8b-18a7c6f0923e",
+  "traceId": "8f2a9c4e-6b12-4a91-9e12-55d1c08a9910",
   "labId": "lab_018f2d5e-7a91-7f3c-b26a-98124d63e001",
   "studentId": "std_23120244",
   "studentIdentifiers": [
@@ -159,3 +160,32 @@ Even if a worker crashes mid-processing and a job is reclaimed and executed a se
 - `submission_test_results`: `PRIMARY KEY (submission_id, ordinal)` with `ON CONFLICT DO UPDATE` + `DELETE WHERE ordinal > total_tests` guarantees exactly one per-test verdict set.
 - `constraint_findings`: `UNIQUE (submission_id, constraint_id)` with `ON CONFLICT DO UPDATE` guarantees exactly one finding per constraint.
 - `model_call_logs`: `UNIQUE (submission_id, call_ordinal)` with `ON CONFLICT DO UPDATE` + partial unique index `uniq_model_call_logs_req_id` prevents duplicate call logs while safely recording `TIMEOUT` / `PROVIDER_ERROR` entries with empty `request_id`.
+
+---
+
+## 6. Distributed Tracing, Structured Logs & Privacy Invariants (`PA#5 Task D3 + K1`)
+
+1. **End-to-End Trace Propagation (`traceId`):**
+   - Gateway resolves `traceId` from `X-Request-Id` (or generates a UUID v4) on `POST /labs/{labId}/submissions` and persists it on `submissions.trace_id`, `submission_jobs.trace_id`, and `submission_jobs.payload.traceId`.
+   - `judge-worker` preserves `job.traceId` across both `JUDGE` and `CHECK` stages (falling back to `job:<jobId>:sub:<submissionId>` only when legacy/test jobs omit `traceId`) and forwards it to `checker` in the `X-Request-Id` HTTP header.
+2. **Additive Checker Span Timing Fields (Backward-Compatible for `K1`):**
+   - `POST /check` responses may additively include:
+     - `hardRulesMs?: number` (non-negative integer ms spent in AST hard rules)
+     - `hardRulesStartedAt?: string` & `hardRulesEndedAt?: string` (ISO 8601 UTC)
+     - `callLogs[i].startedAt?: string` & `callLogs[i].endedAt?: string` (ISO 8601 UTC)
+   - When `K1` has not yet supplied these optional fields, `judge-worker` derives deterministic span bounds from the `POST /check` window and each `callLog.latencyMs` without failing schema validation.
+3. **7-Step Distributed Trace (`submission_trace_spans`):**
+   Every submission trace records ordered spans with `{ id, submissionId, traceId, service, spanName, status, startedAt, endedAt, durationMs, metadata }`:
+   1. `http.submit` (`gateway`) — HTTP receipt, validation & atomic enqueue.
+   2. `queue.wait_judge` (`judge-worker`) — time queued before `JUDGE` claim.
+   3. `judge.sandbox` (`judge-worker`) — isolated C++17 compile + test execution (`overallVerdict`, `testCount`, `passedTests`, `maxTimeMs`, `maxMemoryKb`).
+   4. `queue.wait_check` (`judge-worker`) — time queued between `AC` promotion and `CHECK` claim.
+   5. `checker.hard_rules` (`checker`) — AST ban-list rule pass duration (`hardRuleCount`).
+   6. `checker.llm_call` (`checker`) — one span per semantic model call carrying `{ callOrdinal, model, inputTokens, outputTokens, estimatedCostUsd, status, requestId }`.
+   7. `store.verdict` (`judge-worker`) — final verdict/finding persistence transaction.
+4. **Unified Structured Logs (`observability_logs` & `stdout` JSON):**
+   - All three services emit single-line JSON `{ ts, level, service, traceId, requestId?, submissionId?, labId?, event, durationMs?, metadata? }`.
+   - Gateway persists submission lifecycle logs and `judge-worker` persists both worker logs and checker completion summaries into `observability_logs` so querying by **one `submissionId`** returns structured logs across `gateway`, `judge-worker`, and `checker`.
+5. **Strict Secret & PII Redaction Invariant (PA#5 Criterion 3 Penalty Guard):**
+   - Neither `observability_logs`, `submission_trace_spans`, `stdout`/`stderr`, nor any read-only observability API may EVER contain API keys (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `JWT_SECRET`, `sk-ant-*`, `AIza*`), student PII (`displayName`, `username`, `email`, MSSV, `studentIdentifiers`), or prompt/code fields (`sanitized_prompt`, `sanitizedPrompt`, `sourceCode`, `source_code`, `rawResponse`, `raw_response`).
+   - Observability queries MUST NEVER `SELECT` `sanitized_prompt`, `raw_response`, or `submissions.code`.
