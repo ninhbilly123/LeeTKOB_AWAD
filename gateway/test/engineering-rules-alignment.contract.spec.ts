@@ -412,7 +412,7 @@ describe('API & Contract Alignment with write-api-contract & engineering-rules.m
 
   it('AC3: /v1/* path versioning alias routes identically and preserves /v1/* in RFC 9457 instance', async () => {
     const healthV1 = await request(app.getHttpServer()).get('/v1/health').expect(200);
-    expect(healthV1.body).toEqual({ status: 'ok', persistence: 'memory' });
+    expect(healthV1.body).toEqual({ status: 'ok', persistence: 'memory', commit: 'dev' });
 
     const loginV1 = await request(app.getHttpServer())
       .post('/v1/auth/login')
