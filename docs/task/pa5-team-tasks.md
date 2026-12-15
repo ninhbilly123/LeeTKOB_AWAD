@@ -51,7 +51,7 @@ Phân bổ theo yêu cầu nhóm, lấy **tổng khối lượng PA#5 = `100%` (
     - Thêm `ACCESS.md` (và `ACCESS.*.md`) vào [`.gitignore`](../../.gitignore); bổ sung script hoặc tài liệu tạo nhóm tài khoản chấm điểm riêng (không dùng mật khẩu cá nhân).
   - **Tiêu chuẩn hoàn thành (DoD):** Unit/contract test cho `GET /version` & footer; `deploy/deploy.sh` & `deploy/rollback.sh` qua `bash -n`; `git check-ignore ACCESS.md` trả khớp; 4 quality gates xanh.
 
-- [ ] **D2 · Hoàn thiện Publishing, Appeals, Realtime SSE & Bộ kiểm thử E2E 6 bước Walkthrough (`10%` · `2 SP` · Tiêu chí 2).**
+- [x] **D2 · Hoàn thiện Publishing, Appeals, Realtime SSE & Bộ kiểm thử E2E 6 bước Walkthrough (`10%` · `2 SP` · Tiêu chí 2).**
   - _Nhánh:_ `feat/pa5-appeals-realtime-walkthrough`
   - **Rà soát & củng cố luồng Appeals + UI theo `FAQ-02`, `FAQ-08`, `FAQ-11`, `FAQ-12`, `FAQ-13`, `FAQ-14`:**
     - Trong [`gateway/src/submissions/submissions.service.ts`](../../gateway/src/submissions/submissions.service.ts) (`toGradeAppealView`): bổ sung `resolvedByName` (tên/username TA quyết định) bên cạnh `resolvedBy`, `resolvedAt` và `taDecisionReason` để giao diện sinh viên và TA hiển thị đầy đủ **ai đã quyết định, lúc nào và vì sao** mà không hiện mỗi raw ID.

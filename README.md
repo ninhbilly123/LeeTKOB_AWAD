@@ -230,3 +230,21 @@ npm run test:sandbox --workspace=judge
 ```
 
 The same suite runs automatically in GitHub Actions (`.github/workflows/ci.yml` — jobs `Sandbox Security Suite (9 Minimums — Docker)` and `Eval Gate (Dev & Team Real-Model Eval)`) on pull requests, pushes to `main`, and the `pa3`/`pa4` release tags, while keeping the 4 canonical README checks 100% offline. See [PA4.md](PA4.md) for the PA#4 eval gate, 3 repeated dev runs, guardrails, and held-out details.
+
+---
+
+## 10. PA#5 Criterion 2 Walkthrough E2E (`scripts/e2e-pa5-walkthrough.mjs`)
+
+Run the automated 6-step Criterion 2 walkthrough (lab creation with hard-rule + semantic constraints, Student 1 & Student 2 submissions with live SSE verdict streaming, pre-publish privacy + early appeal `409 lab-not-published`, TA review + idempotent Publish after deadline, both `REJECTED` + `FAQ-14` reopen block and `ACCEPTED` score update with `resolvedByName`/`resolvedAt`/`taDecisionReason`, `FAQ-12` post-publish manual score, and cross-student `403 forbidden`) against either local Docker Compose or a public HTTPS deployment:
+
+```bash
+# Local Docker Compose (uses demo accounts by default)
+node scripts/e2e-pa5-walkthrough.mjs
+
+# Public HTTPS deployment (supply marking accounts from ACCESS.md via env)
+GATEWAY_URL="https://<PUBLIC_DOMAIN>/api" CLASS_ID="class_pa5_cs101" \
+  TA_USERNAME="marking_ta1" TA_PASSWORD="<ta-pass>" \
+  STUDENT1_USERNAME="marking_student1" STUDENT1_PASSWORD="<stu1-pass>" \
+  STUDENT2_USERNAME="marking_student2" STUDENT2_PASSWORD="<stu2-pass>" \
+  EXPECT_REAL_MODEL=1 node scripts/e2e-pa5-walkthrough.mjs
+```
