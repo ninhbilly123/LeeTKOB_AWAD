@@ -44,9 +44,11 @@ npm ci
 # 2. Install quality check tools for Python (checker)
 python -m pip install -r checker/requirements-dev.txt
 
-# 3. Database migrations & optional PA#3 demo seed (explicit step, never inside npm start)
+# 3. Database migrations & optional seeds (explicit step, never inside npm start)
 npm run db:migrate --workspace=gateway
 npm run db:seed:demo --workspace=gateway
+# Provision dedicated PA#5 marking accounts with random passwords (never commit ACCESS.md):
+npm run db:seed:grading --workspace=gateway -- --public-url https://<PUBLIC_DOMAIN> > ACCESS.md
 # Rollback latest migration if needed:
 npm run db:migrate:down --workspace=gateway
 
@@ -54,7 +56,7 @@ npm run db:migrate:down --workspace=gateway
 npm run dev --workspace=web
 ```
 
-With Docker Compose (`docker compose up --build`), `postgres` starts first, `gateway-migrate` runs the SQL migrations (`0001`–`0005`), `gateway-seed` optionally seeds the 5 PA#3 demo accounts when `ALLOW_DEMO_SEED=true` (otherwise exits `0`), `gateway` serves the REST API (including SSE realtime submission updates, C2 `.zip` test upload, and Admin observability/Prometheus metrics), `judge-worker` + `checker` process async C++17 judging and constraint checking, and `web` serves the React SPA at `http://localhost:8080` (`${WEB_PORT:-8080}`) with a same-origin Nginx reverse proxy (`/api/* -> http://gateway:3000/*`). Set `VITE_SHOW_DEMO_ACCOUNTS=true` when building the `web` container if you want the 5 PA#3 quick-login demo buttons on `/login`. See [docs/database-plan.md](docs/database-plan.md) for the full normalized PostgreSQL 16 schema and index design.
+With Docker Compose (`docker compose up --build`), `postgres` starts first, `gateway-migrate` runs the SQL migrations (`0001`–`0005`), `gateway-seed` optionally seeds the 5 PA#3 demo accounts when `ALLOW_DEMO_SEED=true` (otherwise exits `0`), `gateway` serves the REST API (including `GET /version` & `GET /v1/version`, `GET /health` with release commit hash, SSE realtime submission updates, C2 `.zip` test upload, and Admin observability/Prometheus metrics), `judge-worker` + `checker` process async C++17 judging and constraint checking, and `web` serves the React SPA at `http://localhost:8080` (`${WEB_PORT:-8080}`) with a same-origin Nginx reverse proxy (`/api/* -> http://gateway:3000/*`) and persistent `Build: <short-sha>` footer (`APP_COMMIT_SHA` / `VITE_APP_COMMIT_SHA`). For production HTTPS deploys and one-command rollback (`./deploy/deploy.sh` & `./deploy/rollback.sh`), see [deploy/README.md](deploy/README.md). Set `VITE_SHOW_DEMO_ACCOUNTS=true` when building the `web` container if you want the 5 PA#3 quick-login demo buttons on `/login`. See [docs/database-plan.md](docs/database-plan.md) for the full normalized PostgreSQL 16 schema and index design.
 
 For local development with Vite connected directly to a running Gateway:
 

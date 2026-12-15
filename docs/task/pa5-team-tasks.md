@@ -39,7 +39,7 @@ Phân bổ theo yêu cầu nhóm, lấy **tổng khối lượng PA#5 = `100%` (
 
 ### Nguyễn Nhật Duy · `23120244` · **`70%` khối lượng (`14 SP` / `28 giờ`)**
 
-- [ ] **D1 · Version Endpoint, UI Footer Commit Hash, Rollback Script & Chặn commit `ACCESS.md` (`10%` · `2 SP` · Tiêu chí 1).**
+- [x] **D1 · Version Endpoint, UI Footer Commit Hash, Rollback Script & Chặn commit `ACCESS.md` (`10%` · `2 SP` · Tiêu chí 1).**
   - _Nhánh:_ `feat/pa5-version-and-rollback`
   - **Version endpoint & Footer hiển thị commit `pa5`:**
     - Cập nhật [`gateway/src/app.controller.ts`](../../gateway/src/app.controller.ts) & [`gateway/src/app.service.ts`](../../gateway/src/app.service.ts): thêm endpoint công khai `GET /version` (và alias `/v1/version`) trả `{ commit, buildTime, service: "leetkob-gateway" }` đọc từ biến môi trường `APP_COMMIT_SHA` (cũng bổ sung trường `commit` vào `GET /health`).

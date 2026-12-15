@@ -9,6 +9,9 @@ node_modules/
 .env.*.local
 marking.env
 marking.*.env
+ACCESS.md
+ACCESS.*.md
+deploy/backups/
 *.pem
 *.key
 

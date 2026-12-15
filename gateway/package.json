@@ -10,6 +10,7 @@
     "db:migrate": "ts-node src/persistence/migrate.cli.ts up",
     "db:migrate:down": "ts-node src/persistence/migrate.cli.ts down",
     "db:seed:demo": "ts-node src/persistence/seed-demo.cli.ts",
+    "db:seed:grading": "ts-node src/persistence/seed-grading.cli.ts",
     "lint": "eslint \"{src,test}/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\"",
     "typecheck": "tsc --noEmit",

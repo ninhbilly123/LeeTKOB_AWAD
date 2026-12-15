@@ -18,9 +18,13 @@ services:
 
   # Explicit one-shot migration step executed before Gateway & Worker start (Session 04 & 08)
   gateway-migrate:
+    image: leetkob-gateway:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: gateway/Dockerfile
+      args:
+        APP_COMMIT_SHA: ${APP_COMMIT_SHA:-dev}
+        APP_BUILD_TIME: ${APP_BUILD_TIME:-}
     restart: 'no'
     depends_on:
       postgres:
@@ -32,9 +36,13 @@ services:
 
   # Optional one-shot demo seed (runs ONLY when ALLOW_DEMO_SEED=true; exits 0 otherwise)
   gateway-seed:
+    image: leetkob-gateway:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: gateway/Dockerfile
+      args:
+        APP_COMMIT_SHA: ${APP_COMMIT_SHA:-dev}
+        APP_BUILD_TIME: ${APP_BUILD_TIME:-}
     restart: 'no'
     depends_on:
       postgres:
@@ -53,9 +61,13 @@ services:
       ]
 
   gateway:
+    image: leetkob-gateway:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: gateway/Dockerfile
+      args:
+        APP_COMMIT_SHA: ${APP_COMMIT_SHA:-dev}
+        APP_BUILD_TIME: ${APP_BUILD_TIME:-}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -89,6 +101,7 @@ services:
 
   # Non-root Nginx frontend serving React SPA + same-origin /api/* reverse proxy to Gateway
   web:
+    image: leetkob-web:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: web/Dockerfile
@@ -96,6 +109,8 @@ services:
         VITE_API_MODE: http
         VITE_API_BASE_URL: /api
         VITE_SHOW_DEMO_ACCOUNTS: ${VITE_SHOW_DEMO_ACCOUNTS:-false}
+        VITE_APP_COMMIT_SHA: ${VITE_APP_COMMIT_SHA:-${APP_COMMIT_SHA:-dev}}
+        VITE_APP_BUILD_TIME: ${VITE_APP_BUILD_TIME:-${APP_BUILD_TIME:-}}
     restart: unless-stopped
     depends_on:
       gateway:
@@ -110,6 +125,7 @@ services:
 
   # Isolated internal Constraint Checker service (ONLY container holding LLM API keys)
   checker:
+    image: leetkob-checker:${IMAGE_TAG:-latest}
     build:
       context: ./checker
       dockerfile: Dockerfile
@@ -169,6 +185,7 @@ services:
 
   # Standalone Judge & Checker Queue Worker (Task N1 + N2; strictly NO GEMINI_API_KEY in env)
   judge-worker:
+    image: leetkob-judge-worker:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: judge/Dockerfile
