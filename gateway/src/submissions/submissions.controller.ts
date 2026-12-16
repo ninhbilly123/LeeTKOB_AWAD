@@ -197,7 +197,9 @@ export class SubmissionsController {
       body.code,
       idempotencyKey,
       req.receivedAt,
+      req.requestId,
     );
+    req.submissionId = result.id;
 
     res.setHeader('Location', `/labs/${labId}/submissions/${result.id}`);
     res.setHeader('Idempotency-Key', idempotencyKey);

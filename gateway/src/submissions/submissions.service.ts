@@ -193,6 +193,7 @@ export class SubmissionsService {
     code: string,
     idempotencyKey: string,
     receivedAt: number = Date.now(),
+    traceId?: string,
   ): Promise<SubmissionResponse> {
     const payloadHash = createHash('sha256').update(JSON.stringify({ labId, code })).digest('hex');
     return this.store.createSubmissionAtomicAsync({
@@ -202,6 +203,7 @@ export class SubmissionsService {
       idempotencyKey,
       payloadHash,
       receivedAt,
+      traceId,
     });
   }
 

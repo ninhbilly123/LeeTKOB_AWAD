@@ -65,7 +65,7 @@ Phân bổ theo yêu cầu nhóm, lấy **tổng khối lượng PA#5 = `100%` (
     - Viết `scripts/e2e-pa5-walkthrough.mjs` trong [`scripts/`](../../scripts/) chạy được vào cả local lẫn URL public HTTPS, thực thi trọn vẹn **6 bước Tiêu chí 2** của rubric: tạo lab với `deadline` ngắn (vẫn giữ nguyên chặt `FAQ-12` cấm Publish trước hạn nộp, không thêm nút đóng lab sớm), cho **SV2 nộp bài vi phạm cả 2 ràng buộc** (1 luật cứng + 1 ngữ nghĩa → có **2 khoản trừ** sau Publish) để Bước 5 chứng minh trọn vẹn **cả hai nhánh** (*bác khoản trừ 1 có lý do + chặn mở lại theo `FAQ-14`*, và *chấp nhận khoản trừ 2 làm đổi điểm công bố kèm người duyệt/thời điểm/lý do*), kiểm chứng SSE realtime, kiểm chứng lỗi bước 2 & bước 6, và cập nhật contract test trong `gateway/test/` + `web/src/`.
   - **Tiêu chuẩn hoàn thành (DoD):** Contract tests + Vitest + `e2e-pa5-walkthrough.mjs` chạy xanh 100%; liệt kê rõ danh sách mã FAQ đã áp dụng để đưa vào `PA5.md`.
 
-- [ ] **D3 · Structured Logs Thống Nhất, Distributed Trace Xuyên Hàng Đợi & Kiểm toán Chống Lộ Secret/PII (`15%` · `3 SP` · Tiêu chí 3 — Phần A).**
+- [x] **D3 · Structured Logs Thống Nhất, Distributed Trace Xuyên Hàng Đợi & Kiểm toán Chống Lộ Secret/PII (`15%` · `3 SP` · Tiêu chí 3 — Phần A).**
   - _Nhánh:_ `feat/pa5-structured-logs-and-tracing` _(Tier 2: cập nhật migration DB & contract nội bộ trước khi code)_
   - **Thống nhất Structured JSON Logs (`level`, `time`, `service`, `submissionId`, `traceId`):**
     - Cập nhật [`gateway/src/configure-app.ts`](../../gateway/src/configure-app.ts) và các điểm tạo/chấm/duyệt bài trong `gateway/src/submissions/`: mọi log dòng liên quan đến submission đều xuất JSON chuẩn gồm `{ ts, level, service, traceId, requestId, submissionId, labId, event, durationMs, ... }`.

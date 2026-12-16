@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { HttpCheckerClient } from './checker/checker-http.client';
 import { loadWorkerConfig } from './config';
+import { buildSanitizedWorkerLog } from './observability/structured-logger';
 import { PostgresJobStore } from './queue/job-store';
 import { JudgeWorker } from './queue/worker';
 import { DockerSandboxRunner } from './sandbox/docker-runner';
@@ -145,20 +146,46 @@ async function bootstrap(): Promise<void> {
       healthTimer = null;
     }
     removeHealthHeartbeat(config.healthFilePath);
-    console.log(
-      `[judge-worker] Received ${signal}; draining in-flight job(s) and shutting down...`,
+    process.stdout.write(
+      `${
+        buildSanitizedWorkerLog({
+          level: 'info',
+          event: 'worker_shutdown_started',
+          metadata: { workerId: config.workerId, signal },
+        }).jsonLine
+      }\n`,
     );
     await worker.stop();
     await jobStore.close();
-    console.log('[judge-worker] Clean shutdown complete.');
+    process.stdout.write(
+      `${
+        buildSanitizedWorkerLog({
+          level: 'info',
+          event: 'worker_shutdown_completed',
+          metadata: { workerId: config.workerId, signal },
+        }).jsonLine
+      }\n`,
+    );
     process.exit(0);
   };
 
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
   process.on('SIGINT', () => void shutdown('SIGINT'));
 
-  console.log(
-    `[judge-worker] Starting id=${config.workerId} concurrency=${config.workerConcurrency} sandbox=${config.sandboxMode} image=${config.sandboxImage} checkerUrl=${config.checkerUrl}`,
+  process.stdout.write(
+    `${
+      buildSanitizedWorkerLog({
+        level: 'info',
+        event: 'worker_starting',
+        metadata: {
+          workerId: config.workerId,
+          concurrency: config.workerConcurrency,
+          sandboxMode: config.sandboxMode,
+          sandboxImage: config.sandboxImage,
+          checkerUrl: config.checkerUrl,
+        },
+      }).jsonLine
+    }\n`,
   );
   await worker.start();
   await refreshHealth();
@@ -168,6 +195,14 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((err) => {
-  console.error('[judge-worker] Fatal startup error:', err instanceof Error ? err.message : err);
+  process.stderr.write(
+    `${
+      buildSanitizedWorkerLog({
+        level: 'error',
+        event: 'worker_fatal_startup_error',
+        metadata: { error: err instanceof Error ? err.message : String(err) },
+      }).jsonLine
+    }\n`,
+  );
   process.exit(1);
 });

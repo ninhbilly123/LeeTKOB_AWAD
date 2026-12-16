@@ -144,6 +144,11 @@ function validateCheckerResponse(
     ? (obj.callLogs as ModelCallLog[])
     : [];
 
+  const hardRulesMs =
+    typeof obj.hardRulesMs === 'number' && Number.isFinite(obj.hardRulesMs) && obj.hardRulesMs >= 0
+      ? Math.round(obj.hardRulesMs)
+      : undefined;
+
   return {
     submissionId: obj.submissionId,
     results: findings,
@@ -151,6 +156,11 @@ function validateCheckerResponse(
     promptVersion: typeof obj.promptVersion === 'string' ? obj.promptVersion : null,
     checkedAt: typeof obj.checkedAt === 'string' ? obj.checkedAt : new Date().toISOString(),
     callLogs,
+    ...(hardRulesMs !== undefined ? { hardRulesMs } : {}),
+    ...(typeof obj.hardRulesStartedAt === 'string'
+      ? { hardRulesStartedAt: obj.hardRulesStartedAt }
+      : {}),
+    ...(typeof obj.hardRulesEndedAt === 'string' ? { hardRulesEndedAt: obj.hardRulesEndedAt } : {}),
   };
 }
 
