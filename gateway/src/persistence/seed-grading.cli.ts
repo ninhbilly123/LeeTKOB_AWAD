@@ -63,6 +63,7 @@ export function buildGradingSeedPlan(env: NodeJS.ProcessEnv = process.env): Grad
   const ta2Password = resolvePassword(env, 'MARKING_TA2_PASSWORD');
   const student1Password = resolvePassword(env, 'MARKING_STUDENT1_PASSWORD');
   const student2Password = resolvePassword(env, 'MARKING_STUDENT2_PASSWORD');
+  const observerPassword = resolvePassword(env, 'MARKING_OBSERVER_PASSWORD');
 
   const accounts: GradingAccountSpec[] = [
     {
@@ -114,6 +115,17 @@ export function buildGradingSeedPlan(env: NodeJS.ProcessEnv = process.env): Grad
       password: student2Password,
       passwordHash: hashPassword(student2Password),
       classLabel: 'PA5-CS101 (class_pa5_cs101)',
+    },
+    {
+      id: 'usr_pa5_observer',
+      username: 'marking_observer',
+      email: 'marking.observer@leetkob.edu.vn',
+      displayName: 'PA5 Marking Observer (Read-Only)',
+      role: 'OBSERVER',
+      password: observerPassword,
+      passwordHash: hashPassword(observerPassword),
+      classLabel:
+        'Read-only Observability (/admin/observability, /admin/metrics, /admin/logs, /admin/traces, /admin/alerts)',
     },
   ];
 
@@ -247,7 +259,7 @@ export function renderAccessMarkdown(plan: GradingSeedPlan, publicUrl: string): 
     '## Walkthrough Notes',
     '',
     '- Per FAQ-12, labs can only be published after their deadline passes. When testing Criterion 2 Step 1, set a short deadline (e.g. +2 minutes) before publishing.',
-    '- Include the read-only `OBSERVER` credentials here once Task D4 is merged before packaging the final PA#5 ZIP.',
+    '- Use `marking_observer` (`OBSERVER` role) for Criterion 3 read-only verification of dashboard KPIs, structured logs, 7-span trace waterfalls, and SLO alert history; all non-observability and mutation endpoints return `403 Forbidden`.',
     '',
   ].join('\n');
 }

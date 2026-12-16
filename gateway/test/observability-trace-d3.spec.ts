@@ -8,7 +8,10 @@ import {
   sanitizeObservabilityMetadata,
 } from '../src/observability/log-redactor';
 import { ObservabilityService } from '../src/observability/observability.service';
-import { LATEST_MIGRATION_VERSION, listMigrationPairs } from '../src/persistence/migrations';
+import {
+  OBSERVABILITY_TRACES_MIGRATION_VERSION,
+  listMigrationPairs,
+} from '../src/persistence/migrations';
 import type { PgPoolLike, PgQueryResult } from '../src/persistence/pg.types';
 import { PostgresPersistence } from '../src/persistence/postgres.store';
 import { createTestApp } from './support/test-app';
@@ -37,7 +40,7 @@ describe('PA#5 Task D3: Unified Structured Logs, Cross-Queue 7-Span Trace & Secr
 
   it('defines migration 0006 with lock_timeout, nullable trace_id, 7-span CHECK, observability_logs, slo_alert_events, and clean down rollback', () => {
     const pairs = listMigrationPairs();
-    const m0006 = pairs.find((p) => p.version === LATEST_MIGRATION_VERSION);
+    const m0006 = pairs.find((p) => p.version === OBSERVABILITY_TRACES_MIGRATION_VERSION);
     expect(m0006).toBeDefined();
     expect(m0006!.version).toBe('0006_add_observability_traces_and_alerts');
 

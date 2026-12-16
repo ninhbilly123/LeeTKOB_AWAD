@@ -10,9 +10,12 @@ describe('Dedicated PA#5 Grading Account Provisioning (Task D1)', () => {
   it('generates distinct strong random passwords with verifiable scrypt hashes when env overrides are absent', () => {
     const plan = buildGradingSeedPlan({});
 
-    expect(plan.accounts).toHaveLength(5);
+    expect(plan.accounts).toHaveLength(6);
     const passwords = new Set(plan.accounts.map((a) => a.password));
-    expect(passwords.size).toBe(5);
+    expect(passwords.size).toBe(6);
+    expect(
+      plan.accounts.some((a) => a.username === 'marking_observer' && a.role === 'OBSERVER'),
+    ).toBe(true);
 
     for (const acc of plan.accounts) {
       expect(acc.password.length).toBeGreaterThanOrEqual(16);
@@ -50,8 +53,9 @@ describe('Dedicated PA#5 Grading Account Provisioning (Task D1)', () => {
               { version: '0004_harden_constraint_revisions' },
               { version: '0005_add_lab_sample_seed' },
               { version: '0006_add_observability_traces_and_alerts' },
+              { version: '0007_add_observer_role' },
             ] as unknown as R[],
-            rowCount: 6,
+            rowCount: 7,
           };
         }
         return { rows: [] as R[], rowCount: 0 };
@@ -72,6 +76,8 @@ describe('Dedicated PA#5 Grading Account Provisioning (Task D1)', () => {
     const md = renderAccessMarkdown(plan, 'https://leetkob.mangament.io.vn/');
     expect(md).toContain('https://leetkob.mangament.io.vn/api/version');
     expect(md).toContain('marking_admin');
+    expect(md).toContain('marking_observer');
+    expect(md).toContain('| OBSERVER |');
     expect(md).toContain('AdminMarkingPassword!2026');
     expect(md).toContain('PA5-CS101');
   });
