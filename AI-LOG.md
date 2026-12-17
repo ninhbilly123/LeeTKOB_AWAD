@@ -1308,3 +1308,29 @@ Team Members:
 - **Validation**:
   - All 4 canonical offline quality gates passed: `npm run lint` (0 errors/warnings across Gateway, Web, Judge, Checker), `npm run format:check` (all 4 services clean), `npm run typecheck` (3 TS workspaces + Checker `mypy` 20 files clean), `npm run test` (**309/309 passed**: Gateway Jest 29 suites / 162 tests, Web Vitest 14 files / 49 tests, Judge Jest 9 suites / 34 tests, Checker Pytest 64 tests).
   - Gateway e2e (`npm run test:e2e --workspace=gateway`): `2/2` passed; production builds (`npm run build --workspace=gateway`, `npm run build --workspace=judge`): exit `0`.
+
+---
+
+## 2026-12-17 — Implement PA#5 Task K1 & K2 Offline Load Hardening: Checker Structured JSON Logs, AST/LLM Span Timings, Secret/PII Redaction & 80-Way Concurrency Audit (Huỳnh Đăng Khoa)
+
+- **Tool**: Antigravity (Implementing PA#5 Task `K1` and offline load/concurrency hardening for `K2` on branch `feat/pa5-checker-trace-spans-and-logs`).
+- **Asked for**: Complete Huỳnh Đăng Khoa's PA#5 tasks (`docs/task/pa5-team-tasks.md`):
+  - `K1`: Upgrade `checker/` to emit single-line structured JSON logs (`ts`, `level`, `service`, `traceId`, `requestId`, `submissionId`, `event`, `durationMs`), measure AST hard-rule duration (`hardRulesMs`, `hardRulesStartedAt`, `hardRulesEndedAt`) and per-call LLM span timings (`callOrdinal`, `startedAt`, `endedAt`, `latencyMs`, `model`, `inputTokens`, `outputTokens`, `estimatedCostUsd`, `status`) aligned with `D3` (`docs/contract/queue-and-judge.md` Section 6), and prove zero API keys, student PII, or prompts/source code leak to `stdout`/`stderr` on success, timeout, provider errors, or injection.
+  - `K2` (code & offline concurrency hardening): Audit `ThreadingHTTPServer`, `CHECKER_MIN_INTERVAL_MS`, `429`/`5xx` retry/backoff, socket cleanup, and cost reconciliation under 80 concurrent submissions.
+- **Kept**:
+  - `checker/src/structured_logger.py`: Created centralized single-line JSON logger with `_LOG_WRITE_LOCK` thread safety and `redact_sensitive_string` / `sanitize_log_value` scrubbing `sk-ant-*`, `sk-*`, `AIza*`, JWTs, `Bearer` tokens, `x-api-key`/`x-goog-api-key`/`authorization` headers, URL credentials, email addresses, runtime secret env vars, and `studentIdentifiers`, while stripping forbidden keys (`prompt`, `sourceCode`, `rawResponse`, `studentName`, `email`, etc.).
+  - `checker/src/models.py` & `checker/src/semantic_checker.py`: Added `hardRulesMs`, `hardRulesStartedAt`, `hardRulesEndedAt` across all 4 `CheckerResult` return paths (hard-rules-only, `MODEL_OFF=1`, `COST_CAP_EXCEEDED`, and normal semantic checking) and `callOrdinal`, `startedAt`, `endedAt` on every `ModelCallLog` entry (including budget-exhausted `TIMEOUT` entries), plus redaction of exception summaries.
+  - `checker/src/server.py`: Replaced plain-text `[checker-http]` logs in `log_message`, `log_error`, `handle_error`, and `main()` with structured JSON via `emit_structured_log`, tracked per-request `traceId`/`requestId`/`submissionId`/`studentIdentifiers`, and hardened `CheckerHttpServer` with `daemon_threads = True` and `request_queue_size = 128` for 80-way bursts.
+  - `checker/src/llm_client.py`: Scrubbed provider error details (`HTTPError` body, `URLError.reason`, connection errors) via `redact_sensitive_string` before raising `RuntimeError`, and closed `HTTPError` streams in `finally` to prevent file descriptor leaks during `429`/`5xx` retry bursts.
+  - `checker/tests/test_trace_and_redaction.py` & `checker/tests/test_load_concurrency.py`: Added 8 K1 trace/redaction tests and 2 K2 80-concurrent-request load/retry/cost-reconciliation tests.
+- **Changed**:
+  - Caught and fixed `socketserver.TCPServer.request_queue_size = 5` default, non-atomic `sys.stderr.write` across concurrent threads, and unclosed `urllib.error.HTTPError` response streams on retries by raising `request_queue_size = 128`, adding `_LOG_WRITE_LOCK`, and closing `exc` in `finally`.
+  - Caught a real timeout failure (`TimeoutError: timed out` in `test_80_concurrent_submissions_with_transient_429_503_and_cost_reconciliation`) on the first `pytest` run because real `time.sleep` inside `AnthropicHttpTransport` triggered 2.0s exponential backoff on `503` and globally bumped `_next_allowed_at` across 80 concurrent threads; injected bounded `sleep_fn` in the offline concurrency test (keeping production backoff/pacing intact) and added `test_80_concurrent_burst_degrades_to_timeout_without_5xx_under_pacing` to explicitly verify fast `TIMEOUT` degradation without `5xx`.
+  - Fixed 2 `ruff` `E501` (>100 char) lines in `checker/src/structured_logger.py`, `checker/tests/test_trace_and_redaction.py`, and `checker/tests/test_load_concurrency.py`.
+- **Rejected**:
+  - Running live `80`-submission load tests or fabricating production cost numbers without `D5`'s `load/` harness, `api.mwapi.dev` production credentials, and `D6`'s real incident post-mortem (kept `K2` unchecked in `docs/task/pa5-team-tasks.md` for the pending live VPS & post-mortem steps).
+  - Silencing or loosening `CHECKER_MIN_INTERVAL_MS` pacing in production `llm_client.py` just to speed up unit tests.
+- **Validation**:
+  - All 4 canonical offline quality gates passed after final code edits: `npm run lint` (0 errors/warnings across Gateway, Web, Judge, Checker Ruff), `npm run format:check` (Prettier + Ruff Format clean across 23 Checker files), `npm run typecheck` (3 TS workspaces + Checker `mypy --strict` 23 files clean), `npm run test` (**319/319 passed**: Gateway Jest 29 suites / 162 tests, Web Vitest 14 files / 49 tests, Judge Jest 9 suites / 34 tests, Checker Pytest 74 tests).
+  - `MODEL_OFF=1 python3 -m pytest checker -q`: `74 passed`.
+  - Live `K2` VPS 80-submission load run (`load/RESULT.md`) and `D6` post-mortem follow-up verification remain pending `D5`/`D6` completion on the public deployment.

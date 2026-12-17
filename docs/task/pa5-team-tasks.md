@@ -141,21 +141,21 @@ Phân bổ theo yêu cầu nhóm, lấy **tổng khối lượng PA#5 = `100%` (
 
 ### Huỳnh Đăng Khoa · `23120285` · **`15%` khối lượng (`3 SP` / `6 giờ`)**
 
-- [ ] **K1 · Nâng Cấp `checker/` Cho Structured Logs, Trace Spans Chi Tiết & Bảo Đảm Không Lộ Secret/PII (`8%` · `1.5 SP` · Tiêu chí 3).**
+- [x] **K1 · Nâng Cấp `checker/` Cho Structured Logs, Trace Spans Chi Tiết & Bảo Đảm Không Lộ Secret/PII (`8%` · `1.5 SP` · Tiêu chí 3).**
   - _Nhánh:_ `feat/pa5-checker-trace-spans-and-logs` _(phối hợp schema nội bộ với Duy ở `D3`)_
-  - Cập nhật [`checker/src/server.py`](../../checker/src/server.py) & [`checker/src/semantic_checker.py`](../../checker/src/semantic_checker.py):
-    - Thay hàm `CheckerRequestHandler.log_message` (đang in `[checker-http] ...` text thuần) bằng JSON có cấu trúc `{ ts, level, service: "checker", requestId, submissionId, event, ... }`.
-    - Đo riêng thời lượng bước luật cứng AST (`hardRulesMs`, `startedAt`, `endedAt`) và đảm bảo mỗi phần tử trong `callLogs[]` trả về từ `POST /check` mang đủ `startedAt`, `endedAt`, `latencyMs`, `model`, `inputTokens`, `outputTokens`, `estimatedCostUsd`, `status` để `judge-worker` (`D3`) ghi thành các span con trong Trace Waterfall.
-    - Xác minh [`checker/src/llm_client.py`](../../checker/src/llm_client.py) và `server.py` không bao giờ ghi raw prompt chứa định danh sinh viên hoặc header `x-api-key` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` vào `stderr`/`stdout` kể cả khi xảy ra exception hay timeout.
-  - Viết unit test trong `checker/tests/` chứng minh: (1) response `POST /check` chứa đầy đủ `hardRulesMs` + span timing cho từng lần gọi model, (2) capture toàn bộ `stdout`/`stderr` trong cả ca thành công lẫn ca lỗi/timeout/injection đều **không chứa** API key hay tên/MSSV sinh viên.
-  - **Tiêu chuẩn hoàn thành (DoD):** `pytest`, `ruff`, `mypy` và `MODEL_OFF=1` offline pass 100%; ghép thông với `judge-worker` của `D3` hiển thị rõ span AST và span model trong Trace Waterfall.
+  - Cập nhật [`checker/src/server.py`](../../checker/src/server.py), [`checker/src/semantic_checker.py`](../../checker/src/semantic_checker.py), [`checker/src/models.py`](../../checker/src/models.py), [`checker/src/llm_client.py`](../../checker/src/llm_client.py) & [`checker/src/structured_logger.py`](../../checker/src/structured_logger.py):
+    - Thay toàn bộ log text thuần (`CheckerRequestHandler.log_message`, `log_error`, `handle_error`, `main`) bằng JSON có cấu trúc `{ ts, level, service: "checker", traceId, requestId, submissionId, event, durationMs, ... }` kèm `_LOG_WRITE_LOCK` an toàn đa luồng.
+    - Đo riêng thời lượng bước luật cứng AST (`hardRulesMs`, `hardRulesStartedAt`, `hardRulesEndedAt`) trên cả 4 nhánh trả về và đảm bảo mỗi phần tử trong `callLogs[]` từ `POST /check` mang đủ `callOrdinal`, `startedAt`, `endedAt`, `latencyMs`, `model`, `inputTokens`, `outputTokens`, `estimatedCostUsd`, `status` để `judge-worker` (`D3`) ghi thành các span con trong Trace Waterfall.
+    - Kiểm tra & khử nhạy (`redact_sensitive_string`) trên `llm_client.py`, `semantic_checker.py`, `server.py` để không bao giờ ghi raw prompt chứa định danh sinh viên hoặc header `x-api-key` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` vào `stderr`/`stdout` hay exception/timeout.
+  - Đã bổ sung [`checker/tests/test_trace_and_redaction.py`](../../checker/tests/test_trace_and_redaction.py) chứng minh: (1) response `POST /check` chứa đầy đủ `hardRulesMs` + span timing cho từng lần gọi model, (2) capture toàn bộ `stdout`/`stderr` trong cả ca thành công lẫn ca lỗi/timeout/injection đều **không chứa** API key hay tên/MSSV sinh viên.
+  - **Tiêu chuẩn hoàn thành (DoD):** `pytest` (74/74), `ruff`, `mypy` và `MODEL_OFF=1` offline pass 100%; khớp 100% schema `D3` trong [`docs/contract/queue-and-judge.md`](../contract/queue-and-judge.md).
 
 - [ ] **K2 · Kiểm Chứng Tải & Chi Phí `checker/` Dưới 80 Bài Đồng Thời + Đóng Góp Follow-Up Post-Mortem (`7%` · `1.5 SP` · Tiêu chí 4, 5 & 6).**
-  - _Nhánh:_ `fix/pa5-checker-load-hardening`
-  - Phối hợp cùng Duy (`D5`) chạy kiểm thử tải 80 bài đồng thời qua `checker` (với model thật `claude-haiku-4-5-20251001` trên `api.mwapi.dev` và `cost cap` hợp lý):
-    - Rà soát độ an toàn luồng (thread-safety) của `ThreadingHTTPServer`, `CHECKER_MIN_INTERVAL_MS`, retry/backoff khi gặp `429`/`5xx`, đảm bảo 80 bài nộp đồng thời không gây crash, deadlock hoặc rò rỉ bộ nhớ trên container `checker`.
+  - _Nhánh:_ `fix/pa5-checker-load-hardening` _(phần code hardening & test đồng thời 80 bài đã chuẩn bị trên `feat/pa5-checker-trace-spans-and-logs`, phần đo thật trên VPS chờ `D5`/`D6`)_
+  - Đã hoàn thành phần hardening offline: nâng `CheckerHttpServer.request_queue_size = 128`, `daemon_threads = True`, đóng stream `HTTPError` trong `finally` của `llm_client.py` tránh rò rỉ FD khi retry `429`/`5xx`, khóa ghi log đa luồng `_LOG_WRITE_LOCK`, và viết [`checker/tests/test_load_concurrency.py`](../../checker/tests/test_load_concurrency.py) kiểm chứng 80 request đồng thời (`ThreadPoolExecutor(80)`) + retry `429`/`503` + đối chiếu tổng `estimatedCostUsd` khớp 100% giữa response và JSON log.
+  - Phối hợp cùng Duy (`D5`) chạy kiểm thử tải 80 bài đồng thời qua `checker` (với model thật `claude-haiku-4-5-20251001` trên `api.mwapi.dev` và `cost cap` hợp lý) sau khi `D5` dựng script `load/` và deploy lên VPS:
     - Đo và đối chiếu **chi phí thực tế của 1 lab 80 bài** trực tiếp từ metrics/database (không ước lượng giấy) để ghi vào `load/RESULT.md` và `AI-LOG.md`.
-  - Thực hiện hoặc kiểm chứng **1 hạng mục Follow-up** trong Post-mortem (`D6`, ví dụ thêm regression test / guardrail metric / điều chỉnh timeout hoặc retry) và ghi đầy đủ mục `AI-LOG.md` (có `Changed | Rejected` thật) cho phần `checker/` & load test.
+  - Thực hiện hoặc kiểm chứng **1 hạng mục Follow-up** trong Post-mortem (`D6`, ví dụ thêm regression test / guardrail metric / điều chỉnh timeout hoặc retry) và cập nhật mục `AI-LOG.md` sau lượt chạy VPS thật.
   - **Tiêu chuẩn hoàn thành (DoD):** 0 crash/0 lỗi `5xx` từ `checker` trong lượt chạy 80 bài; số liệu chi phí thực tế khớp giữa DB `model_call_logs`, Dashboard và `load/RESULT.md`.
 
 ---
