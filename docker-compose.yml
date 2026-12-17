@@ -7,11 +7,15 @@ services:
       POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?Set DATABASE_PASSWORD in .env}
       POSTGRES_DB: ${DATABASE_NAME:-leetkob}
     ports:
-      - '127.0.0.1:${DATABASE_PORT:-5432}:5432'
+      - "127.0.0.1:${DATABASE_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U ${DATABASE_USER:-leetkob} -d ${DATABASE_NAME:-leetkob}']
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${DATABASE_USER:-leetkob} -d ${DATABASE_NAME:-leetkob}",
+        ]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -25,14 +29,14 @@ services:
       args:
         APP_COMMIT_SHA: ${APP_COMMIT_SHA:-dev}
         APP_BUILD_TIME: ${APP_BUILD_TIME:-}
-    restart: 'no'
+    restart: "no"
     depends_on:
       postgres:
         condition: service_healthy
     environment:
       NODE_ENV: ${NODE_ENV:-production}
       DATABASE_URL: postgresql://${DATABASE_USER:-leetkob}:${DATABASE_PASSWORD:?Set DATABASE_PASSWORD in .env}@postgres:5432/${DATABASE_NAME:-leetkob}
-    command: ['node', 'dist/persistence/migrate.cli.js', 'up']
+    command: ["node", "dist/persistence/migrate.cli.js", "up"]
 
   # Optional one-shot demo seed (runs ONLY when ALLOW_DEMO_SEED=true; exits 0 otherwise)
   gateway-seed:
@@ -43,7 +47,7 @@ services:
       args:
         APP_COMMIT_SHA: ${APP_COMMIT_SHA:-dev}
         APP_BUILD_TIME: ${APP_BUILD_TIME:-}
-    restart: 'no'
+    restart: "no"
     depends_on:
       postgres:
         condition: service_healthy
@@ -55,8 +59,8 @@ services:
       DATABASE_URL: postgresql://${DATABASE_USER:-leetkob}:${DATABASE_PASSWORD:?Set DATABASE_PASSWORD in .env}@postgres:5432/${DATABASE_NAME:-leetkob}
     command:
       [
-        'sh',
-        '-c',
+        "sh",
+        "-c",
         'if [ "$$ALLOW_DEMO_SEED" = "true" ]; then exec node dist/persistence/seed-demo.cli.js; else echo "[gateway-seed] ALLOW_DEMO_SEED is not true; skipping demo seed."; fi',
       ]
 
@@ -87,12 +91,18 @@ services:
       MAX_LLM_CALLS_PER_LAB: ${MAX_LLM_CALLS_PER_LAB:-200}
       MAX_LLM_COST_USD_PER_LAB: ${MAX_LLM_COST_USD_PER_LAB:-2.0}
       MAX_LLM_COST_USD_TOTAL: ${MAX_LLM_COST_USD_TOTAL:-100.0}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      SLO_EVAL_INTERVAL_MS: ${SLO_EVAL_INTERVAL_MS:-30000}
+      SLO_JUDGE_P95_MAX_MS: ${SLO_JUDGE_P95_MAX_MS:-60000}
+      SLO_QUEUE_AGE_MAX_SEC: ${SLO_QUEUE_AGE_MAX_SEC:-45}
+      SLO_HTTP_5XX_MAX_PCT: ${SLO_HTTP_5XX_MAX_PCT:-1.0}
+      SLO_LLM_BUDGET_WARN_PCT: ${SLO_LLM_BUDGET_WARN_PCT:-80}
     ports:
-      - '${PORT:-3000}:3000'
+      - "${PORT:-3000}:3000"
     healthcheck:
       test:
         [
-          'CMD-SHELL',
+          "CMD-SHELL",
           'node -e "fetch(''http://127.0.0.1:'' + (process.env.PORT || 3000) + ''/health'').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"',
         ]
       interval: 10s
@@ -116,9 +126,13 @@ services:
       gateway:
         condition: service_healthy
     ports:
-      - '${WEB_PORT:-8080}:8080'
+      - "${WEB_PORT:-8080}:8080"
     healthcheck:
-      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1']
+      test:
+        [
+          "CMD-SHELL",
+          "wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1",
+        ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -130,7 +144,7 @@ services:
       context: ./checker
       dockerfile: Dockerfile
     restart: unless-stopped
-    entrypoint: ['python', '-m', 'src.server']
+    entrypoint: ["python", "-m", "src.server"]
     environment:
       CHECKER_HOST: 0.0.0.0
       CHECKER_PORT: ${CHECKER_PORT:-8000}
@@ -145,7 +159,7 @@ services:
     healthcheck:
       test:
         [
-          'CMD-SHELL',
+          "CMD-SHELL",
           'python -c "import os, urllib.request; urllib.request.urlopen(''http://127.0.0.1:'' + os.environ.get(''CHECKER_PORT'', ''8000'') + ''/health'', timeout=3)"',
         ]
       interval: 10s
@@ -220,9 +234,9 @@ services:
     healthcheck:
       test:
         [
-          'CMD',
-          'node',
-          '-e',
+          "CMD",
+          "node",
+          "-e",
           "const fs=require('node:fs');const p=process.env.HEALTH_FILE_PATH||'/tmp/judge-worker.healthy';try{const ts=Number(fs.readFileSync(p,'utf8').trim());process.exit(Number.isFinite(ts)&&Date.now()-ts<45000?0:1);}catch{process.exit(1);}",
         ]
       interval: 15s

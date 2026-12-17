@@ -250,3 +250,15 @@ GATEWAY_URL="https://<PUBLIC_DOMAIN>/api" CLASS_ID="class_pa5_cs101" \
   STUDENT2_USERNAME="marking_student2" STUDENT2_PASSWORD="<stu2-pass>" \
   EXPECT_REAL_MODEL=1 node scripts/e2e-pa5-walkthrough.mjs
 ```
+
+---
+
+## 11. PA#5 Observability Dashboard, Read-Only `OBSERVER`, Traces & SLO Alerts (Tasks D3 & D4)
+
+Gateway exposes read-only observability endpoints for both `ADMIN` and `OBSERVER` accounts (see [docs/contract/observability.md](docs/contract/observability.md) and [docs/contract/queue-and-judge.md](docs/contract/queue-and-judge.md) §6):
+
+- `GET /admin/observability` & `GET /admin/metrics` (Prometheus 0.0.4): all 7 KPI groups — queue depth & oldest pending age, judge latency (`avg`/`p50`/`p95`), LLM call latency/errors/timeouts, token & USD spend vs caps, TA rejection rate, sliding-window HTTP request & `4xx`/`5xx` error rates (`1m`/`5m`/`15m`/`total`), and `% unsure` share broken down by all 7 `FAQ-09` reasons.
+- `GET /admin/logs?submissionId=...&traceId=...`: metadata-only structured log explorer across `gateway`, `judge-worker`, and `checker` (zero API keys, prompts, source code, or student PII).
+- `GET /admin/traces/:submissionId`: 7-span distributed trace waterfall (`http.submit` → `queue.wait_judge` → `judge.sandbox` → `queue.wait_check` → `checker.hard_rules` → `checker.llm_call` → `store.verdict`).
+- `GET /admin/alerts` (read-only) & `POST /admin/alerts/evaluate` (`ADMIN`-only): evaluates the 4 SLOs (`SLO_JUDGE_P95_MAX_MS`, `SLO_QUEUE_AGE_MAX_SEC`, `SLO_HTTP_5XX_MAX_PCT`, `SLO_LLM_BUDGET_WARN_PCT`) periodically (`SLO_EVAL_INTERVAL_MS`, default `30000` ms), persists `FIRING`/`RESOLVED` transitions in `slo_alert_events` with matching structured log timestamps, and optionally POSTs JSON notifications to `ALERT_WEBHOOK_URL`.
+- **Read-only grading account:** `npm run db:seed:grading --workspace=gateway` provisions `marking_observer` (`OBSERVER` role) alongside the 5 marking accounts and prints its credentials in `ACCESS.md` (strictly gitignored). `OBSERVER` accounts are redirected to `/admin/observability` and receive `403 Forbidden` on all mutation and non-observability endpoints.
