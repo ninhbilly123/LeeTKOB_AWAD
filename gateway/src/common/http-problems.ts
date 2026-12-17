@@ -97,7 +97,7 @@ export function verifyBearerClaims(
       typeof claims.sub !== 'string' ||
       !claims.sub.trim() ||
       typeof claims.exp !== 'number' ||
-      !['STUDENT', 'TA', 'ADMIN'].includes(String(claims.role))
+      !['STUDENT', 'TA', 'ADMIN', 'OBSERVER'].includes(String(claims.role))
     ) {
       throw new Error('Invalid token claims');
     }

@@ -8,7 +8,7 @@
   - `POST /auth/refresh` (`POST /v1/auth/refresh`) — Rotate a valid, unrevoked refresh JWT for a fresh access + refresh JWT pair (`A1`).
   - `POST /auth/logout` (`POST /v1/auth/logout`) — Revoke a refresh JWT so it can no longer mint access tokens (`A1`).
   - `GET /auth/me` (`GET /v1/auth/me`) — Retrieve authenticated caller profile (`email`, `displayName`, `role`, `classIds`).
-  - `GET /users` (`GET /v1/users`) — `ADMIN`-only keyset cursor-paginated user directory (optional `?role=TA|STUDENT|ADMIN` filter for class staff assignment, `FAQ-01`).
+  - `GET /users` (`GET /v1/users`) — `ADMIN`-only keyset cursor-paginated user directory (optional `?role=TA|STUDENT|ADMIN|OBSERVER` filter for staff/observability audit, `FAQ-01`).
   - `GET /classes` (`GET /v1/classes`) — Keyset cursor-paginated list of classes visible to caller role/ownership.
   - `POST /classes` (`POST /v1/classes`) — `ADMIN` creates a class (auto-generating an `inviteCode` when omitted) and assigns one or more TAs (`FAQ-01`), with optional DB-backed `Idempotency-Key`.
   - `POST /classes/join` (`POST /v1/classes/join`) — `STUDENT` joins a class by `inviteCode` (`FAQ-01`), idempotent if already `ACTIVE`.
@@ -20,7 +20,7 @@
   - `GET /labs/{labId}` (`GET /v1/labs/{labId}`) — Retrieve lab details (sanitized for `STUDENT`, unredacted for `TA`/`ADMIN`).
   - `PATCH /labs/{labId}/constraints` (`PATCH /v1/labs/{labId}/constraints`) — `TA` (owning class) or `ADMIN` edits lab constraints enforcing `FAQ-07` rules (free before `openedAt`; no additions and no deduction increases after `openedAt`; immutable after Publish), recording `lab_constraint_revisions`, updating `constraintsUpdatedAt`, and queuing re-checks for counted `AC` submissions (`C4`, `E6`).
   - `GET /labs/{labId}/constraints/revisions` (`GET /v1/labs/{labId}/constraints/revisions`) — `TA` (owning class), `ADMIN`, or enrolled `STUDENT` reads constraint revision history for appeal verification (`FAQ-07`).
-- **Referenced FAQs & Contracts:** [FAQ-01](../proposal/FAQ.md#faq-01), [FAQ-02](../proposal/FAQ.md#faq-02), [FAQ-05](../proposal/FAQ.md#faq-05), [FAQ-06](../proposal/FAQ.md#faq-06), [FAQ-07](../proposal/FAQ.md#faq-07), [post-submissions.md](post-submissions.md), [reviews-and-results.md](reviews-and-results.md), [queue-and-judge.md](queue-and-judge.md).
+- **Referenced FAQs & Contracts:** [FAQ-01](../proposal/FAQ.md#faq-01), [FAQ-02](../proposal/FAQ.md#faq-02), [FAQ-05](../proposal/FAQ.md#faq-05), [FAQ-06](../proposal/FAQ.md#faq-06), [FAQ-07](../proposal/FAQ.md#faq-07), [post-submissions.md](post-submissions.md), [reviews-and-results.md](reviews-and-results.md), [queue-and-judge.md](queue-and-judge.md), [observability.md](observability.md).
 
 ---
 
@@ -49,6 +49,8 @@ Except for `GET /health`, `GET /version`, `POST /auth/register`, `POST /auth/log
 **Refresh Tokens (`A1`):** `POST /auth/register`, `POST /auth/login`, and `POST /auth/refresh` issue a 7-day `HS256` refresh JWT (`typ: "refresh"`, unique `jti`). Only the SHA-256 hash of each refresh token is persisted in PostgreSQL (`refresh_tokens`). Rotating a refresh token revokes the previous token (`replaced_by`); presenting a revoked or expired refresh token returns `401 Unauthorized`.
 
 **Authorization Status Policy:** Unauthenticated callers always receive `401`. Authenticated callers lacking role permission or class ownership receive `403 Forbidden` (pinned across PA#2/PA#3 contracts and `PA3_rubric.md` Criterion 1). Missing resources (`classId` on `GET /classes/{classId}/labs`, `labId` on `GET /labs/{labId}`) return `404 Not Found`. On `POST /classes/{classId}/labs` and `POST /labs`, the TA's assigned `class_staff` membership is verified before loading class details, so an unassigned or unknown `classId` returns `403 Forbidden`.
+
+**Read-Only `OBSERVER` Role (PA#5 Criterion 3):** Accounts with `role: "OBSERVER"` may authenticate via `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, and inspect their own profile via `GET /auth/me`, plus read-only observability endpoints documented in [observability.md](observability.md). Every class, lab, user-directory, submission, review, and appeal route (`GET`, `POST`, `PATCH`, `DELETE`) returns `403 Forbidden` for `OBSERVER`.
 
 | Endpoint                                  |    Public     |  `STUDENT` (Enrolled)   |   `STUDENT` (Unenrolled)    |  `TA` (Owning Class)  | `TA` (Other Class) |        `ADMIN`        |
 | ----------------------------------------- | :-----------: | :---------------------: | :-------------------------: | :-------------------: | :----------------: | :-------------------: |
@@ -151,10 +153,10 @@ Every error response returns `Content-Type: application/problem+json` with requi
 }
 ```
 
-| Field         | Type                     | Nullable | Rules                                                                            |
-| ------------- | ------------------------ | :------: | -------------------------------------------------------------------------------- |
-| `status`      | `"ok"`                   |    No    | Always `"ok"` when HTTP `200`.                                                   |
-| `persistence` | `"postgres" \| "memory"` |    No    | Active persistence adapter mode.                                                 |
+| Field         | Type                     | Nullable | Rules                                                                                |
+| ------------- | ------------------------ | :------: | ------------------------------------------------------------------------------------ |
+| `status`      | `"ok"`                   |    No    | Always `"ok"` when HTTP `200`.                                                       |
+| `persistence` | `"postgres" \| "memory"` |    No    | Active persistence adapter mode.                                                     |
 | `commit`      | `string`                 |    No    | Deployed commit SHA resolved from `APP_COMMIT_SHA` (trimmed), defaulting to `"dev"`. |
 
 ### 3.1b `VersionResponse`
@@ -167,11 +169,11 @@ Every error response returns `Content-Type: application/problem+json` with requi
 }
 ```
 
-| Field       | Type                | Nullable | Rules                                                                                         |
-| ----------- | ------------------- | :------: | --------------------------------------------------------------------------------------------- |
+| Field       | Type                | Nullable | Rules                                                                                           |
+| ----------- | ------------------- | :------: | ----------------------------------------------------------------------------------------------- |
 | `commit`    | `string`            |    No    | Deployed commit SHA resolved from `APP_COMMIT_SHA` (trimmed); falls back to `"dev"` when blank. |
-| `buildTime` | `string \| null`    |   Yes    | ISO 8601 UTC build timestamp from `APP_BUILD_TIME` (trimmed), or `null` when unset/blank.     |
-| `service`   | `"leetkob-gateway"` |    No    | Fixed service identifier. Never leaks secrets, environment variables, or host paths.          |
+| `buildTime` | `string \| null`    |   Yes    | ISO 8601 UTC build timestamp from `APP_BUILD_TIME` (trimmed), or `null` when unset/blank.       |
+| `service`   | `"leetkob-gateway"` |    No    | Fixed service identifier. Never leaks secrets, environment variables, or host paths.            |
 
 ### 3.2 `LoginResponse` & `UserProfile`
 
@@ -205,14 +207,14 @@ Every error response returns `Content-Type: application/problem+json` with requi
 }
 ```
 
-| Field         | Type                           |    Optional / Nullable    | Rules                                                                            |
-| ------------- | ------------------------------ | :-----------------------: | -------------------------------------------------------------------------------- |
-| `id`          | `string`                       |    Required, non-null     | Opaque user identifier.                                                          |
-| `username`    | `string`                       |    Required, non-null     | Unique login username.                                                           |
-| `email`       | `string`                       | Present on `GET /auth/me` | Unique user email address.                                                       |
-| `displayName` | `string`                       | Present on `GET /auth/me` | Human-readable display name.                                                     |
-| `role`        | `"STUDENT" \| "TA" \| "ADMIN"` |    Required, non-null     | Caller role enum.                                                                |
-| `classIds`    | `string[]`                     |    Required, non-null     | Active enrolled classes (`STUDENT`), assigned classes (`TA`), or `[]` (`ADMIN`). |
+| Field         | Type                                         |    Optional / Nullable    | Rules                                                                                         |
+| ------------- | -------------------------------------------- | :-----------------------: | --------------------------------------------------------------------------------------------- |
+| `id`          | `string`                                     |    Required, non-null     | Opaque user identifier.                                                                       |
+| `username`    | `string`                                     |    Required, non-null     | Unique login username.                                                                        |
+| `email`       | `string`                                     | Present on `GET /auth/me` | Unique user email address.                                                                    |
+| `displayName` | `string`                                     | Present on `GET /auth/me` | Human-readable display name.                                                                  |
+| `role`        | `"STUDENT" \| "TA" \| "ADMIN" \| "OBSERVER"` |    Required, non-null     | Caller role enum (`OBSERVER` is strictly read-only observability).                            |
+| `classIds`    | `string[]`                                   |    Required, non-null     | Active enrolled classes (`STUDENT`), assigned classes (`TA`), or `[]` (`ADMIN` / `OBSERVER`). |
 
 ### 3.3 `ClassSummaryRecord`
 

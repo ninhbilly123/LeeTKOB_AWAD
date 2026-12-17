@@ -13,12 +13,16 @@ import { ClassesStore } from '../classes/classes.store';
 import {
   type AdminObservabilitySnapshot,
   type LabUsageMetricItem,
+  type RecordSloAlertEventInput,
+  type SloAlertEventRecord,
   buildTaReviewMetrics,
+  buildUnsureMetrics,
   computeAverage,
   computeLabCapStatus,
   computePercentile,
   resolveLlmBudgetLimits,
 } from '../observability/observability.types';
+import { getHttpMetricsSnapshot } from '../observability/http-metrics.tracker';
 import {
   type ObservabilityLogEntry,
   type ObservabilityLogQuery,
@@ -88,6 +92,7 @@ export class SubmissionStore {
   private readonly auditLogs: InMemoryAuditLogEntry[] = [];
   private readonly observabilityLogs: ObservabilityLogEntry[] = [];
   private readonly traceSpans: SubmissionTraceSpanRecord[] = [];
+  private readonly sloAlertEvents: SloAlertEventRecord[] = [];
   private readonly localUpdateListeners = new Set<(submissionId: string) => void>();
   private readonly labSampleSeeds = new Map<string, string>();
   private overrideSampleSeed?: string;
@@ -126,6 +131,7 @@ export class SubmissionStore {
     this.auditLogs.length = 0;
     this.observabilityLogs.length = 0;
     this.traceSpans.length = 0;
+    this.sloAlertEvents.length = 0;
     this.labSampleSeeds.clear();
     this.overrideSampleSeed = undefined;
   }
@@ -1424,9 +1430,21 @@ export class SubmissionStore {
     let llmViolationRejectedToPass = 0;
     let llmPassReviewed = 0;
     let llmPassOverriddenToViolation = 0;
+    let totalFindings = 0;
+    let unsureCount = 0;
+    const unsureByReason: Partial<
+      Record<NonNullable<ConstraintFindingRecord['unsureReason']>, number>
+    > = {};
 
     for (const list of this.findings.values()) {
       for (const f of list) {
+        totalFindings += 1;
+        if (f.verdict === 'unsure') {
+          unsureCount += 1;
+          if (f.unsureReason) {
+            unsureByReason[f.unsureReason] = (unsureByReason[f.unsureReason] ?? 0) + 1;
+          }
+        }
         if (f.source !== 'LLM' || !f.taDecision) continue;
         if (f.verdict === 'violation') {
           llmViolationReviewed += 1;
@@ -1494,6 +1512,12 @@ export class SubmissionStore {
         llmViolationRejectedToPass,
         llmPassReviewed,
         llmPassOverriddenToViolation,
+      }),
+      http: getHttpMetricsSnapshot(nowMs),
+      unsure: buildUnsureMetrics({
+        totalFindings,
+        unsureCount,
+        byReason: unsureByReason,
       }),
     };
   }
@@ -1578,5 +1602,38 @@ export class SubmissionStore {
       totalDurationMs,
       spans,
     };
+  }
+
+  async recordSloAlertEventAsync(input: RecordSloAlertEventInput): Promise<SloAlertEventRecord> {
+    if (this.usePostgres) {
+      return this.postgres!.recordSloAlertEvent(input);
+    }
+    const record: SloAlertEventRecord = {
+      id: input.id?.trim() || `alt_${randomUUID()}`,
+      sloKey: input.sloKey,
+      state: input.state,
+      measuredValue: input.measuredValue,
+      thresholdValue: input.thresholdValue,
+      summary: String(input.summary).trim() || `${input.sloKey} transitioned to ${input.state}`,
+      webhookDelivered: Boolean(input.webhookDelivered),
+      metadata: sanitizeObservabilityMetadata(input.metadata ?? {}),
+      triggeredAt: input.triggeredAt?.trim() || new Date().toISOString(),
+    };
+    this.sloAlertEvents.push(record);
+    return { ...record, metadata: { ...record.metadata } };
+  }
+
+  async listSloAlertEventsAsync(limit = 50): Promise<SloAlertEventRecord[]> {
+    if (this.usePostgres) {
+      return this.postgres!.listSloAlertEvents(limit);
+    }
+    const safeLimit = Math.min(500, Math.max(1, Math.floor(limit)));
+    return [...this.sloAlertEvents]
+      .sort((a, b) => b.triggeredAt.localeCompare(a.triggeredAt) || b.id.localeCompare(a.id))
+      .slice(0, safeLimit)
+      .map((item) => ({
+        ...item,
+        metadata: sanitizeObservabilityMetadata(item.metadata),
+      }));
   }
 }

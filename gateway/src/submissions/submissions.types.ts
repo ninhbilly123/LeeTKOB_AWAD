@@ -6,7 +6,7 @@ import { Request } from 'express';
  * docs/contract/checker-output.md, and docs/database-plan.md.
  */
 
-export type UserRole = 'STUDENT' | 'TA' | 'ADMIN';
+export type UserRole = 'STUDENT' | 'TA' | 'ADMIN' | 'OBSERVER';
 
 /** Pipeline execution status separated cleanly from judge verdicts (FAQ-02, FAQ-04, FAQ-05). */
 export type SubmissionStatus = 'QUEUED' | 'JUDGING' | 'COMPLETED' | 'JUDGE_ERROR';

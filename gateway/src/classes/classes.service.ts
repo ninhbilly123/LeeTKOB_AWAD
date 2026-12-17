@@ -50,6 +50,12 @@ export class ClassesService {
     rawCursor?: string,
     rawLimit?: string,
   ): Promise<CursorPage<ClassSummaryRecord>> {
+    if (role === 'OBSERVER') {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Read-only OBSERVER accounts may only access system observability endpoints.',
+      );
+    }
     const scope = 'classes';
     const { cursor, limit } = parseKeysetPagination(rawCursor, rawLimit, scope, {
       defaultLimit: 20,
@@ -219,7 +225,7 @@ export class ClassesService {
     actorRole: UserRole,
     identifiers: ReadonlyArray<string>,
   ): Promise<EnrollStudentsResult> {
-    if (actorRole === 'STUDENT') {
+    if (actorRole !== 'ADMIN' && actorRole !== 'TA') {
       throw problemException(
         HttpStatus.FORBIDDEN,
         'Only ADMIN or assigned TA accounts may enroll students into a class (FAQ-01).',
@@ -364,6 +370,12 @@ export class ClassesService {
     userId: string,
     role: UserRole,
   ): Promise<ClassSummaryRecord> {
+    if (role === 'OBSERVER') {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Read-only OBSERVER accounts may only access system observability endpoints.',
+      );
+    }
     const cls = await this.classesStore.getClassByIdAsync(classId);
     if (!cls) {
       throw problemException(
