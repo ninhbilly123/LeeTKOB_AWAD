@@ -57,7 +57,7 @@ function AppRoutes() {
   }
 
   if (matchPath('/admin/observability', pathname)) {
-    return requireRoles(['ADMIN'], <AdminObservabilityPage />);
+    return requireRoles(['ADMIN', 'OBSERVER'], <AdminObservabilityPage />);
   }
 
   if (matchPath('/ta/classes', pathname)) {

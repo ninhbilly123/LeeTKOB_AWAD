@@ -29,9 +29,11 @@ export function AppHeader() {
           { to: '/admin/classes', label: 'Quản lý Lớp học' },
           { to: '/admin/observability', label: 'Giám sát & Chi phí LLM' },
         ]
-      : session.user.role === 'TA'
-        ? [{ to: '/ta/classes', label: 'Lớp & Bài Lab (TA)' }]
-        : [{ to: '/student/labs', label: 'Bài Lab của tôi' }]
+      : session.user.role === 'OBSERVER'
+        ? [{ to: '/admin/observability', label: 'Giám sát hệ thống (Chỉ đọc)' }]
+        : session.user.role === 'TA'
+          ? [{ to: '/ta/classes', label: 'Lớp & Bài Lab (TA)' }]
+          : [{ to: '/student/labs', label: 'Bài Lab của tôi' }]
     : [{ to: '/login', label: 'Đăng nhập' }];
 
   const homePath = session ? defaultHomePathForRole(session.user.role) : '/login';

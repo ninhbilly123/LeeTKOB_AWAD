@@ -12,7 +12,12 @@ import type {
   UpdateLabConstraintItem,
   UpdateLabConstraintsResult,
 } from '../types/lab';
-import type { AdminObservabilitySnapshot } from '../types/observability';
+import type {
+  AdminObservabilitySnapshot,
+  ObservabilityLogsResponse,
+  SloAlertsResponse,
+  SubmissionTraceView,
+} from '../types/observability';
 import {
   ApiError,
   type PaginatedResponse,
@@ -1322,5 +1327,49 @@ export class HttpApiClient implements LeeTkobApiClient {
 
   getAdminObservability(token: string): Promise<AdminObservabilitySnapshot> {
     return this.request<AdminObservabilitySnapshot>('/admin/observability', { token });
+  }
+
+  getObservabilityLogs(
+    token: string,
+    query?: { submissionId?: string; traceId?: string; limit?: number },
+  ): Promise<ObservabilityLogsResponse> {
+    const params = new URLSearchParams();
+    if (query?.submissionId?.trim()) {
+      params.set('submissionId', query.submissionId.trim());
+    }
+    if (query?.traceId?.trim()) {
+      params.set('traceId', query.traceId.trim());
+    }
+    if (typeof query?.limit === 'number' && Number.isFinite(query.limit)) {
+      params.set('limit', String(query.limit));
+    }
+    const qs = params.toString();
+    return this.request<ObservabilityLogsResponse>(`/admin/logs${qs ? `?${qs}` : ''}`, { token });
+  }
+
+  getSubmissionTrace(token: string, submissionId: string): Promise<SubmissionTraceView> {
+    return this.request<SubmissionTraceView>(
+      `/admin/traces/${encodeURIComponent(submissionId.trim())}`,
+      { token },
+    );
+  }
+
+  getObservabilityAlerts(token: string, limit?: number): Promise<SloAlertsResponse> {
+    const qs =
+      typeof limit === 'number' && Number.isFinite(limit)
+        ? `?limit=${encodeURIComponent(limit)}`
+        : '';
+    return this.request<SloAlertsResponse>(`/admin/alerts${qs}`, { token });
+  }
+
+  triggerSloEvaluation(token: string, limit?: number): Promise<SloAlertsResponse> {
+    const qs =
+      typeof limit === 'number' && Number.isFinite(limit)
+        ? `?limit=${encodeURIComponent(limit)}`
+        : '';
+    return this.request<SloAlertsResponse>(`/admin/alerts/evaluate${qs}`, {
+      method: 'POST',
+      token,
+    });
   }
 }
