@@ -16,6 +16,8 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any, Protocol
 
+from src.structured_logger import redact_sensitive_string
+
 DEFAULT_ANTHROPIC_MODEL = "claude-haiku-4-5-20251001"
 DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 DEFAULT_ANTHROPIC_VERSION = "2023-06-01"
@@ -459,8 +461,12 @@ class AnthropicHttpTransport:
                     resp_headers = {k.lower(): v for k, v in resp.headers.items()}
                 break
             except urllib.error.HTTPError as exc:
-                raw_error_body = exc.read(8192).decode("utf-8", errors="replace")
-                detail = raw_error_body[:300]
+                try:
+                    raw_error_body = exc.read(8192).decode("utf-8", errors="replace")
+                finally:
+                    if hasattr(exc, "close"):
+                        exc.close()
+                detail = redact_sensitive_string(raw_error_body[:300])
                 if exc.code in _RETRYABLE_HTTP_CODES and self._sleep_for_retry(
                     attempt,
                     deadline,
@@ -479,11 +485,13 @@ class AnthropicHttpTransport:
                     raise TimeoutError("Anthropic request timed out") from exc
                 if self._sleep_for_retry(attempt, deadline):
                     continue
-                raise RuntimeError(f"Anthropic network error: {exc.reason}") from exc
+                safe_reason = redact_sensitive_string(str(exc.reason))
+                raise RuntimeError(f"Anthropic network error: {safe_reason}") from exc
             except (http.client.HTTPException, ConnectionError) as exc:
                 if self._sleep_for_retry(attempt, deadline):
                     continue
-                raise RuntimeError(f"Anthropic network error: {exc}") from exc
+                safe_exc = redact_sensitive_string(str(exc))
+                raise RuntimeError(f"Anthropic network error: {safe_exc}") from exc
 
         latency_ms = int((self._time_fn() - started) * 1000)
         parsed = json.loads(raw_bytes.decode("utf-8"))
@@ -674,8 +682,12 @@ class GeminiHttpTransport:
                     resp_headers = {k.lower(): v for k, v in resp.headers.items()}
                 break
             except urllib.error.HTTPError as exc:
-                raw_error_body = exc.read(8192).decode("utf-8", errors="replace")
-                detail = raw_error_body[:300]
+                try:
+                    raw_error_body = exc.read(8192).decode("utf-8", errors="replace")
+                finally:
+                    if hasattr(exc, "close"):
+                        exc.close()
+                detail = redact_sensitive_string(raw_error_body[:300])
                 if exc.code in _RETRYABLE_HTTP_CODES and self._sleep_for_retry(
                     attempt,
                     deadline,
@@ -694,11 +706,13 @@ class GeminiHttpTransport:
                     raise TimeoutError("Gemini request timed out") from exc
                 if self._sleep_for_retry(attempt, deadline):
                     continue
-                raise RuntimeError(f"Gemini network error: {exc.reason}") from exc
+                safe_reason = redact_sensitive_string(str(exc.reason))
+                raise RuntimeError(f"Gemini network error: {safe_reason}") from exc
             except (http.client.HTTPException, ConnectionError) as exc:
                 if self._sleep_for_retry(attempt, deadline):
                     continue
-                raise RuntimeError(f"Gemini network error: {exc}") from exc
+                safe_exc = redact_sensitive_string(str(exc))
+                raise RuntimeError(f"Gemini network error: {safe_exc}") from exc
 
         latency_ms = int((self._time_fn() - started) * 1000)
         parsed = json.loads(raw_bytes.decode("utf-8"))
