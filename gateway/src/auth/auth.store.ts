@@ -1,5 +1,5 @@
 import { HttpStatus, Injectable, Optional } from '@nestjs/common';
-import { DEMO_ENROLLMENTS, DEMO_USERS } from './password.util';
+import { DEMO_ENROLLMENTS, DEMO_OBSERVER_USER, DEMO_USERS } from './password.util';
 import { problemException } from '../common/http-problems';
 import { compareDescTimestampId, isAfterDescKeyset, KeysetCursor } from '../common/pagination';
 import { PostgresPersistence } from '../persistence/postgres.store';
@@ -38,6 +38,10 @@ export class AuthStore {
         user: { ...user, classIds: [...user.classIds] },
         createdAt: new Date(baseMs + idx * 1000).toISOString(),
       });
+    });
+    this.users.set(DEMO_OBSERVER_USER.username, {
+      user: { ...DEMO_OBSERVER_USER, classIds: [] },
+      createdAt: new Date(baseMs + DEMO_USERS.length * 1000).toISOString(),
     });
     this.memberships = memberships.map((m) => ({ ...m }));
   }

@@ -145,6 +145,12 @@ export class LabsService {
   }
 
   async listLabs(userId: string, role: UserRole): Promise<Array<Lab | LabStudentView>> {
+    if (role === 'OBSERVER') {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Read-only OBSERVER accounts may only access system observability endpoints.',
+      );
+    }
     const allowedClasses =
       role === 'ADMIN'
         ? null
@@ -181,6 +187,12 @@ export class LabsService {
     userId: string,
     role: UserRole,
   ): Promise<Lab | LabStudentView> {
+    if (role === 'OBSERVER') {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Read-only OBSERVER accounts may only access system observability endpoints.',
+      );
+    }
     const lab =
       role === 'STUDENT'
         ? await this.labsStore.getStudentLabAsync(labId)
@@ -311,6 +323,12 @@ export class LabsService {
     constraintsUpdatedAt: string | null;
     revisions: ConstraintRevisionRecord[];
   }> {
+    if (role === 'OBSERVER') {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Read-only OBSERVER accounts may only access system observability endpoints.',
+      );
+    }
     const lab = await this.labsStore.getLabAsync(labId);
     if (!lab) {
       throw problemException(

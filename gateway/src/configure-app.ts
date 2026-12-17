@@ -7,6 +7,7 @@ import {
   formatStructuredLogJson,
   normalizeObservabilityLogEntry,
 } from './observability/log-redactor';
+import { recordHttpRequestMetric } from './observability/http-metrics.tracker';
 import { AuthenticatedRequest } from './submissions/submissions.types';
 
 function resolveRequestId(rawHeader: string | string[] | undefined): string {
@@ -52,33 +53,37 @@ export function configureApplication(app: NestExpressApplication): void {
     const shouldEmitAccessLog =
       process.env.LOG_HTTP_REQUESTS === 'true' ||
       (process.env.NODE_ENV !== 'test' && process.env.JEST_WORKER_ID === undefined);
-    if (shouldEmitAccessLog) {
-      response.on('finish', () => {
-        const rawPath = (request.originalUrl || request.url || '/').split('?')[0];
-        const status = response.statusCode;
-        const level = status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info';
-        const submissionId = request.submissionId ?? extractSubmissionIdFromPath(rawPath);
-        const labId = extractLabIdFromPath(rawPath);
-        const entry = normalizeObservabilityLogEntry({
-          level,
-          service: 'gateway',
-          traceId: requestId,
-          requestId,
-          submissionId,
-          labId,
-          event: 'http_request',
-          durationMs: Math.max(0, Date.now() - startedMs),
-          metadata: {
-            method: request.method,
-            path: rawPath,
-            status,
-            userId: request.user?.id ?? null,
-            role: request.user?.role ?? null,
-          },
-        });
-        process.stdout.write(`${formatStructuredLogJson(entry)}\n`);
+    response.on('finish', () => {
+      const durationMs = Math.max(0, Date.now() - startedMs);
+      const status = response.statusCode;
+      recordHttpRequestMetric(status, durationMs);
+
+      if (!shouldEmitAccessLog) {
+        return;
+      }
+      const rawPath = (request.originalUrl || request.url || '/').split('?')[0];
+      const level = status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info';
+      const submissionId = request.submissionId ?? extractSubmissionIdFromPath(rawPath);
+      const labId = extractLabIdFromPath(rawPath);
+      const entry = normalizeObservabilityLogEntry({
+        level,
+        service: 'gateway',
+        traceId: requestId,
+        requestId,
+        submissionId,
+        labId,
+        event: 'http_request',
+        durationMs,
+        metadata: {
+          method: request.method,
+          path: rawPath,
+          status,
+          userId: request.user?.id ?? null,
+          role: request.user?.role ?? null,
+        },
       });
-    }
+      process.stdout.write(`${formatStructuredLogJson(entry)}\n`);
+    });
 
     // Path-versioned /v1/* alias (docs/engineering-rules.md §3) preserving request.originalUrl
     // so RFC 9457 `instance` reflects the exact path requested by the caller.
