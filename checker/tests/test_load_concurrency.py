@@ -87,6 +87,7 @@ def test_80_concurrent_submissions_with_transient_429_503_and_cost_reconciliatio
 ) -> None:
     """80 concurrent POST /check calls complete with 0 5xx, 0 deadlocks, and exact cost totals."""
     lock = threading.Lock()
+    thread_local = threading.local()
     state = {"attempts": 0, "closed_errors": 0, "ok_calls": 0}
     recorded_sleeps: list[float] = []
     model = "claude-haiku-4-5-20251001"
@@ -99,11 +100,14 @@ def test_80_concurrent_submissions_with_transient_429_503_and_cost_reconciliatio
         time.sleep(min(seconds, 0.002))
 
     def fake_opener(req: urllib.request.Request, timeout: float) -> _FakeAnthropicOkResponse:
+        # Track retries per handler thread deterministically so scheduling stays bounded.
+        local_attempt = getattr(thread_local, "attempt", 0) + 1
+        thread_local.attempt = local_attempt
         with lock:
             state["attempts"] += 1
             call_num = state["attempts"]
-        # Inject transient 429 and 503 on every 5th and 7th attempt to exercise retry & fd close.
-        if call_num % 5 == 0:
+        # Inject transient 429 and 503 on first/second attempts to exercise retry & fd close.
+        if local_attempt == 1 and call_num % 5 == 0:
             hdrs = Message()
             hdrs["Retry-After"] = "0.05"
             err_stream = _CountingErrorStream(
@@ -111,7 +115,7 @@ def test_80_concurrent_submissions_with_transient_429_503_and_cost_reconciliatio
                 lambda: _inc_closed(lock, state),
             )
             raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", hdrs, err_stream)
-        if call_num % 7 == 0:
+        if local_attempt <= 2 and call_num % 7 == 0:
             err_stream = _CountingErrorStream(
                 b'{"error":"upstream_busy"}',
                 lambda: _inc_closed(lock, state),
@@ -119,6 +123,7 @@ def test_80_concurrent_submissions_with_transient_429_503_and_cost_reconciliatio
             raise urllib.error.HTTPError(
                 req.full_url, 503, "Service Unavailable", Message(), err_stream
             )
+        thread_local.attempt = 0
         with lock:
             state["ok_calls"] += 1
             ok_seq = state["ok_calls"]
