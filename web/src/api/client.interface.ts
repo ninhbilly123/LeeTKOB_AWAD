@@ -12,7 +12,12 @@ import type {
   UpdateLabConstraintItem,
   UpdateLabConstraintsResult,
 } from '../types/lab';
-import type { AdminObservabilitySnapshot } from '../types/observability';
+import type {
+  AdminObservabilitySnapshot,
+  ObservabilityLogsResponse,
+  SloAlertsResponse,
+  SubmissionTraceView,
+} from '../types/observability';
 import type { PaginatedResponse } from '../types/problem-details';
 import type {
   BulkApproveHardRuleInput,
@@ -157,6 +162,13 @@ export interface LeeTkobApiClient {
     reason: string,
   ): Promise<GradeAppealItem>;
 
-  // Admin Observability & LLM Usage (I4, E3, I1)
+  // Admin & Read-Only Observer Observability, Logs, Traces & SLO Alerts (I4, E3, I1, PA#5 D4)
   getAdminObservability?(token: string): Promise<AdminObservabilitySnapshot>;
+  getObservabilityLogs?(
+    token: string,
+    query?: { submissionId?: string; traceId?: string; limit?: number },
+  ): Promise<ObservabilityLogsResponse>;
+  getSubmissionTrace?(token: string, submissionId: string): Promise<SubmissionTraceView>;
+  getObservabilityAlerts?(token: string, limit?: number): Promise<SloAlertsResponse>;
+  triggerSloEvaluation?(token: string, limit?: number): Promise<SloAlertsResponse>;
 }

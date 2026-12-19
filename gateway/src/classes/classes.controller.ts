@@ -139,7 +139,7 @@ export class ClassesController {
     @Headers('content-type') contentType: string | undefined,
     @Req() req: JwtAuthenticatedRequest,
   ) {
-    if (req.user.role === 'STUDENT') {
+    if (req.user.role !== 'ADMIN' && req.user.role !== 'TA') {
       throw problemException(
         HttpStatus.FORBIDDEN,
         'Only ADMIN or assigned TA accounts may enroll students into a class (FAQ-01).',

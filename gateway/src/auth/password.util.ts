@@ -96,6 +96,17 @@ export const DEMO_USERS: ReadonlyArray<StoredUser> = [
   },
 ];
 
+/** Read-only OBSERVER account for local/in-memory observability verification (PA#5 Task D4). */
+export const DEMO_OBSERVER_USER: StoredUser = {
+  id: 'usr_observer_01',
+  username: 'observer',
+  email: 'observer@leetkob.edu.vn',
+  displayName: 'Giám sát viên (Read-Only Observer)',
+  passwordHash: hashPasswordWithSalt('observer123', 'a1b2c3d4e5f60718293a4b5c6d7e8f06'),
+  role: 'OBSERVER',
+  classIds: [],
+};
+
 export const DEMO_STAFF: ReadonlyArray<{ classId: string; taId: string }> = [
   { classId: 'class_cs101', taId: 'usr_ta_01' },
   { classId: 'class_cs102', taId: 'usr_ta_02' },

@@ -795,6 +795,12 @@ export class SubmissionsService {
   }
 
   private async requireLabAccess(labId: string, userId: string, role: UserRole): Promise<Lab> {
+    if (role === 'OBSERVER') {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Read-only OBSERVER accounts may only access system observability endpoints.',
+      );
+    }
     const lab = await this.labsStore.getLabAsync(labId);
     if (!lab) {
       throw problemException(
@@ -833,7 +839,7 @@ export class SubmissionsService {
     userId: string,
     role: UserRole,
   ): Promise<Lab> {
-    if (role === 'STUDENT') {
+    if (role !== 'TA' && role !== 'ADMIN') {
       throw problemException(
         HttpStatus.FORBIDDEN,
         'Only Teaching Assistants or Administrators may access lab review endpoints.',

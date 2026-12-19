@@ -9,10 +9,14 @@ import { computeConstraintRevisionPlan } from '../labs/constraint-revisions.util
 import {
   type AdminObservabilitySnapshot,
   type LabUsageMetricItem,
+  type RecordSloAlertEventInput,
+  type SloAlertEventRecord,
   buildTaReviewMetrics,
+  buildUnsureMetrics,
   computeLabCapStatus,
   resolveLlmBudgetLimits,
 } from '../observability/observability.types';
+import { getHttpMetricsSnapshot } from '../observability/http-metrics.tracker';
 import {
   computeSeededPassSampleUpdates,
   generateLabSampleSeed,
@@ -3494,12 +3498,30 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
         llm_violation_rejected: string | number;
         llm_pass_reviewed: string | number;
         llm_pass_overridden: string | number;
+        total_findings: string | number;
+        unsure_count: string | number;
+        unsure_model: string | number;
+        unsure_schema: string | number;
+        unsure_evidence: string | number;
+        unsure_timeout: string | number;
+        unsure_cost_cap: string | number;
+        unsure_model_off: string | number;
+        unsure_provider: string | number;
       }>(
         `SELECT
            COUNT(*) FILTER (WHERE source = 'LLM' AND verdict = 'violation' AND ta_decision IS NOT NULL)::int AS llm_violation_reviewed,
            COUNT(*) FILTER (WHERE source = 'LLM' AND verdict = 'violation' AND ta_decision = 'PASS')::int AS llm_violation_rejected,
            COUNT(*) FILTER (WHERE source = 'LLM' AND verdict = 'pass' AND ta_decision IS NOT NULL)::int AS llm_pass_reviewed,
-           COUNT(*) FILTER (WHERE source = 'LLM' AND verdict = 'pass' AND ta_decision = 'VIOLATION')::int AS llm_pass_overridden
+           COUNT(*) FILTER (WHERE source = 'LLM' AND verdict = 'pass' AND ta_decision = 'VIOLATION')::int AS llm_pass_overridden,
+           COUNT(*)::int AS total_findings,
+           COUNT(*) FILTER (WHERE verdict = 'unsure')::int AS unsure_count,
+           COUNT(*) FILTER (WHERE verdict = 'unsure' AND unsure_reason = 'MODEL_UNSURE')::int AS unsure_model,
+           COUNT(*) FILTER (WHERE verdict = 'unsure' AND unsure_reason = 'SCHEMA_INVALID')::int AS unsure_schema,
+           COUNT(*) FILTER (WHERE verdict = 'unsure' AND unsure_reason = 'EVIDENCE_MISMATCH')::int AS unsure_evidence,
+           COUNT(*) FILTER (WHERE verdict = 'unsure' AND unsure_reason = 'TIMEOUT')::int AS unsure_timeout,
+           COUNT(*) FILTER (WHERE verdict = 'unsure' AND unsure_reason = 'COST_CAP_EXCEEDED')::int AS unsure_cost_cap,
+           COUNT(*) FILTER (WHERE verdict = 'unsure' AND unsure_reason = 'MODEL_OFF')::int AS unsure_model_off,
+           COUNT(*) FILTER (WHERE verdict = 'unsure' AND unsure_reason = 'PROVIDER_ERROR')::int AS unsure_provider
          FROM constraint_findings`,
       ),
     ]);
@@ -3620,6 +3642,20 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
         llmViolationRejectedToPass: Number(t?.llm_violation_rejected ?? 0),
         llmPassReviewed: Number(t?.llm_pass_reviewed ?? 0),
         llmPassOverriddenToViolation: Number(t?.llm_pass_overridden ?? 0),
+      }),
+      http: getHttpMetricsSnapshot(),
+      unsure: buildUnsureMetrics({
+        totalFindings: Number(t?.total_findings ?? 0),
+        unsureCount: Number(t?.unsure_count ?? 0),
+        byReason: {
+          MODEL_UNSURE: Number(t?.unsure_model ?? 0),
+          SCHEMA_INVALID: Number(t?.unsure_schema ?? 0),
+          EVIDENCE_MISMATCH: Number(t?.unsure_evidence ?? 0),
+          TIMEOUT: Number(t?.unsure_timeout ?? 0),
+          COST_CAP_EXCEEDED: Number(t?.unsure_cost_cap ?? 0),
+          MODEL_OFF: Number(t?.unsure_model_off ?? 0),
+          PROVIDER_ERROR: Number(t?.unsure_provider ?? 0),
+        },
       }),
     };
   }
@@ -3797,5 +3833,82 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
       totalDurationMs,
       spans,
     };
+  }
+
+  /** Persists a durable SLO alert transition (FIRING / RESOLVED) into slo_alert_events (PA#5 D4). */
+  async recordSloAlertEvent(input: RecordSloAlertEventInput): Promise<SloAlertEventRecord> {
+    const id = input.id?.trim() || `alt_${randomUUID()}`;
+    const triggeredAt = input.triggeredAt?.trim() || new Date().toISOString();
+    const webhookDelivered = Boolean(input.webhookDelivered);
+    const metadata = sanitizeObservabilityMetadata(input.metadata ?? {});
+    const summary =
+      String(input.summary).trim() || `${input.sloKey} transitioned to ${input.state}`;
+
+    await this.requirePool().query(
+      `INSERT INTO slo_alert_events (
+         id, slo_key, state, measured_value, threshold_value,
+         summary, webhook_delivered, metadata_json, triggered_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)`,
+      [
+        id,
+        input.sloKey,
+        input.state,
+        input.measuredValue,
+        input.thresholdValue,
+        summary,
+        webhookDelivered,
+        JSON.stringify(metadata),
+        triggeredAt,
+      ],
+    );
+
+    return {
+      id,
+      sloKey: input.sloKey,
+      state: input.state,
+      measuredValue: input.measuredValue,
+      thresholdValue: input.thresholdValue,
+      summary,
+      webhookDelivered,
+      metadata,
+      triggeredAt,
+    };
+  }
+
+  /** Lists persisted SLO alert events newest-first (PA#5 D4). */
+  async listSloAlertEvents(limit = 50): Promise<SloAlertEventRecord[]> {
+    const safeLimit = Math.min(500, Math.max(1, Math.floor(limit)));
+    const res = await this.requirePool().query<{
+      id: string;
+      slo_key: string;
+      state: SloAlertEventRecord['state'];
+      measured_value: string | number;
+      threshold_value: string | number;
+      summary: string;
+      webhook_delivered: boolean;
+      metadata_json: unknown;
+      triggered_at: string | Date;
+    }>(
+      `SELECT id, slo_key, state, measured_value, threshold_value,
+              summary, webhook_delivered, metadata_json, triggered_at
+       FROM slo_alert_events
+       ORDER BY triggered_at DESC, id DESC
+       LIMIT $1`,
+      [safeLimit],
+    );
+
+    return res.rows.map((row) => ({
+      id: String(row.id),
+      sloKey: String(row.slo_key),
+      state: row.state,
+      measuredValue: Number(row.measured_value ?? 0),
+      thresholdValue: Number(row.threshold_value ?? 0),
+      summary: String(row.summary),
+      webhookDelivered: Boolean(row.webhook_delivered),
+      metadata: sanitizeObservabilityMetadata(
+        parseJsonColumn<Record<string, unknown>>(row.metadata_json, {}),
+      ),
+      triggeredAt: toIsoString(row.triggered_at),
+    }));
   }
 }

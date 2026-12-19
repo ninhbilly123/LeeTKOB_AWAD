@@ -258,10 +258,15 @@ export class AuthService {
     let role: UserRole | null = null;
     if (rawRole !== undefined && rawRole.trim() !== '') {
       const normalized = rawRole.trim().toUpperCase();
-      if (normalized !== 'STUDENT' && normalized !== 'TA' && normalized !== 'ADMIN') {
+      if (
+        normalized !== 'STUDENT' &&
+        normalized !== 'TA' &&
+        normalized !== 'ADMIN' &&
+        normalized !== 'OBSERVER'
+      ) {
         throw problemException(
           HttpStatus.BAD_REQUEST,
-          "Query parameter 'role' must be one of 'STUDENT', 'TA', or 'ADMIN'.",
+          "Query parameter 'role' must be one of 'STUDENT', 'TA', 'ADMIN', or 'OBSERVER'.",
         );
       }
       role = normalized;

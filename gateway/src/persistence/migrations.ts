@@ -7,7 +7,8 @@ export const HARDENING_MIGRATION_VERSION = '0002_harden_schema_and_indexes';
 export const REFRESH_TOKENS_MIGRATION_VERSION = '0003_add_refresh_tokens';
 export const CONSTRAINT_REVISIONS_MIGRATION_VERSION = '0004_harden_constraint_revisions';
 export const LAB_SAMPLE_SEED_MIGRATION_VERSION = '0005_add_lab_sample_seed';
-export const LATEST_MIGRATION_VERSION = '0006_add_observability_traces_and_alerts';
+export const OBSERVABILITY_TRACES_MIGRATION_VERSION = '0006_add_observability_traces_and_alerts';
+export const LATEST_MIGRATION_VERSION = '0007_add_observer_role';
 
 export interface MigrationPair {
   version: string;
@@ -150,6 +151,7 @@ export async function assertMigrationsApplied(
         REFRESH_TOKENS_MIGRATION_VERSION,
         CONSTRAINT_REVISIONS_MIGRATION_VERSION,
         LAB_SAMPLE_SEED_MIGRATION_VERSION,
+        OBSERVABILITY_TRACES_MIGRATION_VERSION,
         LATEST_MIGRATION_VERSION,
       ];
 

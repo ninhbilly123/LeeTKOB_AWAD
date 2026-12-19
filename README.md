@@ -250,3 +250,47 @@ GATEWAY_URL="https://<PUBLIC_DOMAIN>/api" CLASS_ID="class_pa5_cs101" \
   STUDENT2_USERNAME="marking_student2" STUDENT2_PASSWORD="<stu2-pass>" \
   EXPECT_REAL_MODEL=1 node scripts/e2e-pa5-walkthrough.mjs
 ```
+
+---
+
+## 11. PA#5 Observability Dashboard, Read-Only `OBSERVER`, Traces & SLO Alerts (Tasks D3 & D4)
+
+Gateway exposes read-only observability endpoints for both `ADMIN` and `OBSERVER` accounts (see [docs/contract/observability.md](docs/contract/observability.md) and [docs/contract/queue-and-judge.md](docs/contract/queue-and-judge.md) §6):
+
+- `GET /admin/observability` & `GET /admin/metrics` (Prometheus 0.0.4): all 7 KPI groups — queue depth & oldest pending age, judge latency (`avg`/`p50`/`p95`), LLM call latency/errors/timeouts, token & USD spend vs caps, TA rejection rate, sliding-window HTTP request & `4xx`/`5xx` error rates (`1m`/`5m`/`15m`/`total`), and `% unsure` share broken down by all 7 `FAQ-09` reasons.
+- `GET /admin/logs?submissionId=...&traceId=...`: metadata-only structured log explorer across `gateway`, `judge-worker`, and `checker` (zero API keys, prompts, source code, or student PII).
+- `GET /admin/traces/:submissionId`: 7-span distributed trace waterfall (`http.submit` → `queue.wait_judge` → `judge.sandbox` → `queue.wait_check` → `checker.hard_rules` → `checker.llm_call` → `store.verdict`).
+- `GET /admin/alerts` (read-only) & `POST /admin/alerts/evaluate` (`ADMIN`-only): evaluates the 4 SLOs (`SLO_JUDGE_P95_MAX_MS`, `SLO_QUEUE_AGE_MAX_SEC`, `SLO_HTTP_5XX_MAX_PCT`, `SLO_LLM_BUDGET_WARN_PCT`) periodically (`SLO_EVAL_INTERVAL_MS`, default `30000` ms), persists `FIRING`/`RESOLVED` transitions in `slo_alert_events` with matching structured log timestamps, and optionally POSTs JSON notifications to `ALERT_WEBHOOK_URL`.
+- **Read-only grading account:** `npm run db:seed:grading --workspace=gateway` provisions `marking_observer` (`OBSERVER` role) alongside the 5 marking accounts and prints its credentials in `ACCESS.md` (strictly gitignored). `OBSERVER` accounts are redirected to `/admin/observability` and receive `403 Forbidden` on all mutation and non-observability endpoints.
+
+---
+
+## 12. PA#5 Container Load Test — 80 Concurrent Submissions (`load/`, Task D5)
+
+`load/` packages a standalone non-root container (`load/Dockerfile`, pinned `node:22.14-alpine`, `USER node`, zero volume mounts) that creates a fresh timestamped lab (1 AST hard rule + 1 semantic LLM constraint), registers 80 fresh student accounts and enrolls them via `inviteCode`, fires all 80 valid C++17 submissions concurrently within `<= 10s` (with per-student UUID v4 `Idempotency-Key` and backoff retry on `429`), waits up to 14 minutes (`MAX_WAIT_SEC=840`, leaving headroom inside the 15-minute grading budget to guarantee full report output) for all judge & checker jobs to drain, checks for duplicate submissions across paginated server pages, and prints all 9 PA#5 Criterion 4 metrics (including LLM calls and USD spend read via the read-only `OBSERVER` account).
+
+### Run Offline Unit Tests for the Load Runner
+
+```bash
+node --test load/load-test.spec.mjs
+```
+
+_(Also executed automatically as part of `npm run test`.)_
+
+### Build & Run Against a Live Deployment (Zero Volume Mounts)
+
+```bash
+docker build -t leetkob-load:pa5 load
+
+docker run --rm \
+  -e BASE_URL="https://<PUBLIC_DOMAIN>" \
+  -e CLASS_ID="class_pa5_cs101" \
+  -e INVITE_CODE="PA5-CS101" \
+  -e TA_USERNAME="marking_ta1" \
+  -e TA_PASSWORD="<ta-pass>" \
+  -e OBSERVER_USERNAME="marking_observer" \
+  -e OBSERVER_PASSWORD="<observer-pass>" \
+  leetkob-load:pa5
+```
+
+For local Docker Compose testing on the Compose network (with PA#3 demo accounts), pass `--network <compose_network> -e BASE_URL="http://gateway:3000" -e CLASS_ID="class_cs101" -e INVITE_CODE="LK-24CLC1" -e TA_USERNAME="ta1" -e TA_PASSWORD="ta123" -e OBSERVER_USERNAME="admin" -e OBSERVER_PASSWORD="admin123"`. See [load/RESULT.md](load/RESULT.md) for load-test results and bottleneck analysis.

@@ -24,6 +24,8 @@ export function defaultHomePathForRole(role: UserRole): string {
   switch (role) {
     case 'ADMIN':
       return '/admin/classes';
+    case 'OBSERVER':
+      return '/admin/observability';
     case 'TA':
       return '/ta/classes';
     case 'STUDENT':
