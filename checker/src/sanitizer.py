@@ -201,13 +201,24 @@ def build_semantic_prompt(
         "alone; do NOT invent unstated extra requirements, and do NOT flag unrelated "
         "code-quality bugs (such as memory leaks, missing deallocations, or style issues) "
         "as a violation unless THIS constraint's own text explicitly requires handling "
-        "that defect. Do NOT treat normal function call-stack frames from recursion as "
+        "that defect. In particular, when a constraint only requires allocating and "
+        "growing memory dynamically (without mentioning freeing, releasing, or deleting "
+        "memory), omitting `delete`/`free` on an old buffer during reallocation is solely "
+        'a deallocation defect and MUST be judged "pass" for the growth constraint. '
+        "Do NOT treat normal function call-stack frames from recursion as "
         "an auxiliary container or buffer unless the constraint explicitly forbids "
         "recursion.\n"
         "- If a constraint governs how a specific construct (such as manually allocated "
         "memory blocks) must be handled, and the code never creates that construct at "
         "all (even if that violates a different constraint), treat that separate "
-        'constraint as vacuously satisfied ("pass") rather than double-penalizing.\n'
+        'constraint as vacuously satisfied ("pass") rather than double-penalizing. '
+        "In particular, using a standard-library container instead of manual new/malloc "
+        "allocation performs no manual allocation of its own, so constraints on freeing "
+        'or growing manually allocated blocks are vacuously "pass".\n'
+        "- When a user-defined class or struct owns a heap pointer and frees it in its "
+        "destructor (~ClassName), local variables of that type automatically release their "
+        "final allocation when leaving scope (including at the end of main()) — do NOT "
+        "flag a missing explicit delete in main() when the destructor handles it.\n"
         "- If the code genuinely satisfies the stated constraint without bypassing it, "
         'return "pass".\n'
         '- Return "unsure" ONLY when compliance with the stated constraint is genuinely '

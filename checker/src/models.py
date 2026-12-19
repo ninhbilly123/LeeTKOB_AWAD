@@ -45,6 +45,7 @@ class ConstraintFinding(TypedDict):
 class ModelCallLog(TypedDict):
     """Audit log entry for one LLM provider call."""
 
+    callOrdinal: NotRequired[int]
     requestId: str
     model: str
     promptVersion: NotRequired[str]
@@ -56,6 +57,8 @@ class ModelCallLog(TypedDict):
     latencyMs: int
     estimatedCostUsd: float
     status: CallStatus
+    startedAt: str
+    endedAt: str
 
 
 class CheckerResult(TypedDict):
@@ -66,4 +69,7 @@ class CheckerResult(TypedDict):
     model: str | None
     promptVersion: str | None
     checkedAt: str
+    hardRulesMs: int
+    hardRulesStartedAt: str
+    hardRulesEndedAt: str
     callLogs: list[ModelCallLog]

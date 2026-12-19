@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 import uuid
-from datetime import UTC, datetime
+from collections.abc import Sequence
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -22,6 +22,7 @@ from typing import Any
 from src.llm_client import DEFAULT_TIMEOUT_SECONDS, LlmTransport, create_default_transport
 from src.models import CheckerResult, ConstraintInput
 from src.semantic_checker import check_submission, is_model_off
+from src.structured_logger import emit_structured_log
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8000
@@ -113,6 +114,8 @@ class CheckerHttpServer(ThreadingHTTPServer):
     """ThreadingHTTPServer storing optional injected transport and model_off flag for tests."""
 
     allow_reuse_address = True
+    daemon_threads = True
+    request_queue_size = 128
 
     def __init__(
         self,
@@ -134,15 +137,69 @@ class CheckerHttpServer(ThreadingHTTPServer):
                 self.transport = create_default_transport()
             return self.transport
 
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """Emit redacted single-line JSON instead of unredacted plain-text tracebacks."""
+        _exc_type, exc, _tb = sys.exc_info()
+        client_host = (
+            str(client_address[0])
+            if isinstance(client_address, tuple) and client_address
+            else "unknown"
+        )
+        emit_structured_log(
+            level="error",
+            event="http_unhandled_error",
+            metadata={
+                "client": client_host,
+                "errorType": type(exc).__name__ if exc is not None else "UnknownError",
+            },
+        )
+
 
 class CheckerRequestHandler(BaseHTTPRequestHandler):
     """HTTP handler implementing GET /health and POST /check."""
 
     server: CheckerHttpServer
+    _trace_id: str | None = None
+    _request_id: str | None = None
+    _submission_id: str | None = None
+    _student_identifiers: Sequence[str] = ()
+
+    def _reset_request_context(self, request_id: str) -> None:
+        self._trace_id = request_id
+        self._request_id = request_id
+        self._submission_id = None
+        self._student_identifiers = ()
 
     def log_message(self, format: str, *args: Any) -> None:
-        # Emit concise single-line structured logs without ever logging prompts or secrets.
-        sys.stderr.write(f"[checker-http] {self.address_string()} - {format % args}\n")
+        # Emit single-line redacted JSON logs without ever logging prompts, PII, or secrets.
+        message = format % args if args else format
+        emit_structured_log(
+            level="info",
+            event="http_access",
+            trace_id=self._trace_id,
+            request_id=self._request_id,
+            submission_id=self._submission_id,
+            extra_pii=self._student_identifiers,
+            metadata={
+                "client": self.address_string(),
+                "message": message,
+            },
+        )
+
+    def log_error(self, format: str, *args: Any) -> None:
+        message = format % args if args else format
+        emit_structured_log(
+            level="error",
+            event="http_error",
+            trace_id=self._trace_id,
+            request_id=self._request_id,
+            submission_id=self._submission_id,
+            extra_pii=self._student_identifiers,
+            metadata={
+                "client": self.address_string(),
+                "message": message,
+            },
+        )
 
     def _send_json(
         self,
@@ -162,6 +219,7 @@ class CheckerRequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         request_id = resolve_request_id(self.headers.get("X-Request-Id"))
+        self._reset_request_context(request_id)
         if self.path == "/health":
             off = is_model_off() if self.server.model_off is None else self.server.model_off
             self._send_json(
@@ -174,6 +232,7 @@ class CheckerRequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         request_id = resolve_request_id(self.headers.get("X-Request-Id"))
+        self._reset_request_context(request_id)
         if self.path != "/check":
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not Found"}, request_id=request_id)
             return
@@ -214,6 +273,9 @@ class CheckerRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)}, request_id=request_id)
             return
 
+        self._submission_id = req["submission_id"]
+        self._student_identifiers = tuple(req["student_identifiers"])
+
         started = time.monotonic()
         try:
             off = is_model_off() if self.server.model_off is None else self.server.model_off
@@ -237,19 +299,16 @@ class CheckerRequestHandler(BaseHTTPRequestHandler):
                 cost_cap_exceeded=req["cost_cap_exceeded"],
             )
         except Exception as exc:
-            sys.stderr.write(
-                json.dumps(
-                    {
-                        "ts": datetime.now(UTC).isoformat(),
-                        "level": "error",
-                        "service": "checker",
-                        "event": "check_error",
-                        "requestId": request_id,
-                        "submissionId": req["submission_id"],
-                        "errorType": type(exc).__name__,
-                    }
-                )
-                + "\n"
+            duration_ms = int((time.monotonic() - started) * 1000)
+            emit_structured_log(
+                level="error",
+                event="check_error",
+                trace_id=request_id,
+                request_id=request_id,
+                submission_id=req["submission_id"],
+                duration_ms=duration_ms,
+                extra_pii=req["student_identifiers"],
+                metadata={"errorType": type(exc).__name__},
             )
             self._send_json(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -259,28 +318,28 @@ class CheckerRequestHandler(BaseHTTPRequestHandler):
             return
 
         call_logs = result.get("callLogs", [])
-        sys.stderr.write(
-            json.dumps(
-                {
-                    "ts": datetime.now(UTC).isoformat(),
-                    "level": "info",
-                    "service": "checker",
-                    "event": "check_completed",
-                    "requestId": request_id,
-                    "submissionId": req["submission_id"],
-                    "model": result.get("model"),
-                    "calls": len(call_logs),
-                    "inputTokens": sum(int(c.get("inputTokens", 0)) for c in call_logs),
-                    "outputTokens": sum(int(c.get("outputTokens", 0)) for c in call_logs),
-                    "estimatedCostUsd": round(
-                        sum(float(c.get("estimatedCostUsd", 0.0)) for c in call_logs), 8
-                    ),
-                    "latencyMs": int((time.monotonic() - started) * 1000),
-                    "costCapExceeded": bool(req["cost_cap_exceeded"]),
-                    "modelOff": bool(off),
-                }
-            )
-            + "\n"
+        duration_ms = int((time.monotonic() - started) * 1000)
+        emit_structured_log(
+            level="info",
+            event="check_completed",
+            trace_id=request_id,
+            request_id=request_id,
+            submission_id=req["submission_id"],
+            duration_ms=duration_ms,
+            extra_pii=req["student_identifiers"],
+            metadata={
+                "model": result.get("model"),
+                "hardRulesMs": result.get("hardRulesMs", 0),
+                "calls": len(call_logs),
+                "inputTokens": sum(int(c.get("inputTokens", 0)) for c in call_logs),
+                "outputTokens": sum(int(c.get("outputTokens", 0)) for c in call_logs),
+                "estimatedCostUsd": round(
+                    sum(float(c.get("estimatedCostUsd", 0.0)) for c in call_logs), 8
+                ),
+                "latencyMs": duration_ms,
+                "costCapExceeded": bool(req["cost_cap_exceeded"]),
+                "modelOff": bool(off),
+            },
         )
         self._send_json(HTTPStatus.OK, dict(result), request_id=request_id)
 
@@ -316,13 +375,20 @@ def main() -> int:
     signal.signal(signal.SIGTERM, _handle_shutdown)
     signal.signal(signal.SIGINT, _handle_shutdown)
 
-    sys.stderr.write(
-        f"[checker-http] Listening on http://{host}:{port} (modelOff={is_model_off()})\n"
+    emit_structured_log(
+        level="info",
+        event="checker_listening",
+        metadata={"host": host, "port": port, "modelOff": is_model_off()},
     )
     try:
         server.serve_forever()
     finally:
         server.server_close()
+        emit_structured_log(
+            level="info",
+            event="checker_stopped",
+            metadata={"host": host, "port": port},
+        )
     return 0
 
 
