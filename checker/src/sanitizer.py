@@ -201,7 +201,11 @@ def build_semantic_prompt(
         "alone; do NOT invent unstated extra requirements, and do NOT flag unrelated "
         "code-quality bugs (such as memory leaks, missing deallocations, or style issues) "
         "as a violation unless THIS constraint's own text explicitly requires handling "
-        "that defect. Do NOT treat normal function call-stack frames from recursion as "
+        "that defect. In particular, when a constraint only requires allocating and "
+        "growing memory dynamically (without mentioning freeing, releasing, or deleting "
+        "memory), omitting `delete`/`free` on an old buffer during reallocation is solely "
+        'a deallocation defect and MUST be judged "pass" for the growth constraint. '
+        "Do NOT treat normal function call-stack frames from recursion as "
         "an auxiliary container or buffer unless the constraint explicitly forbids "
         "recursion.\n"
         "- If a constraint governs how a specific construct (such as manually allocated "
