@@ -1381,3 +1381,26 @@ Team Members:
 - **Validation**:
   - Focused load-runner suite (`node --test load/load-test.spec.mjs`): `4/4` passed offline.
   - Ran all 4 canonical offline root quality gates on top of merged `origin/main` (`6a71d33`): `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run test` (**321/321 passed**: Gateway Jest 30 suites / 167 tests, Web Vitest 15 files / 52 tests, Judge Jest 9 suites / 34 tests, Checker Pytest 64 tests, Load Runner `node:test` 4 tests). Live VPS Round 1 & Round 2 runs with Docker sandbox ON remain pending VPS deploy.
+
+---
+
+## 2026-12-20 — Comprehensive Full-Project Documentation Suite (`docs/comprehensive-project-guide`)
+
+- **Tool**: Antigravity (Full codebase audit on `main` `2019242` across `gateway/`, `judge/`, `checker/`, `web/`, `load/`, `deploy/`, `scripts/`, and `.github/workflows/ci.yml`).
+- **Asked for**: Export complete, unlimited-depth documentation covering every part of the LeeTKOB project (business domain, tech stack, techniques/patterns, execution flows, database schema, deployment/rollback, load testing, CI/CD, and local setup/gotchas) on a dedicated branch and push to remote without opening a PR to `main`.
+- **Kept**: Zero modifications to source code, migrations, tests, CI workflows, or eval datasets; strictly branched off `main` (`2019242`).
+- **Changed**:
+  - Created [`ARCHITECTURE.md`](ARCHITECTURE.md) as the master architecture overview and onboarding index.
+  - Created 8 deep-dive guides in [`docs/guide/`](docs/guide/01-gateway-api.md):
+    - `01-gateway-api.md`: NestJS 11 Gateway, Auth/Refresh Rotation, RBAC (`ADMIN`, `TA`, `STUDENT`, `OBSERVER`), REST & SSE endpoints, Keyset Pagination, Idempotency-Key, ZIP parser, `FAQ-07`, `10%` Pass Sampling, Appeals, RFC 9457.
+    - `02-database-and-state.md`: Complete 20-table PostgreSQL 16 ER diagram (`0001`–`0007`), DB-level invariants, locks (`pg_advisory_xact_lock`, `FOR UPDATE SKIP LOCKED`), Transactional Outbox, Dual Persistence & State Management.
+    - `03-judge-and-sandbox.md`: Judge Worker lifecycle, Lease Heartbeat & Fencing, `docker-socket-proxy`, `sandbox-exec.c`, 9 isolation minimums (`attacks/00..09b`), verdict mapping & `HttpCheckerClient`.
+    - `04-constraint-checker.md`: Python 4-stage pipeline (`hard_rules.py` AST → `sanitizer.py` → `semantic_checker.py` + `llm_client.py` `tool_use` → `guardrails.py`), prompt-injection defense & eval datasets.
+    - `05-frontend-web.md`: React 18 + Vite 5 SPA & Nginx unbuffered SSE proxy, `HttpApiClient` vs `MockApiClient`, single-flight auth refresh, Custom Router, role/route map & Syllabus Rule UI invariants.
+    - `06-observability-deploy-load-ci.md`: 7 KPI groups & Prometheus metrics, unified PII/secret log redaction across 3 services, 7-span distributed tracing, SLO alert engine, production deploy/rollback (`deploy.sh`, `rollback.sh`), 80-submission load test (`load/`), CI/CD & full env var reference.
+    - `07-local-dev-and-gotchas.md`: Local dev/test/eval/load setup commands and 22 code-verified gotchas & technical debt items.
+    - `08-end-to-end-flows.md`: Cross-service `sequenceDiagram` walkthroughs for Submission → Sandbox → Checker → Trace → SSE, TA Review → Publish → Appeals, and Observability/SLO Alerts.
+- **Rejected**:
+  - Rejected reusing the older PA#4 `docs/architecture-guide` snapshot without re-auditing PA#5 additions (`0006`–`0007` migrations, `OBSERVER` role, `GET /version`, `rollback.sh`, `load/`, 7-span traces, and SLO alerts).
+  - Rejected opening a PR to `main` per explicit user instruction.
+- **Validation**: Ran automated relative Markdown link audit across all 9 documentation files (`131` relative links checked, `0` broken links).
