@@ -18,6 +18,11 @@
 | **[`06-observability-deploy-load-ci.md`](docs/guide/06-observability-deploy-load-ci.md)** | Observability 7 nhóm KPI & Prometheus, Structured Log Redaction ở 3 service, 7-span Distributed Tracing, SLO Alerts & Webhook, Production Deploy & Rollback, Load Test 80 bài (`load/`), CI/CD & Bảng biến môi trường đầy đủ |
 | **[`07-local-dev-and-gotchas.md`](docs/guide/07-local-dev-and-gotchas.md)** | Hướng dẫn cài đặt, chạy dev, test offline, eval, E2E walkthrough, Load test và danh sách chi tiết **tất cả Gotchas / Bugs tiềm ẩn / Technical Debt** phát hiện trực tiếp trong code |
 | **[`08-end-to-end-flows.md`](docs/guide/08-end-to-end-flows.md)** | Sơ đồ `sequenceDiagram` chi tiết cho 3 luồng xuyên suốt nhiều service: (1) Nộp bài → Sandbox → Checker → Trace → SSE, (2) TA Review → Publish → Appeals, (3) Observability & SLO Alerts |
+| **[`09-architecture-decisions-adr.md`](docs/guide/09-architecture-decisions-adr.md)** | 6 Quyết định Kiến trúc & Đánh đổi (ADR): Postgres Outbox vs Redis, `sandbox-exec.c` zero-mount vs Judge0, SQL thuần vs ORM, tách `checker`, per-constraint LLM + `tool_use`, dual `Http`/`Mock` client |
+| **[`10-security-and-threat-model.md`](docs/guide/10-security-and-threat-model.md)** | Ranh giới tin cậy, Ma trận mối đe dọa STRIDE toàn hệ thống và phân tích chi tiết 2 Sự cố Bảo mật đã xác minh (`2026-11-11`: fixture token bypass & cross-lab idempotency replay) |
+| **[`11-testing-and-faq-traceability.md`](docs/guide/11-testing-and-faq-traceability.md)** | Tháp kiểm thử 320+ offline tests + Docker attack suite + E2E, bản đồ toàn bộ file test và Ma trận Truy vết 1-1 (`FAQ-01`..`FAQ-14` & Syllabus Rule ↔ Code ↔ Test) |
+| **[`12-operations-and-troubleshooting-runbook.md`](docs/guide/12-operations-and-troubleshooting-runbook.md)** | Sổ tay vận hành VPS thực chiến: Triage 60s, xử lý bài kẹt `QUEUED`/`JUDGING`, phân tích 7 mã `unsure`, secret rotation, chuẩn bị Load Test 80 bài, backup/restore & rollback |
+| **[`13-developer-extension-playbook.md`](docs/guide/13-developer-extension-playbook.md)** | Playbook từng bước cho dev mới: công thức thêm API endpoint chuẩn RFC 9457 + dual persistence, thêm migration SQL zero-downtime, và mở rộng AST Hard Rule / Prompt LLM không vi phạm anti-overfit |
 
 ---
 
@@ -138,7 +143,7 @@ LeeTKOB_AWAD/
 │   ├── proposal/             # Proposal & FAQ-01..FAQ-14
 │   ├── rubric/ & task/       # Rubrics PA3/PA4/PA5 & bảng phân chia công việc
 │   ├── evidence/             # Minh chứng CI, gitleaks, real-model eval runs
-│   └── guide/                # Bộ tài liệu kiến trúc chi tiết (01..07)
+│   └── guide/                # Bộ tài liệu kiến trúc & vận hành chuyên sâu (01..13)
 ├── leetkob-eval/             # Dev set bất biến của giảng viên (47 bài, 102 cặp, check SHA-256 trong CI)
 └── leetkob-eval-team/        # Bộ eval tự biên soạn của nhóm (2 bài, 12 solutions, 24 cặp)
 ```
@@ -171,4 +176,4 @@ ALLOW_DEMO_SEED=true docker compose up -d --build
 npm run lint && npm run format:check && npm run typecheck && npm run test
 ```
 
-> 👉 Xem chi tiết từng thành phần tại [`docs/guide/01-gateway-api.md`](docs/guide/01-gateway-api.md) đến [`docs/guide/07-local-dev-and-gotchas.md`](docs/guide/07-local-dev-and-gotchas.md).
+> 👉 Xem chi tiết từng thành phần tại [`docs/guide/01-gateway-api.md`](docs/guide/01-gateway-api.md) đến [`docs/guide/13-developer-extension-playbook.md`](docs/guide/13-developer-extension-playbook.md).

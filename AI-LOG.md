@@ -1391,7 +1391,7 @@ Team Members:
 - **Kept**: Zero modifications to source code, migrations, tests, CI workflows, or eval datasets; strictly branched off `main` (`2019242`).
 - **Changed**:
   - Created [`ARCHITECTURE.md`](ARCHITECTURE.md) as the master architecture overview and onboarding index.
-  - Created 8 deep-dive guides in [`docs/guide/`](docs/guide/01-gateway-api.md):
+  - Created 13 deep-dive guides in [`docs/guide/`](docs/guide/01-gateway-api.md):
     - `01-gateway-api.md`: NestJS 11 Gateway, Auth/Refresh Rotation, RBAC (`ADMIN`, `TA`, `STUDENT`, `OBSERVER`), REST & SSE endpoints, Keyset Pagination, Idempotency-Key, ZIP parser, `FAQ-07`, `10%` Pass Sampling, Appeals, RFC 9457.
     - `02-database-and-state.md`: Complete 20-table PostgreSQL 16 ER diagram (`0001`–`0007`), DB-level invariants, locks (`pg_advisory_xact_lock`, `FOR UPDATE SKIP LOCKED`), Transactional Outbox, Dual Persistence & State Management.
     - `03-judge-and-sandbox.md`: Judge Worker lifecycle, Lease Heartbeat & Fencing, `docker-socket-proxy`, `sandbox-exec.c`, 9 isolation minimums (`attacks/00..09b`), verdict mapping & `HttpCheckerClient`.
@@ -1400,7 +1400,12 @@ Team Members:
     - `06-observability-deploy-load-ci.md`: 7 KPI groups & Prometheus metrics, unified PII/secret log redaction across 3 services, 7-span distributed tracing, SLO alert engine, production deploy/rollback (`deploy.sh`, `rollback.sh`), 80-submission load test (`load/`), CI/CD & full env var reference.
     - `07-local-dev-and-gotchas.md`: Local dev/test/eval/load setup commands and 22 code-verified gotchas & technical debt items.
     - `08-end-to-end-flows.md`: Cross-service `sequenceDiagram` walkthroughs for Submission → Sandbox → Checker → Trace → SSE, TA Review → Publish → Appeals, and Observability/SLO Alerts.
+    - `09-architecture-decisions-adr.md`: 6 Architecture Decision Records & trade-offs (Postgres Outbox vs Redis, `sandbox-exec.c` zero-mount vs Judge0, raw SQL vs ORM, isolated `checker`, per-constraint LLM + `tool_use`, dual `Http`/`Mock` frontend client).
+    - `10-security-and-threat-model.md`: Trust boundary diagram, STRIDE threat matrix across all layers, and root-cause/fix postmortem of the two verified `2026-11-11` security incidents.
+    - `11-testing-and-faq-traceability.md`: Testing pyramid (`320+` offline tests + Docker attack suite + E2E), complete test file catalog, and 1-to-1 `FAQ-01`..`FAQ-14` & Syllabus Rule traceability matrix.
+    - `12-operations-and-troubleshooting-runbook.md`: Production triage, stuck-queue & 7-reason `unsure` troubleshooting, secret rotation, 80-submission VPS load-test checklist, and DB backup/restore/rollback runbook.
+    - `13-developer-extension-playbook.md`: Step-by-step developer recipes for adding RFC 9457 endpoints with dual persistence, zero-downtime SQL migrations, and anti-overfit AST/prompt extensions.
 - **Rejected**:
   - Rejected reusing the older PA#4 `docs/architecture-guide` snapshot without re-auditing PA#5 additions (`0006`–`0007` migrations, `OBSERVER` role, `GET /version`, `rollback.sh`, `load/`, 7-span traces, and SLO alerts).
   - Rejected opening a PR to `main` per explicit user instruction.
-- **Validation**: Ran automated relative Markdown link audit across all 9 documentation files (`131` relative links checked, `0` broken links).
+- **Validation**: Ran automated relative Markdown link audit across all 14 documentation files (`0` broken links).
