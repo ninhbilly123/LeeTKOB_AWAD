@@ -1405,3 +1405,25 @@ Team Members:
 - **Validation**:
   - Live VPS checks executed against `https://leetkob.mangament.io.vn/` (`2019242db910`); Round 1 artifacts persisted in `load/RESULT.md` and `docs/postmortem/2026-12-21-queue-saturation-and-llm-cap.md`.
   - Offline checks (`node --check scripts/e2e-pa5-walkthrough.mjs` and `docker-compose.prod.yml` YAML validation) verified before commit.
+
+---
+
+## 2026-12-21 — Live VPS Round 2 Load Test Verification (`7041f290c629`, PR #76) & Finalizing D5/D6 (Nguyễn Nhật Duy)
+
+- **Tool**: Antigravity (Executing Round 2 of the 80-submission load test against `https://leetkob.mangament.io.vn/` after PR #76 `7041f290c629` deployed, updating `load/RESULT.md`, `docs/postmortem/2026-12-21-queue-saturation-and-llm-cap.md`, and `docs/task/pa5-team-tasks.md`).
+- **Asked for**: Verify the newly deployed PR #76 optimization (`WORKER_CONCURRENCY=4`, `MAX_LLM_CALLS_PER_LAB=200`, `DB_POOL_MAX=15`) via Round 2 80-submission burst and finalize `D5`/`D6` artifacts.
+- **Kept**:
+  - Verified live `/api/version` (`commit: "7041f290c629"`, `buildTime: "2026-12-21T11:40:59Z"`), `/api/health` (`ok`), `6/6` marking accounts + `OBSERVER` read-only RBAC, and `maxCallsPerLab: 200`.
+  - Round 2 live load test (`pa5load_1797854519094_486343`, `lab_9d620360-6f73-4735-bbdc-765932cfb733`, `2026-12-21 19:01:59–19:06:32 UTC+7`):
+    - **`80/80 AC`**, **`0` failed**, **`0` `429` retries**, **`0` `5xx`**, **`0` duplicates**, **`1.80s` burst send time**.
+    - Submit → judge latency: `p50=54.02s` (`-23.1%` vs Round 1 `70.27s`), `p95=99.03s` (`-23.4%` vs `129.33s`), judge-only drain `105.36s` (`-22.9%` vs `136.71s`), full queue drain **`267.62s` (`4m 28s`, well under `15 min`)**.
+    - **`80/80` reached production model `claude-haiku-4-5-20251001` (`118/118` cumulative calls `OK`, `0` errors/timeouts)** at actual measured cost **`$0.744919` (`capStatus=OK`, `565,124` input / `35,959` output tokens, `~$0.00931/call`)**, **`+0 unsure` findings** (global unsure dropped `29.03% → 15.61%`).
+    - Earliest submission trace (`sub_6df09276-ab55-4836-b1d6-216da99775f4`) dropped from `141.09s` to **`20.59s`** (`queue.wait_check`: `131.68s → 10.94s`, **`6.85×` faster**).
+    - SLO alert `queue_oldest_pending_age` fired (`alt_898bf952-fa78-4d75-80b6-74718bde7d8e`, `52s > 45s` at `12:02:52.246Z`) and auto-resolved (`alt_86ca5888-d57c-4aa8-8ce4-c41607c80b5b`, `0s` at `12:06:22.230Z`).
+  - Updated `load/RESULT.md` (Section 3 + Section 4 + Round 1 vs 2 table), `docs/postmortem/2026-12-21-queue-saturation-and-llm-cap.md` (PR #76 + Round 2 evidence + follow-ups #1/#2/#3 marked `Done`), and checked off `[x] D5` & `[x] D6` in `docs/task/pa5-team-tasks.md`.
+- **Changed**:
+  - Updated `load/RESULT.md` and `docs/postmortem/2026-12-21-queue-saturation-and-llm-cap.md` with verbatim Round 2 measurements instead of pending placeholders, explaining honestly why full drain (`267.62s`) exceeded Round 1 (`214.23s`): Round 2 actually completed all `80` LLM calls instead of cutting off after `26`.
+- **Rejected**:
+  - Committing or echoing `account.md` credentials or marking `K2`/`N1`/`N2` items complete on behalf of teammates.
+- **Validation**:
+  - Live Round 2 script exit code `0` (`Overall Verdict: PASS`) against `https://leetkob.mangament.io.vn/` (`7041f290c629`).

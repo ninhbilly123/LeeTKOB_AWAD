@@ -106,7 +106,7 @@ Phân bổ theo yêu cầu nhóm, lấy **tổng khối lượng PA#5 = `100%` (
     - **Kích hoạt thực tế ít nhất 1 lần** (trong lúc chạy load test `D5` hoặc diễn tập có kiểm soát) để lịch sử alert có bằng chứng bắn thật khớp 100% thời gian trong log.
   - **Tiêu chuẩn hoàn thành (DoD):** Unit/contract test cho `OBSERVER` (read-only), HTTP metrics, `unsure` share, Trace/Log query, và Alert evaluator; chụp ảnh màn hình Dashboard + Trace Waterfall + Alert History rõ nét.
 
-- [ ] **D5 · Container Load Test 80 Bài Đồng Thời (`load/`), Tối Ưu Nút Cổ Chai & `load/RESULT.md` (`15%` · `3 SP` · Tiêu chí 4).**
+- [x] **D5 · Container Load Test 80 Bài Đồng Thời (`load/`), Tối Ưu Nút Cổ Chai & `load/RESULT.md` (`15%` · `3 SP` · Tiêu chí 4).**
   - _Nhánh:_ `feat/pa5-load-test-80-submissions` _(phối hợp với `K2`)_
   - **Xây dựng bộ Load Test đóng gói Container (`load/`):**
     - Tạo thư mục `load/` ở gốc repo gồm script (Node.js 22 hoặc k6/Python) + **`load/Dockerfile`** (non-root `USER`, không mount volume, chỉ dùng mạng, truyền `BASE_URL` và thông tin đăng nhập/lab qua `-e`).
@@ -124,7 +124,7 @@ Phân bổ theo yêu cầu nhóm, lấy **tổng khối lượng PA#5 = `100%` (
     - Viết **`load/RESULT.md`** đầy đủ: ngày giờ chạy (UTC+7), URL & commit hash, toàn văn output của script, ảnh chụp dashboard trong lúc chạy, phân tích nút cổ chai đầu tiên, link commit đã sửa vì nút cổ chai đó, và giải thích rõ nếu cost cap chuyển bài sang `unsure`.
   - **Tiêu chuẩn hoàn thành (DoD):** Chạy thử lệnh `docker run --rm --network ...` không gắn `-v` (zero mounts) thành công sạch sẽ; 80/80 bài về đích < 15 phút, `0` duplicate, `0` `5xx`; `load/RESULT.md` đầy đủ bằng chứng + commit tối ưu.
 
-- [ ] **D6 · Viết Incident Post-Mortem 7 Mục Chuẩn Mực (`8%` · `1.5 SP` · Tiêu chí 5).**
+- [x] **D6 · Viết Incident Post-Mortem 7 Mục Chuẩn Mực (`8%` · `1.5 SP` · Tiêu chí 5).**
   - _Nhánh:_ `docs/pa5-incident-postmortem` _(phối hợp bằng chứng với `K2` & `N1`)_
   - Chọn **1 sự cố thực sự đã xảy ra** trong hệ thống (ưu tiên sự cố thực tế ghi nhận được trong quá trình triển khai PA#5 / chạy load test 80 bài / kẹt hàng đợi / cạn quota / lỗi sandbox — có log thật, alert Tiêu chí 3 bắn thật và commit sửa thật; tuyệt đối không bịa sự cố và không rewrite commit lịch sử).
   - Tạo **`docs/postmortem/<YYYY-MM-DD>-<slug>.md`** đủ **7 mục bắt buộc**:
@@ -156,20 +156,23 @@ Phân bổ theo yêu cầu nhóm, lấy **tổng khối lượng PA#5 = `100%` (
   - Phối hợp cùng Duy (`D5`) chạy kiểm thử tải 80 bài đồng thời qua `checker` (với model thật `claude-haiku-4-5-20251001` trên `api.mwapi.dev` và `cost cap` hợp lý) sau khi `D5` dựng script `load/` và deploy lên VPS:
     - Đo và đối chiếu **chi phí thực tế của 1 lab 80 bài** trực tiếp từ metrics/database (không ước lượng giấy) để ghi vào `load/RESULT.md` và `AI-LOG.md`.
   - Thực hiện hoặc kiểm chứng **1 hạng mục Follow-up** trong Post-mortem (`D6`, ví dụ thêm regression test / guardrail metric / điều chỉnh timeout hoặc retry) và cập nhật mục `AI-LOG.md` sau lượt chạy VPS thật.
-  - **Tiêu chuẩn hoàn thành (DoD):** 0 crash/0 lỗi `5xx` từ `checker` trong lượt chạy 80 bài; số liệu chi phí thực tế khớp giữa DB `model_call_logs`, Dashboard và `load/RESULT.md`.
+  - **Phần thao tác SSH VPS bàn giao từ `N1` (do Khoa đang trực tiếp giữ VPS & deploy):**
+    - Chạy `./deploy/deploy.sh` lên `https://leetkob.mangament.io.vn/` (bản chạy load test và bản chốt cuối khớp commit `pa5`).
+    - Chạy diễn tập 1 vòng `./deploy/rollback.sh` (lùi về `:previous` rồi nâng lại bản mới) và gửi 2 dòng output `/api/version` trước–sau cho Ninh đưa vào `PA5.md`.
+    - Chạy 1 lần `seed-grading.cli.js --public-url "https://leetkob.mangament.io.vn"` sinh 6 tài khoản chấm điểm (`marking_admin`, `marking_observer`, `marking_ta1/2`, `marking_student1/2`) và gửi output cho Ninh qua kênh riêng (không commit git); trông máy chủ/Docker giữ VPS sống suốt cửa sổ chấm bài.
+  - **Tiêu chuẩn hoàn thành (DoD):** 0 crash/0 lỗi `5xx` từ `checker` trong lượt chạy 80 bài; số liệu chi phí thực tế khớp giữa DB `model_call_logs`, Dashboard và `load/RESULT.md`; đã bàn giao output `seed-grading.cli.js` + bằng chứng `rollback.sh` và VPS chạy đúng commit `pa5`.
 
 ---
 
 ### Phạm An Ninh · `23120314` (Leader) · **`15%` khối lượng (`3 SP` / `6 giờ`)**
 
-- [ ] **N1 · Triển Khai Public HTTPS Bản `pa5`, Diễn Tập Rollback, Tạo `ACCESS.md` & Quay Video Walkthrough (`8%` · `1.5 SP` · Tiêu chí 1, 2 & Hand-in).**
-  - Sau khi các PR của Duy (`D1`–`D6`) và Khoa (`K1`–`K2`) đã merge vào `main` và xanh CI:
-    - Chạy triển khai bản chính thức của commit `pa5` lên VPS công khai `https://leetkob.mangament.io.vn/` qua `./deploy/deploy.sh`, xác nhận HTTPS hoạt động ổn định, `GET /api/version` và footer trên UI hiển thị chính xác commit hash của `pa5`.
-    - Chạy diễn tập `deploy/rollback.sh` (kiểm chứng thực tế quay về bản trước rồi nâng lại bản `pa5`) để đảm bảo hướng dẫn rollback trong `PA5.md` chạy thật không lỗi.
-    - Khởi tạo tài khoản chấm điểm tách biệt mật khẩu cá nhân và soạn **`ACCESS.md`** (chỉ lưu local để đưa vào ZIP, tuyệt đối không commit): gồm Admin, **Read-Only Observer** (truy cập dashboard/logs/traces/alerts), TA 1, TA 2, Student 1, Student 2 (và thông số `TA`/`CLASS_ID`/`INVITE_CODE`/`OBSERVER` chạy `load/`), kèm **ghi chú ngắn hướng dẫn giảng viên đặt `deadline` ngắn (ví dụ `+2 phút`) khi tạo lab ở Bước 1 Walkthrough** để qua hạn trước khi bấm Publish theo đúng `FAQ-12`.
-    - Sau khi đẩy tag `pa5` và deploy xong đúng commit `pa5`, quay **1 video màn hình liên tục `<= 10 phút`** trên URL công khai `https://leetkob.mangament.io.vn/` thực hiện đủ **6 bước của Tiêu chí 2** (bao gồm quay rõ trạng thái judge tự cập nhật không reload trang, và cho SV2 có 2 khoản trừ để quay đủ cả 1 khiếu nại bị bác theo `FAQ-14` lẫn 1 khiếu nại được chấp nhận đổi điểm), upload unlisted lấy link đưa vào `PA5.md`.
-    - Theo dõi giữ VPS & HTTPS deployment sống liên tục **từ 17/12 đến 22:00 ngày 23/12/2026** (chú ý không deploy lại hoặc đổi commit khác `pa5` sau hạn nộp!).
-  - **Tiêu chuẩn hoàn thành (DoD):** URL HTTPS sống ổn định trên 2 lần kiểm tra độc lập cách nhau > 6 giờ; `GET /api/version` = commit `pa5`; toàn bộ tài khoản trong `ACCESS.md` đăng nhập thành công; video walkthrough rõ nét ≤ 10 phút quay sau khi tag `pa5`.
+- [ ] **N1 · Hoàn Thiện `ACCESS.md`, Dry-Run Walkthrough & Observability Live, Quay Video Walkthrough (`pa5`) & Giám Sát Từ Xa (`8%` · `1.5 SP` · Tiêu chí 1, 2 & Hand-in).**
+  - _Phối hợp với Khoa (người giữ SSH VPS):_ Khoa phụ trách chạy `./deploy/deploy.sh`, diễn tập `./deploy/rollback.sh`, chạy `seed-grading.cli.js` trên VPS và trông hạ tầng; Ninh kiểm chứng độc lập từ xa trên URL public `https://leetkob.mangament.io.vn/` và chốt đầu ra nộp bài:
+    - Nhận output 6 tài khoản từ `seed-grading.cli.js` của Khoa qua kênh riêng, hoàn thiện **`ACCESS.md`** (chỉ lưu local để đưa vào ZIP, tuyệt đối không commit; kiểm tra `git ls-files ACCESS.md` rỗng): gồm Admin, **Read-Only Observer** (truy cập dashboard/logs/traces/alerts), TA 1, TA 2, Student 1, Student 2, thông số `load/` (`CLASS_ID=class_pa5_cs101`, `INVITE_CODE=PA5-CS101`, `TA`, `OBSERVER`), kèm **ghi chú hướng dẫn giảng viên đặt `deadline` ngắn (ví dụ `+2 phút`) khi tạo lab ở Bước 1 Walkthrough** theo đúng `FAQ-12`. Kiểm thử đăng nhập thành công **6/6 tài khoản** (và xác nhận `marking_observer` read-only trả `403` cho thao tác ghi).
+    - Thu thập bằng chứng diễn tập `deploy/rollback.sh` từ Khoa và chạy dry-run [`scripts/e2e-pa5-walkthrough.mjs`](../../scripts/e2e-pa5-walkthrough.mjs) + kiểm tra Tiêu chí 3 (`OBSERVER`: log 3 service không lộ API key/PII/`sanitized_prompt`, Trace Waterfall xuyên queue, Dashboard 6 nhóm chỉ số, Alert History đã từng `FIRING`) trên URL public trước khi tag `pa5`.
+    - **Phương án 1 (URL video cố định trước khi tag `pa5`):** Tạo trước 1 thư mục Google Drive công khai (*Anyone with the link can view*) để điền sẵn vào `PA5.md` ở `N2` → sau khi push tag `pa5` và Khoa deploy xong đúng commit `pa5` (xác nhận `GET /api/version` & footer khớp `pa5`), quay **1 video màn hình liên tục `<= 10 phút`** trên `https://leetkob.mangament.io.vn/` thực hiện đủ **6 bước của Tiêu chí 2** (quay rõ SSE không reload trang, SV2 có 2 khoản trừ cho cả 1 khiếu nại bị bác theo `FAQ-14` lẫn 1 khiếu nại được chấp nhận đổi điểm, lướt nhanh `marking_observer`), rồi tải video vào đúng thư mục Google Drive đó (không phát sinh thêm commit sau tag `pa5`).
+    - Phối hợp Khoa theo dõi giữ VPS & HTTPS deployment sống liên tục xuyên suốt cửa sổ chấm bài (kiểm tra `/api/health` & `/api/version` trên 2 mốc độc lập cách nhau > 6 giờ; tuyệt đối không đổi commit khác `pa5` sau hạn nộp!).
+  - **Tiêu chuẩn hoàn thành (DoD):** URL HTTPS sống ổn định trên 2 lần kiểm tra độc lập cách nhau > 6 giờ; `GET /api/version` & Footer = commit `pa5`; 6/6 tài khoản trong `ACCESS.md` đăng nhập & phân quyền đúng; có bằng chứng `rollback.sh` từ Khoa; video walkthrough rõ nét ≤ 10 phút quay sau khi tag `pa5` mở được ở chế độ ẩn danh.
 
 - [ ] **N2 · Hoàn Thiện `PA5.md`, `AI-LOG.md`, `SELF_ASSESSMENT_REPORT.md`, Push Tag `pa5` & Đóng Gói ZIP Nộp Bài (`7%` · `1.5 SP` · Tiêu chí 6 & Hand-in).**
   - _Nhánh:_ `docs/pa5-submission-handover`
@@ -209,7 +212,7 @@ flowchart TD
 
     subgraph W3["Chặng 3 · 13/12 – 14/12: Post-Mortem & Diễn tập Public Deployment"]
         D6["Duy (D6 · 8%): Viết docs/postmortem/YYYY-MM-DD-slug.md (7 mục, dẫn chứng từng mốc + follow-up)"]
-        N1["Ninh (N1 · 8%): Deploy commit pa5 lên VPS HTTPS, test rollback, tạo ACCESS.md"]
+        N1["Ninh (N1 · 8%): ACCESS.md (6 TK), dry-run walkthrough/OBSERVER, video pa5 (GDrive) · Khoa hỗ trợ SSH deploy/rollback/seed"]
     end
 
     subgraph W4["Chặng 4 · 15/12 – 16/12 (trước 22:00): Tag pa5, Video & Đóng gói Nộp bài"]

@@ -1,6 +1,6 @@
 # PA#5 Load Test Result — 80 Concurrent Submissions (`load/RESULT.md`)
 
-> **Status:** Round 1 baseline load test **completed live** on `https://leetkob.mangament.io.vn` (`commit 2019242db910`) on **2026-12-21 17:24–17:28 UTC+7** with Docker C++17 sandbox **ON**. The Round 1 bottleneck fix (`docker-compose.prod.yml`: `WORKER_CONCURRENCY 2 → 4`, `MAX_LLM_CALLS_PER_LAB 25 → 200`, `DB_POOL_MAX=15`) is ready locally for PR & VPS redeploy; **Round 2** remains pending Khoa's redeploy so real post-optimization numbers can be measured and recorded verbatim.
+> **Status:** Both **Round 1** (baseline, commit `2019242db910`) and **Round 2** (post-optimization, PR #76 / commit `7041f290c629`) **completed live** on `https://leetkob.mangament.io.vn` on **2026-12-21** with Docker C++17 sandbox **ON**. Round 2 achieved **`80/80 AC`**, **`0` errors / `0` `5xx` / `0` duplicates**, **`80/80` LLM checks (`$0.744919`, `capStatus=OK`)**, **`+0 unsure`**, and **`267.62s` (`4m 28s`) full drain** (well under `15 min`).
 
 ---
 
@@ -78,7 +78,7 @@ HTTP 5xx delta: +0 | burst 5xx: 0 | total elapsed: 219.00s
 
 ### Observability Dashboard Screenshot (Round 1)
 
-- _[User screenshot placeholder: attach `load/screenshots/round1-dashboard.png` captured from `/admin/observability` using `marking_observer`]_
+- _Round 1 dashboard was not captured live during the burst; see the full post-Round-2 dashboard screenshot in Section 4 (`screenshots/round2-dashboard.jpg`), which preserves all 3 Round 1 SLO alert events (`alt_281ca8c1...`, `alt_f9c61e15...`, `alt_3fa7e470...`) and the Round 1 lab row (`26` calls, `$0.238485`)._
 
 ### What Saturated First (Bottleneck Analysis)
 
@@ -99,7 +99,7 @@ HTTP 5xx delta: +0 | burst 5xx: 0 | total elapsed: 219.00s
 
 ## 3. Optimization Change Based on Round 1 Evidence
 
-- **Branch / Commit:** `fix/pa5-worker-concurrency-and-llm-cap` _(pending user approval to commit/push & Khoa's VPS redeploy)_
+- **Branch / PR / Commit:** `fix/pa5-worker-concurrency-and-llm-cap` — commit `7b53a88`, merged in **PR #76** (`7041f290c629`) and deployed at `2026-12-21T11:40:59Z` (`18:40:59 UTC+7`)
 - **What changed in `docker-compose.prod.yml` and why:**
   1. `WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}` (was `2`) — doubles parallel sandbox/checker throughput to cut `queue.wait_judge` and `queue.wait_check` latency and drain time.
   2. `MAX_LLM_CALLS_PER_LAB: ${MAX_LLM_CALLS_PER_LAB:-200}` (was `25`) — aligns production with `docker-compose.yml` so an 80-submission lab completes semantic checking instead of routing 54/80 submissions to `COST_CAP_EXCEEDED`; `MAX_LLM_COST_USD_PER_LAB=2.0` still caps per-lab spend.
@@ -107,21 +107,74 @@ HTTP 5xx delta: +0 | burst 5xx: 0 | total elapsed: 219.00s
 
 ---
 
-## 4. Round 2 — Post-Optimization Verification Run (Pending Khoa's VPS Redeploy)
+## 4. Round 2 — Post-Optimization Verification Run (PASS: 80/80 in 4m 28s, 0 dup, 0 5xx)
 
-> **Not yet executed.** Once `fix/pa5-worker-concurrency-and-llm-cap` is merged and Khoa runs `git pull` + `./deploy/deploy.sh` on the VPS (verifying `.env` does not override `WORKER_CONCURRENCY=2` or `MAX_LLM_CALLS_PER_LAB=25`), re-run `docker run --rm ... leetkob-load:pa5` and paste verbatim results below.
+- **Date & Time (UTC+7):** `2026-12-21 19:01:59 – 19:06:32 UTC+7` (`2026-12-21T12:01:59.094Z` start, `272.54s` total elapsed)
+- **Target URL:** `https://leetkob.mangament.io.vn` (`/api`)
+- **Deployed Commit SHA (`/api/version`):** `7041f290c629` (PR #76)
+- **Run ID / Lab ID:** `pa5load_1797854519094_486343` / `lab_9d620360-6f73-4735-bbdc-765932cfb733` (`class_pa5_cs101`)
+- **Active Configuration:** `SANDBOX_MODE=docker`, `WORKER_CONCURRENCY=4`, `MAX_LLM_CALLS_PER_LAB=200`, `MAX_LLM_COST_USD_PER_LAB=2`, `MAX_LLM_COST_USD_TOTAL=100`, `DB_POOL_MAX=15`, model `claude-haiku-4-5-20251001`
 
-- **Date & Time (UTC+7):** _[Pending redeploy]_
-- **Target URL:** `https://leetkob.mangament.io.vn`
-- **Deployed Commit SHA (`/api/version`):** _[Pending redeploy]_
-- **Target:** `80/80` completed in `< 15 min`, `0` duplicates, `0` `5xx`, reduced `p50`/`p95` and queue drain time, and `80/80` (or near-80) semantic checks completing under `$2.00`.
-
-### Script Output (Round 2)
+### Script Output (Round 2 — Verbatim)
 
 ```text
-[Pending Round 2 execution after VPS redeploy]
+Run Timestamp (UTC):      2026-12-21T12:01:59.094Z
+Target API URL:           https://leetkob.mangament.io.vn/api
+Server Commit:            7041f290c629
+Run ID / Lab ID:          pa5load_1797854519094_486343 / lab_9d620360-6f73-4735-bbdc-765932cfb733
+Class ID:                 class_pa5_cs101
+--------------------------------------------------------------------
+1. Submissions accepted:          80 / 80
+2. Reached final judge result:    80 / 80 (AC=80)
+3. Failed submissions (by HTTP):  0 (none; 429 retries: 0)
+4. Duplicated submissions:        0 (server rows: 80, distinct students: 80)
+5. Submit -> judge latency:       p50 = 54.02s (54016 ms) | p95 = 99.03s (99029 ms)
+6. Queue drain time:              267.62s (267618 ms) (judge-only: 105.36s (105355 ms); timedOut=false)
+7. Reached LLM model:             80
+8. Total LLM cost (USD):          $0.744919 [capStatus=OK]
+9. Total send time (80 reqs):     1.80s (1798 ms) (target <= 10s)
+--------------------------------------------------------------------
+LLM tokens (this lab):            input=565124 | output=35959
+Unsure findings delta (run):      +0 (overall unsure rate: 15.61%)
+Gateway HTTP 5xx delta (metrics): +0
+Server 5xx responses (burst):     0
+Total container elapsed time:     272.54s (272539 ms)
+Overall Verdict:                  PASS
 ```
+
+### Round 1 vs Round 2 Comparison
+
+| Metric | Round 1 (`2019242db910`, `concurrency=2`, `cap=25`) | Round 2 (`7041f290c629`, `concurrency=4`, `cap=200`) | Change |
+| --- | --- | --- | --- |
+| Accepted / Final `AC` | `80 / 80` (`0` failed, `0` dup, `0` `5xx`) | `80 / 80` (`0` failed, `0` dup, `0` `5xx`) | Maintained |
+| Burst send time (80 reqs) | `1.31s` (`1308 ms`) | `1.80s` (`1798 ms`) | Both `<= 10s` |
+| Submit → judge `p50` | `70.27s` (`70267 ms`) | **`54.02s` (`54016 ms`)** | **`-23.1%`** |
+| Submit → judge `p95` | `129.33s` (`129334 ms`) | **`99.03s` (`99029 ms`)** | **`-23.4%`** |
+| Judge-only drain time | `136.71s` (`136710 ms`) | **`105.36s` (`105355 ms`)** | **`-22.9%`** |
+| Full queue drain time | `214.23s` (only `26` LLM calls) | `267.62s` (`4m 28s`, **all `80` LLM calls**) | **`< 15 min`** |
+| Reached LLM model | `26 / 80` (`32.5%`) | **`80 / 80` (`100%`)** | **`+54` checks** |
+| LLM cost (USD) & cap | `$0.238485` (`EXCEEDED`) | **`$0.744919` (`OK`, `< $2.00` cap)** | **`~$0.00931/call`** |
+| Unsure delta (new findings) | `+54` (`COST_CAP_EXCEEDED`, global `29.03%`) | **`+0`** (global **`15.61%`**) | **`-100%` new unsure** |
+| Earliest trace total duration | `141.09s` (`wait_check=131.68s`) | **`20.59s` (`wait_check=10.94s`)** | **`6.85× faster`** |
+
+### Sample Traces & Alerts (Round 2)
+
+- **Earliest submission (`sub_6df09276-ab55-4836-b1d6-216da99775f4`, trace `5b7cc504-1070-4ecf-813e-24e634fbeeca`):** `http.submit=115ms`, `queue.wait_judge=110ms`, `judge.sandbox=5077ms`, `queue.wait_check=10938ms`, `checker.hard_rules=6ms`, `checker.llm_call=4282ms` (`$0.010112`, `msg_9c5e9adedc664c5ab706c17c94aa8efc`), `store.verdict=26ms` (`total=20586ms`).
+- **Latest submission (`sub_662e98b0-d6a9-42d5-baf7-7eae8d617792`, trace `4a62dce7-09f5-408e-ad4f-96004601e8bf`):** `http.submit=628ms`, `queue.wait_judge=99742ms`, `judge.sandbox=3197ms`, `queue.wait_check=150506ms`, `checker.hard_rules=5ms`, `checker.llm_call=11998ms` (`$0.010146`, `msg_81e881d9ac2a4f44a831c85edebe6871`), `store.verdict=33ms` (`total=266124ms`).
+- **SLO alerts during Round 2:**
+  - `alt_898bf952-fa78-4d75-80b6-74718bde7d8e` — `queue_oldest_pending_age` `FIRING` at `2026-12-21T12:02:52.246Z` (`52s > 45s`, `queueDepth=69`, `http5mRequests=341`).
+  - `alt_86ca5888-d57c-4aa8-8ce4-c41607c80b5b` — `queue_oldest_pending_age` `RESOLVED` at `2026-12-21T12:06:22.230Z` (`0s <= 45s`, `queueDepth=2`, `http5mRequests=526`).
+- **Post-drain Observability (`2026-12-21T12:06:27.671Z`):** `LLM totalCalls=118` (**`118/118 OK`**, `0` schema/evidence/timeout/provider errors), `totalEstimatedCostUsd=$1.01066 / $100.00 (1.01%)`, `HTTP total=673 requests`, `0` `5xx` (`0%`), `unsure=54/346 (15.61% — all 54 from Round 1's old 25-call cap)`.
 
 ### Observability Dashboard Screenshot (Round 2)
 
-- _[Pending: attach `load/screenshots/round2-dashboard.png`]_
+- Captured immediately after Round 2 drained from `https://leetkob.mangament.io.vn/admin/observability` using the read-only `marking_observer` account:
+  - [`screenshots/round2-dashboard.jpg`](screenshots/round2-dashboard.jpg) *(full-page overview: 7 KPI cards, SLO status, all 5 `FIRING`/`RESOLVED` alerts, and structured Log Explorer)*
+  - [`screenshots/round2-cost-table.png`](screenshots/round2-cost-table.png) *(per-lab LLM usage table showing Round 2 `80/200` calls, `565,124` in / `35,959` out, `$0.7449 / $2.00` vs Round 1 `26/200`, `$0.2385`)*
+  - [`screenshots/round2-logs.png`](screenshots/round2-logs.png) *(3-service structured Log Explorer for `sub_6df09276-ab55-4836-b1d6-216da99775f4`: `gateway`, `judge-worker`, `checker` with zero secrets/PII)*
+
+### Cost Cap & `unsure` Notes
+
+- Full 80-submission semantic checking on **`claude-haiku-4-5-20251001`** cost **`$0.744919`** (`565,124` input / `35,959` output tokens; `~$0.00931` per call), comfortably under `MAX_LLM_COST_USD_PER_LAB=2.0` (`37.2%` of per-lab cap) and total budget (`1.01%` of `$100.00`).
+- Zero submissions hit `COST_CAP_EXCEEDED` or failed in Round 2 (`+0 unsure`).
+
