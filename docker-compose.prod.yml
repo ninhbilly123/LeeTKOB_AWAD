@@ -57,10 +57,14 @@ services:
       NODE_ENV: production
       SANDBOX_MODE: docker
       SANDBOX_IMAGE: ${SANDBOX_IMAGE:-leetkob-cpp-sandbox:pa3}
-      # Conservative per-lab LLM budget protects Free-tier quota and allows PA#4 cost-cap testing.
-      MAX_LLM_CALLS_PER_LAB: ${MAX_LLM_CALLS_PER_LAB:-25}
+      # Aligned with docker-compose.yml (200) so an 80-submission lab completes semantic checking
+      # without hitting PA#4's conservative 25-call cap; MAX_LLM_COST_USD_PER_LAB=2.0 still caps spend.
+      MAX_LLM_CALLS_PER_LAB: ${MAX_LLM_CALLS_PER_LAB:-200}
       CHECKER_TIMEOUT_MS: ${CHECKER_TIMEOUT_MS:-45000}
-      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      # Increased from 2 -> 4 after Round 1 load test (2026-12-21) showed queue saturation (p95=129.33s,
+      # oldestPendingAgeSec=58s SLO breach, queue.wait_check=131.68s) while Gateway HTTP stayed 0% 5xx.
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+      DB_POOL_MAX: ${DB_POOL_MAX:-15}
     logging: *json-logging
 
   # Automatic HTTPS reverse proxy (Let's Encrypt TLS) — active with `--profile https`.

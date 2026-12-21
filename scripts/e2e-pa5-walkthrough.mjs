@@ -512,17 +512,25 @@ async function main() {
     }
   }
 
-  // Wait strictly for deadline to pass (FAQ-12: never bypass deadline gate)
-  const waitMs = Date.parse(deadline) - Date.now() + 1000;
+  // Wait strictly for deadline to pass (FAQ-12: never bypass deadline gate).
+  // Add a small buffer (+3s) and tolerate minor client/server clock skew on Publish #1.
+  const waitMs = Date.parse(deadline) - Date.now() + 3000;
   if (waitMs > 0) {
     console.log(`[STEP 3] Waiting ${(waitMs / 1000).toFixed(1)}s for lab deadline to pass (FAQ-12)...`);
     await sleep(waitMs);
   }
 
-  const pub1 = await apiRequest(`/labs/${labId}/publish`, {
+  let pub1 = await apiRequest(`/labs/${labId}/publish`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${ta.token}` },
   });
+  for (let retry = 0; retry < 4 && pub1.status === 409 && String(pub1.body?.detail ?? '').includes('deadline'); retry += 1) {
+    await sleep(2500);
+    pub1 = await apiRequest(`/labs/${labId}/publish`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ta.token}` },
+    });
+  }
   assert(pub1.status === 200, `Step 3 Publish #1 expected 200, got ${pub1.status}: ${JSON.stringify(pub1.body)}`);
   const pub2 = await apiRequest(`/labs/${labId}/publish`, {
     method: 'POST',
