@@ -72,15 +72,15 @@ During the Round 1 PA#5 load test (`80` concurrent C++17 submissions sent in `1.
 
 ## 6. Fix
 
-Applied in **`docker-compose.prod.yml`** (branch `fix/pa5-worker-concurrency-and-llm-cap`, pending commit/PR & Khoa's VPS redeploy):
+Applied in **`docker-compose.prod.yml`** (commit `7b53a88`, merged in **PR #76** as `7041f290c629`, deployed `2026-12-21T11:40:59Z` / `18:40:59 UTC+7`):
 
 1. Raised `WORKER_CONCURRENCY` default from **`2` → `4`** to double parallel sandbox/checker throughput.
 2. Aligned `MAX_LLM_CALLS_PER_LAB` default from **`25` → `200`** (matching `docker-compose.yml`), keeping `MAX_LLM_COST_USD_PER_LAB=2.0` as the financial guardrail.
 3. Explicitly set `DB_POOL_MAX: ${DB_POOL_MAX:-15}` on `judge-worker`.
 
-**Verification status:**
-- **Before fix (Round 1, `2019242db910`):** `80/80 AC`, `p50=70.27s`, `p95=129.33s`, drain `214.23s`, `26` LLM calls (`$0.238485`), `+54 unsure (COST_CAP_EXCEEDED)`.
-- **After fix (Round 2):** _Pending Khoa's VPS redeploy (`git pull` + `./deploy/deploy.sh`) and re-run of `leetkob-load:pa5`._
+**Verification (Round 1 vs Round 2 on live VPS):**
+- **Before fix (Round 1, `2019242db910`):** `80/80 AC`, `p50=70.27s`, `p95=129.33s`, judge drain `136.71s`, full drain `214.23s`, `26/80` LLM calls (`$0.238485`, `EXCEEDED`), `+54 unsure (COST_CAP_EXCEEDED)`.
+- **After fix (Round 2, `7041f290c629`, lab `lab_9d620360-6f73-4735-bbdc-765932cfb733`):** `80/80 AC`, `0` errors / `0` `5xx` / `0` duplicates, `p50=54.02s` (`-23.1%`), `p95=99.03s` (`-23.4%`), judge drain `105.36s` (`-22.9%`), full drain `267.62s` (`4m 28s`, `< 15 min`), **`80/80` LLM calls `OK` (`$0.744919`, `capStatus=OK`)**, **`+0 unsure`**, earliest trace `20.59s` (down from `141.09s`, `6.85×` faster). See [load/RESULT.md](../../load/RESULT.md).
 
 ---
 
@@ -88,9 +88,9 @@ Applied in **`docker-compose.prod.yml`** (branch `fix/pa5-worker-concurrency-and
 
 | # | Action | Owner | Status | Reference / Notes |
 | --- | --- | --- | --- | --- |
-| 1 | Increase `WORKER_CONCURRENCY` `2 → 4`, align `MAX_LLM_CALLS_PER_LAB` `25 → 200`, and set `DB_POOL_MAX=15` in `docker-compose.prod.yml` | Duy (`23120244`) | **In Progress** *(local edit ready, awaiting commit/PR & deploy)* | Branch `fix/pa5-worker-concurrency-and-llm-cap`, `docker-compose.prod.yml` |
-| 2 | Tolerate client/server clock skew (`+3s` buffer + `409` retry) in `scripts/e2e-pa5-walkthrough.mjs` Step 3 | Duy (`23120244`) | **In Progress** *(local edit ready)* | `scripts/e2e-pa5-walkthrough.mjs` |
-| 3 | Deploy optimization to VPS and execute **Round 2** load test, updating `load/RESULT.md` with real post-fix numbers | Khoa (`23120285`) & Duy (`23120244`) | **Planned** | Verify VPS `.env` does not override `WORKER_CONCURRENCY=2` / `MAX_LLM_CALLS_PER_LAB=25` |
+| 1 | Increase `WORKER_CONCURRENCY` `2 → 4`, align `MAX_LLM_CALLS_PER_LAB` `25 → 200`, and set `DB_POOL_MAX=15` in `docker-compose.prod.yml` | Duy (`23120244`) | **Done** | Commit `7b53a88`, **PR #76** (`7041f290c629`), deployed `2026-12-21 18:40 UTC+7` |
+| 2 | Tolerate client/server clock skew (`+3s` buffer + `409` retry) in `scripts/e2e-pa5-walkthrough.mjs` Step 3 | Duy (`23120244`) | **Done** | Commit `7b53a88`, **PR #76** (`7041f290c629`) |
+| 3 | Deploy optimization to VPS and execute **Round 2** load test, updating `load/RESULT.md` with real post-fix numbers | Khoa (`23120285`) & Duy (`23120244`) | **Done** | Lab `lab_9d620360-6f73-4735-bbdc-765932cfb733`: `80/80 AC`, `80/80 LLM OK`, `$0.744919`, `+0 unsure`, `4m 28s` drain |
 | 4 | **Detection improvement:** Configure `ALERT_WEBHOOK_URL` on VPS so SLO `FIRING`/`RESOLVED` events push live notifications (`webhookDelivered=true`) | Khoa (`23120285`) / Ninh (`23120314`) | **Planned** | Check `slo_alert_events.webhook_delivered` in next alert |
 | 5 | **Detection & correctness improvement:** Replace check-then-act LLM cap check with atomic DB reservation (preventing the `26` vs `25` TOCTOU overshoot) and add a concurrent regression test | Khoa (`23120285`) | **Planned** | Guard against `WORKER_CONCURRENCY=4` overshooting by up to `+3` calls |
 | 6 | **Detection improvement:** Compute `judge_latency_p95` over a rolling window (e.g., last 15m) so the alert can auto-resolve after a burst, and add a `cost_cap_exceeded` / `unsure_rate` SLO alert | Duy (`23120244`) | **Planned** | `gateway/src/observability/slo-alert.service.ts` |
