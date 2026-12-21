@@ -1381,3 +1381,27 @@ Team Members:
 - **Validation**:
   - Focused load-runner suite (`node --test load/load-test.spec.mjs`): `4/4` passed offline.
   - Ran all 4 canonical offline root quality gates on top of merged `origin/main` (`6a71d33`): `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run test` (**321/321 passed**: Gateway Jest 30 suites / 167 tests, Web Vitest 15 files / 52 tests, Judge Jest 9 suites / 34 tests, Checker Pytest 64 tests, Load Runner `node:test` 4 tests). Live VPS Round 1 & Round 2 runs with Docker sandbox ON remain pending VPS deploy.
+
+
+---
+
+## 2026-12-21 — Live VPS PA#5 Verification (6 Accounts, D2 E2E, D3/D4 Zero-Leak Audit), D5 Round 1 Load Test, Bottleneck Fix & D6 Post-Mortem (Nguyễn Nhật Duy)
+
+- **Tool**: Antigravity (Running live PA#5 verification scripts against `https://leetkob.mangament.io.vn/` at commit `2019242db910` using the 6 marking accounts, diagnosing Round 1 load-test bottlenecks, editing `docker-compose.prod.yml` & `scripts/e2e-pa5-walkthrough.mjs`, and authoring `load/RESULT.md` and the `D6` post-mortem).
+- **Asked for**: Complete all runnable PA#5 checks (`D2` 6-step E2E + SSE, `D3`/`D4` 3-service logs/7-span trace/zero-leak audit, `D5` 80-submission load test Round 1, bottleneck tuning, and `D6` incident post-mortem) against the live public VPS deployment.
+- **Kept**:
+  - Live `OBSERVER` & 6-account verification: `6/6` marking accounts logged in `HTTP 200` with exact roles; `marking_observer` returned `200` on read-only observability endpoints and `403` on writes/classes/users/submissions.
+  - Live `D2` 6-step walkthrough (`lab_5627543f-2977-4bc2-b710-824690c7dc5c`): SSE reached `AC` without reload (`snapshot->update->done`); pre-publish privacy clean; early appeal refused `409`; double publish idempotent; `SV1` score `10`, `SV2` score `3` (`C1` `-3`, `C2` `-4`); `C1` appeal `REJECTED` (`resolvedByName=PA5 Marking TA 1`, duplicate/reopen `409` per `FAQ-14`); `C2` appeal `ACCEPTED` (`scoreAfter=7`); cross-student appeal `SV1 -> SV2` `403`.
+  - Live `D3`/`D4` audit: both `D2` submissions returned `logs=4` across all 3 services (`gateway`, `judge-worker`, `checker`), all 7 ordered trace spans (`http.submit` → `store.verdict`), and `0` leaks (`LEAK_HITS=[]` — zero API keys, zero PII, zero `sanitized_prompt`/`raw_response`/`sourceCode`).
+  - Live `D5` Round 1 (`load/RESULT.md`, `pa5load_1797848674200_8deddf`, `lab_01b97b14-ef80-4949-bb40-c702fb0dcb5a`, `2026-12-21 17:24–17:28 UTC+7`): `80/80 AC`, `0` errors, `0` `5xx`, `0` duplicates, `1.31s` burst send time, `p50=70.27s`, `p95=129.33s`, drain `214.23s` (judge-only `136.71s`), **`26` calls reached production model `claude-haiku-4-5-20251001` at `$0.238485` total** (`183300` input / `11037` output tokens, `~$0.00917` avg/call), `+54 unsure (COST_CAP_EXCEEDED)`.
+  - Real SLO alerts fired & logged: `queue_oldest_pending_age` `FIRING` (`alt_281ca8c1-b31c-4f7f-9eb8-01590a0ae5e8`, `58s > 45s` at `10:25:32.927Z`) and `RESOLVED` (`alt_3fa7e470-3c09-4984-9f75-6d1aa439d934` matching log `log_595b9cec-c2e8-4416-98a6-c3fd5fb30804` at `10:28:32.921Z`); `judge_latency_p95` `FIRING` (`alt_f9c61e15-a00d-4362-a79b-8b7b02e03aa2`, `78222ms > 60000ms` at `10:26:02.916Z`).
+  - `docker-compose.prod.yml` optimization: raised `WORKER_CONCURRENCY` `2 → 4`, aligned `MAX_LLM_CALLS_PER_LAB` `25 → 200`, and explicitly set `DB_POOL_MAX=15` on `judge-worker`.
+  - `docs/postmortem/2026-12-21-queue-saturation-and-llm-cap.md`: Complete 7-section Incident Post-Mortem (`D6`) documenting exact Round 1 evidence, 5-why root cause (including `26` vs `25` TOCTOU cap overshoot and sticky `judge_latency_p95`), and follow-up table.
+- **Changed**:
+  - Caught a real client/server clock skew bug during live `D2` Step 3 (`Publish #1 expected 200, got 409` because Windows local clock was ~`5.0s` ahead of VPS clock, exceeding the `+1000ms` wait buffer). Updated `scripts/e2e-pa5-walkthrough.mjs` to wait `+3000ms` and retry `409` deadline errors up to `4` times (`2.5s` apart), without weakening the `FAQ-12` deadline gate.
+- **Rejected**:
+  - Fabricating Round 2 metrics, dashboard screenshots, or commit SHAs before the optimization branch is committed, deployed by Khoa, and re-run on the live VPS (`load/RESULT.md` Round 2 remains explicitly marked pending).
+  - Committing or echoing credentials from `account.md` (strictly local, not staged).
+- **Validation**:
+  - Live VPS checks executed against `https://leetkob.mangament.io.vn/` (`2019242db910`); Round 1 artifacts persisted in `load/RESULT.md` and `docs/postmortem/2026-12-21-queue-saturation-and-llm-cap.md`.
+  - Offline checks (`node --check scripts/e2e-pa5-walkthrough.mjs` and `docker-compose.prod.yml` YAML validation) verified before commit.
