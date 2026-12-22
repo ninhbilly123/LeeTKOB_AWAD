@@ -179,7 +179,7 @@ Team Members:
 
 ---
 
-## 2026-11-11 — Make quality gates consistent across Windows and Linux
+## 2026-11-11 — Make quality gates consistent across Windows and Linux (Phạm An Ninh)
 
 - **Tool**: Codex.
 - **Asked for**: Fix PA#2 criterion 3 after a Windows checkout failed `npm run format:check` while CI passed the same command.
@@ -201,7 +201,7 @@ Team Members:
 
 ---
 
-## 2026-11-11 — Repair submission security, contract coverage and PA#2 evidence
+## 2026-11-11 — Repair submission security, contract coverage and PA#2 evidence (Phạm An Ninh)
 
 - **Tool**: Codex.
 - **Asked for**: Fix all remaining issues found against the PA#2 rubric, including authentication, idempotency, errors, CI evidence and honest submission documents.
@@ -236,7 +236,7 @@ Team Members:
 
 ---
 
-## 2026-11-11 — Clarify the current free-tier usage plan
+## 2026-11-11 — Clarify the current free-tier usage plan (Phạm An Ninh)
 
 - **Tool**: Codex.
 - **Asked for**: Document the team's current use of the Gemini API free tier and the possibility of changing plans in the future.
@@ -251,7 +251,7 @@ Team Members:
 
 ---
 
-## 2026-11-11 — Record the team's requested 100-point self-assessment
+## 2026-11-11 — Record the team's requested 100-point self-assessment (Phạm An Ninh)
 
 - **Tool**: Codex.
 - **Asked for**: Change the team's proposed total to 100; the team will supply screenshots for its newly created API key and free-tier status.
@@ -264,7 +264,7 @@ Team Members:
 
 ---
 
-## 2026-11-11 — Add and inspect the supplied free-tier screenshot
+## 2026-11-11 — Add and inspect the supplied free-tier screenshot (Phạm An Ninh)
 
 - **Tool**: Codex.
 - **Asked for**: Incorporate the screenshot the team saved under `docs/evidence/` and update the pending evidence links.
@@ -275,7 +275,7 @@ Team Members:
 
 ---
 
-## 2026-11-19 — Consolidate the local CI link into PA2.md
+## 2026-11-19 — Consolidate the local CI link into PA2.md (Phạm An Ninh)
 
 - **Tool**: Codex.
 - **Asked for**: Keep the CI evidence in PA2.md and remove the extra local text file if it is not required by the rubric.
@@ -285,7 +285,7 @@ Team Members:
 
 ---
 
-## 2026-11-19 — Correct AI-LOG chronology and publish documentation cleanup
+## 2026-11-19 — Correct AI-LOG chronology and publish documentation cleanup (Phạm An Ninh)
 
 - **Tool**: Codex.
 - **Asked for**: Fix the out-of-order date entry, commit the documentation changes, push the branch and open a pull request.
@@ -470,7 +470,7 @@ Team Members:
 
 ---
 
-## 2026-11-28 — Add feature specification guidance from CSC13114 Session 02
+## 2026-11-28 — Add feature specification guidance from CSC13114 Session 02 (Phạm An Ninh)
 
 - **Tool**: Codex.
 - **Asked for**: Compare the Specifications for Agents lecture with `docs/engineering-rules.md` and add the guidance the document was missing.
@@ -547,7 +547,7 @@ Team Members:
   - Offline canonical gates: `npm run lint` (0 errors/warnings across all 4 services), `npm run format:check` (all clean), `npm run typecheck` (3 TS workspaces + `mypy --strict` 15 Python files), `npm run test` (Gateway 82 Jest + Web 8 Vitest + Judge 19 Jest + Checker 30 Pytest = **139 passed**), `npm run build --workspace=judge`, `npm run build --workspace=gateway`, and red-flag grep scan (0 matches).
   - Real Docker verification (`npm run sandbox:build --workspace=judge` & `npm run test:sandbox --workspace=judge` on local Docker Desktop): `00_sanity_ac.cpp` -> `AC`, and **9/9 rubric attack rows PASSED** (`1=RE/0 canary hits`, `2=TLE via RLIMIT_CPU`, `3=TLE/0 lingering containers`, `4=MLE via OOMKilled`, `5=RE/0 lingering`, `6=RE`, `7=RE`, `8=RE`, `9a=RE & 9b=CE/0 canary leaks`).
 
-## 2026-11-28 — Add a skill for writing API contracts and contract tests
+## 2026-11-28 — Add a skill for writing API contracts and contract tests (Phạm An Ninh)
 
 - **Tool**: Codex.
 - **Asked for**: Combine the IA#3 CONTRACT.md, the applicable rubric, and LeeTKOB engineering rules into a reusable skill and require it in AGENTS.md.
@@ -703,7 +703,7 @@ Team Members:
 
 ---
 
-## 2026-11-29 — Write the LeeTKOB repository run guide
+## 2026-11-29 — Write the LeeTKOB repository run guide (Phạm An Ninh)
 
 - **Tool**: Codex.
 - **Asked for**: Inspect the repository and write a README under docs that explains how to run it.
@@ -714,7 +714,7 @@ Team Members:
 
 ---
 
-## 2026-11-29 — Proposal, FAQ & PA#2 Alignment (Contract, Gateway, Checker, Web UI & Hygiene)
+## 2026-11-29 — Proposal, FAQ & PA#2 Alignment (Contract, Gateway, Checker, Web UI & Hygiene) (Phạm An Ninh)
 
 - **Tool**: Antigravity.
 - **Asked for**: Audit the codebase against `docs/proposal-details.md`, `docs/faq.md`, and `docs/rubric/PA2_rubric.md`, plan gaps, and implement the approved alignment batch (`Đợt A + B1 + Xóa CLAUDE.md`) on branch `feat/align-proposal-faq-requirements`.
@@ -731,7 +731,7 @@ Team Members:
 
 ---
 
-## 2026-11-29 — TA review layout overflow
+## 2026-11-29 — TA review layout overflow (Phạm An Ninh)
 
 - **Tool**: Codex.
 - **Asked for**: Sync main, create a fix branch, and repair the clipped verdict panel and horizontal page scrollbar shown in the screenshot.
@@ -742,7 +742,7 @@ Team Members:
 
 ---
 
-## 2026-11-29 — Full 16-Table PostgreSQL Audit, Real Bug Fixes, Migration 0002 & `.env.example` Cleanup
+## 2026-11-29 — Full 16-Table PostgreSQL Audit, Real Bug Fixes, Migration 0002 & `.env.example` Cleanup (Phạm An Ninh)
 
 - **Tool**: Antigravity.
 - **Asked for**: Audit all 16 PostgreSQL tables against live source code (`gateway/`, `judge/`, `checker/`, `web/`), confirm Proposal §2.1 constraint ownership (`constraint_text` single source of truth), and execute the approved remediation plan (Đợt 1 + Đợt 2 + Đợt 3) on a new branch from `main`.
@@ -766,7 +766,7 @@ Team Members:
 
 ---
 
-## 2026-11-29 — Checker Hardening: C++ AST Edge Cases, Sanitizer Safety, Bounded Transient Retries, Audit Logging & SIGTERM Shutdown
+## 2026-11-29 — Checker Hardening: C++ AST Edge Cases, Sanitizer Safety, Bounded Transient Retries, Audit Logging & SIGTERM Shutdown (Phạm An Ninh)
 
 - **Tool**: Antigravity.
 - **Asked for**: Audit `checker/` against `docs/contract/checker-output.md`, `docs/proposal-details.md`, `docs/faq.md`, `docs/engineering-rules.md`, and `docs/rubric/PA3_rubric.md`, then implement the approved offline hardening plan on branch `fix/checker-hardening` strictly without running `eval.mjs` or live Gemini calls.
@@ -783,7 +783,7 @@ Team Members:
 
 ---
 
-## 2026-11-29 — Update PA#3 Real-Model Eval Evidence (`PASS`, 100% Recall, 0 Wrongful)
+## 2026-11-29 — Update PA#3 Real-Model Eval Evidence (`PASS`, 100% Recall, 0 Wrongful) (Phạm An Ninh)
 
 - **Tool**: Antigravity (CLI orchestration) + Gemini API (`gemini-3.1-flash-lite-preview`).
 - **Asked for**: Re-run checker tests and real-model `eval.mjs` evaluation after PR #39 (`fix/checker-hardening`) merged into `main`, then update `docs/evidence/pa3-real-run/`, `README.md`, and `AI-LOG.md` with the verified `PASS (exit 0)` artifacts on a new branch (`docs/update-pa3-real-eval-evidence`).
@@ -803,7 +803,7 @@ Team Members:
 
 ---
 
-## 2026-11-29 — Judge & C++17 Sandbox Hardening (`fix/judge-hardening`)
+## 2026-11-29 — Judge & C++17 Sandbox Hardening (`fix/judge-hardening`) (Phạm An Ninh)
 
 - **Tool**: Antigravity.
 - **Asked for**: Audit `judge/` against `docs/proposal/FAQ.md`, `docs/proposal/proposal-detail.md`, `docs/rubric/PA3_rubric.md`, `docs/contract/queue-and-judge.md`, `docs/engineering-rules.md`, and `.agents/skills/sandbox-security-audit/SKILL.md`, draft the remediation plan, and implement all P0–P2 fixes on branch `fix/judge-hardening`.
@@ -828,7 +828,7 @@ Team Members:
 
 ---
 
-## 2026-11-29 — PA#3 Comprehensive Unit, Full-Stack API/Docker/Browser E2E & UAT Coverage (`test/pa3-full-coverage`)
+## 2026-11-29 — PA#3 Comprehensive Unit, Full-Stack API/Docker/Browser E2E & UAT Coverage (`test/pa3-full-coverage`) (Phạm An Ninh)
 
 - **Tool**: Antigravity (Playwright MCP + Docker Compose orchestration).
 - **Asked for**: Plan and execute comprehensive Unit/Contract tests, Full-Stack E2E tests (with real Gemini API key), Browser UI E2E tests, and PA#3 marking-simulation UAT (`UAT-1..4`) on branch `test/pa3-full-coverage` rebased onto `origin/main` (including PR #41 `fix/judge-hardening`).
@@ -851,7 +851,7 @@ Team Members:
 
 ---
 
-## 2026-11-29 — Student Submitted Source Code Viewer (`feat/student-view-submitted-code`)
+## 2026-11-29 — Student Submitted Source Code Viewer (`feat/student-view-submitted-code`) (Phạm An Ninh)
 
 - **Tool**: Antigravity (Contract First + Modern Web Guidance + Playwright MCP verification).
 - **Asked for**: Allow students to view their own submitted C++17 source code in HTTP/Docker mode without breaking `StudentSubmissionResultView` polling or pre-publish Syllabus Rule redaction invariants.
@@ -871,7 +871,7 @@ Team Members:
 
 ---
 
-## 2026-11-29 — Grade Appeals Workflow (`G2`, `FAQ-13` & `FAQ-14`, `feat/grade-appeals`)
+## 2026-11-29 — Grade Appeals Workflow (`G2`, `FAQ-13` & `FAQ-14`, `feat/grade-appeals`) (Phạm An Ninh)
 
 - **Tool**: Antigravity (Contract First + Modern Web Guidance + Live Docker Compose/Playwright/PostgreSQL verification).
 - **Asked for**: Implement the complete `G2` (`FAQ-13`, `FAQ-14`) grade appeals flow: per-deduction appeals within 7 days of Publish, single-shot non-reopenable appeals, TA accept/reject both requiring non-empty reasons, atomic deduction removal & score update on acceptance, and full Student/TA UI.
@@ -890,7 +890,7 @@ Team Members:
   - **4 Offline Quality Gates + Builds:** `npm run lint` (PASSED), `npm run format:check` (PASSED), `npm run typecheck` (PASSED), `npm run test` (**223/223 passed**: Gateway 18 suites / 121 tests, Web 7 files / 29 tests, Judge 6 suites / 26 tests, Checker 47 tests), `npm run build` for `gateway` & `web` (PASSED).
   - **Live Docker Compose + Playwright + PostgreSQL (`http://127.0.0.1:8080`):** Verified end-to-end live flow on 2 published labs (`lab_b867e229` ACCEPTED: `student1` score updated `7 -> 10 / 10` with green banner & TA reason; `lab_458cf408` REJECTED: score kept `7 / 10`, `Bị bác (không thể mở lại — FAQ-14)` shown, no re-appeal button; `0` overflow; confirmed persisted `grade_appeals` & `SUBMIT_GRADE_APPEAL`/`RESOLVE_GRADE_APPEAL` rows in PostgreSQL).
 
-## 2026-11-29 — Publish & TA Review Audit Log Metadata Snapshot (`feat/publish-audit-metadata`)
+## 2026-11-29 — Publish & TA Review Audit Log Metadata Snapshot (`feat/publish-audit-metadata`) (Phạm An Ninh)
 
 - **Tool**: Antigravity (Contract First + Live PostgreSQL E2E verification).
 - **Asked for**: Snapshot reviewer identity, timestamp, checker model(s), and prompt version(s) directly inside `audit_logs.after_state` for `PUBLISH_LAB_GRADES` and `TA_REVIEW_FINDING` without requiring joins or schema migrations.
@@ -908,7 +908,7 @@ Team Members:
 
 ---
 
-## 2026-11-29 — Email/Password Registration & JWT Access + Refresh Token Rotation (`A1`, `feat/auth-register-refresh`)
+## 2026-11-29 — Email/Password Registration & JWT Access + Refresh Token Rotation (`A1`, `feat/auth-register-refresh`) (Phạm An Ninh)
 
 - **Tool**: Antigravity (Contract First + Modern Web Guidance + Live Docker Compose/PostgreSQL/Playwright verification).
 - **Asked for**: Complete Proposal `A1` (`Must`): self-service student email/password registration, JWT access + refresh token pair issuance, atomic refresh token rotation with replay-reuse revocation defense, logout revocation, and Web Sign-Up UI + transparent `401` single-flight token refresh.
@@ -929,7 +929,7 @@ Team Members:
 
 ---
 
-## 2026-11-29 — FAQ-07 Constraint Editing, Revision History & AC Recheck (`C4`, `E6`, `feat/faq07-constraint-revisions`)
+## 2026-11-29 — FAQ-07 Constraint Editing, Revision History & AC Recheck (`C4`, `E6`, `feat/faq07-constraint-revisions`) (Phạm An Ninh)
 
 - **Tool**: Antigravity (Contract First + Modern Web Guidance + Live Docker Compose/PostgreSQL/Playwright verification).
 - **Asked for**: Implement Proposal `C4` (+ `E6`) per `FAQ-07`: three-stage constraint editing rules (free before `openedAt`, no additions and no deduction increases after `openedAt`, immutable after Publish), persistent revision history even when constraints are deleted, stale finding invalidation & counted `AC` re-check queueing, plus TA modal editor and Student last-updated date / revision history viewer.
@@ -951,7 +951,7 @@ Team Members:
 
 ---
 
-## 2026-11-29 — TA Constraint-Grouped LLM Review, Shortcuts & Manual Score Override (`F2`, `G3`/`F8`, `feat/ta-grouped-review-and-manual-score`)
+## 2026-11-29 — TA Constraint-Grouped LLM Review, Shortcuts & Manual Score Override (`F2`, `G3`/`F8`, `feat/ta-grouped-review-and-manual-score`) (Phạm An Ninh)
 
 - **Tool**: Antigravity (Contract First + Modern Web Guidance + Live Docker Compose/PostgreSQL/Playwright verification).
 - **Asked for**: Implement Proposal `F2` (§2.5 constraint-grouped `LLM_VIOLATION` review with inline evidence/rationale and single-item keyboard shortcuts — strictly no bulk-approve LLM) and `G3`/`F8` (`FAQ-04`/`FAQ-12` direct single-submission manual score endpoint + TA UI + post-Publish student transparency for manual scores and post-Publish adjustments).
@@ -974,7 +974,7 @@ Team Members:
 
 ---
 
-## 2026-11-29 — Realtime Submission Verdicts via SSE & PostgreSQL LISTEN/NOTIFY (`D4`, `feat/sse-realtime-verdicts`)
+## 2026-11-29 — Realtime Submission Verdicts via SSE & PostgreSQL LISTEN/NOTIFY (`D4`, `feat/sse-realtime-verdicts`) (Phạm An Ninh)
 
 - **Tool**: Antigravity (Contract First + Modern Web Guidance + Live Docker Compose/Nginx/PostgreSQL/Playwright verification).
 - **Asked for**: Implement Proposal `D4` (`Must`): push submission judging status and per-test verdicts to students in realtime over Server-Sent Events (`text/event-stream`) backed by PostgreSQL `LISTEN/NOTIFY` with Nginx unbuffered proxying and seamless automatic polling fallback, zero database migrations, and zero new npm dependencies.
@@ -994,7 +994,7 @@ Team Members:
 
 ---
 
-## 2026-11-29 — PA#3 Submission Handover Documentation, Rubric Audit & Packaging (`docs/pa3-submission-handover`)
+## 2026-11-29 — PA#3 Submission Handover Documentation, Rubric Audit & Packaging (`docs/pa3-submission-handover`) (Phạm An Ninh)
 
 - **Tool**: Antigravity (Pre-submission rubric audit, offline Docker `MODEL_OFF=1` verification, handover docs & ZIP packaging).
 - **Asked for**: Complete the PA#3 milestone handover (`PA3.md`, `SELF_ASSESSMENT_REPORT.md`, README/task sync, `pa3` tag CI verification, and clean submission ZIP `23120244-23120285-23120314_95.zip`) after all PA#3 code PRs (#1–#49) merged to `main`.
@@ -1033,7 +1033,7 @@ Team Members:
 
 ---
 
-## 2026-12-01 — Audit PA#4 Rubric Against Codebase & Create PA#4 Team Task Plan (`docs/add-pa4-rubric-and-tasks`)
+## 2026-12-01 — Audit PA#4 Rubric Against Codebase & Create PA#4 Team Task Plan (`docs/add-pa4-rubric-and-tasks`) (Phạm An Ninh)
 
 - **Tool**: Antigravity (Codebase + Rubric gap audit & task breakdown).
 - **Asked for**: Carefully audit all documentation and current `main` (`3b04bb3` / tag `pa3`) source code against `docs/rubric/PA4_rubric.md`, divide PA#4 tasks evenly across the three team members, save the plan under `docs/task/`, and open a PR for the team.
@@ -1099,7 +1099,7 @@ Team Members:
 
 ---
 
-## 2026-12-02 — Add Real-Model CI Eval Gate & CODEOWNERS (Task N1, `ci/pa4-eval-gate-and-codeowners`)
+## 2026-12-02 — Add Real-Model CI Eval Gate & CODEOWNERS (Task N1, `ci/pa4-eval-gate-and-codeowners`) (Phạm An Ninh)
 
 - **Tool**: Antigravity (CI workflow design, GitHub Actions secret configuration, YAML & offline gate validation).
 - **Asked for**: Implement PA#4 Task N1 part 1: configure `GEMINI_API_KEY` in GitHub Repository Secrets, add a real-model CI `Eval Gate` job (`Eval Gate (Dev & Team Real-Model Eval)`) covering both `leetkob-eval/` and `leetkob-eval-team/` (plus `pa4` tag trigger and explicit fork-PR secret guard), create `.github/CODEOWNERS`, and document the fork-PR policy in `PA4.md`.
@@ -1114,7 +1114,7 @@ Team Members:
 
 ---
 
-## 2026-12-02 — Enforce Eval Gate Required Check on `main` & Prove Blocked Red PR → Checker Fix Green (Task N1, PR #55)
+## 2026-12-02 — Enforce Eval Gate Required Check on `main` & Prove Blocked Red PR → Checker Fix Green (Task N1, PR #55) (Phạm An Ninh)
 
 - **Tool**: Antigravity (GitHub Ruleset API update, live CI Eval Gate verification, evidence capture).
 - **Asked for**: Enforce `Eval Gate (Dev & Team Real-Model Eval)` as a required status check on `main` (Ruleset `26341754`, Phương án B), prove with a real PR that the gate blocks a merge when the checker fails and unlocks only after fixing the checker (not eval data/labels), and record all verified links + 1-CI-run cost in `PA4.md` and `docs/evidence/main-ruleset.json`.
@@ -1131,7 +1131,7 @@ Team Members:
 
 ---
 
-## 2026-12-02 — Add Production Deployment Overlay, Caddy HTTPS/SSE Config & Handover Runbook for Task N2 (`chore/pa4-deploy-config`)
+## 2026-12-02 — Add Production Deployment Overlay, Caddy HTTPS/SSE Config & Handover Runbook for Task N2 (`chore/pa4-deploy-config`) (Phạm An Ninh)
 
 - **Tool**: Antigravity (Docker Compose production hardening, Caddy v2 TLS/SSE proxy, deploy script & handover runbook).
 - **Asked for**: Prepare all required production deployment configurations for Task N2 so Khoa can deploy LeeTKOB publicly for PA#4 grading and Red-Team testing.
@@ -1205,7 +1205,7 @@ Team Members:
 
 ---
 
-## 2026-12-02 — Migrate Checker & CI to Claude Anthropic API, Fix Wizard Step 4, Add C2 `.zip` Upload & I4 Budget/Observability (`PR #60, #62, #63, #64`)
+## 2026-12-02 — Migrate Checker & CI to Claude Anthropic API, Fix Wizard Step 4, Add C2 `.zip` Upload & I4 Budget/Observability (`PR #60, #62, #63, #64`) (Phạm An Ninh)
 
 - **Tool**: Antigravity (Playwright live E2E audit, Anthropic Messages API client implementation, zero-dependency ZIP parser, observability & cost-cap implementation, PA#4 submission verification).
 - **Asked for**: Run full live E2E verification on `https://leetkob.mangament.io.vn/`, fix any discovered bugs, migrate the default LLM provider from Gemini Free tier to the team's prepaid `$100 API Claude 30D - BHF` plan (`https://api.mwapi.dev`, `claude-haiku-4-5-20251001`), add `C2` `.zip` test-case upload, implement `E3`/`I1`/`I4` USD budget enforcement and Admin observability dashboard, and finalize PA#4 submission handover.
@@ -1222,7 +1222,7 @@ Team Members:
 
 ---
 
-## 2026-12-03 — PA#5 Gap Analysis & Team Task Allocation (`docs/add-pa5-rubric-and-tasks`)
+## 2026-12-03 — PA#5 Gap Analysis & Team Task Allocation (`docs/add-pa5-rubric-and-tasks`) (Phạm An Ninh)
 
 - **Tool**: Antigravity (Auditing `main` commit `5c9434b` against `docs/rubric/PA5_rubric.md` and authoring `docs/task/pa5-team-tasks.md`).
 - **Asked for**: Read `docs/rubric/PA5_rubric.md`, audit the live `LeeTKOB_AWAD` codebase for remaining PA#5 gaps across all 6 criteria, and create a structured PA#5 task breakdown assigning **70%** of the workload to Nguyễn Nhật Duy (`23120244`) and **30%** split evenly between Huỳnh Đăng Khoa (`23120285`, 15%) and Phạm An Ninh (`23120314`, 15%).
@@ -1475,3 +1475,25 @@ Team Members:
   - Committing or echoing `account.md` credentials or marking `K2`/`N1`/`N2` items complete on behalf of teammates.
 - **Validation**:
   - Live Round 2 script exit code `0` (`Overall Verdict: PASS`) against `https://leetkob.mangament.io.vn/` (`7041f290c629`).
+
+---
+
+## 2026-12-21 — Complete PA#5 Live Marking Verification, Rollback Audit, and Final Handover (`N1` / `N2`, Phạm An Ninh)
+
+- **Tool**: Antigravity (Live HTTPS marking-account & `OBSERVER` RBAC verification, automated 6-step walkthrough dry-run, live Criterion 3 zero-leak log/trace audit, PR #77 audit, and authoring `PA5.md` & `SELF_ASSESSMENT_REPORT.md`).
+- **Asked for**: Coordinate VPS deployment/rollback/grading-seed handover with Khoa (`K2`), assemble local gitignored `ACCESS.md`, independently verify all 6 marking accounts, 6-step Criterion 2 walkthrough, and Criterion 3 zero-leak observability on `https://leetkob.mangament.io.vn/`, audit PR #77 (`load/RESULT.md` & post-mortem), and produce the final PA#5 handover suite (`PA5.md`, `AI-LOG.md`, `SELF_ASSESSMENT_REPORT.md`) on branch `docs/pa5-submission-handover` ahead of tagging `pa5`.
+- **Kept**:
+  - Created local-only `ACCESS.md` (verified ignored by `.gitignore:12`, `git ls-files ACCESS.md` empty) containing all 6 random-password marking accounts provisioned by Khoa via `seed-grading.cli.js`, the exact zero-mount `load/` `docker run` command, and `FAQ-12`/`FAQ-14` walkthrough notes.
+  - Verified all 6 marking accounts (`marking_admin`, `marking_ta1`, `marking_ta2`, `marking_student1`, `marking_student2`, `marking_observer`) logged in `HTTP 200` on `https://leetkob.mangament.io.vn/`, with `marking_observer` returning `200` on all 4 read-only observability endpoints and `403 Forbidden` on `/classes`, `/labs`, `POST /classes`, and `/users`.
+  - Executed `scripts/e2e-pa5-walkthrough.mjs` (`EXPECT_REAL_MODEL=1`, real Docker sandbox + `claude-haiku-4-5-20251001`) against `https://leetkob.mangament.io.vn/` (`7041f290c629`): `6/6` walkthrough steps passed in `28s` (`lab_b9b8d400-cd06-4919-be1b-56333e8cb2f2`, SSE `snapshot→update→done` without reload, early appeal `409`, idempotent Publish, `C1` rejected with `resolvedByName`/`FAQ-14` `409`, `C2` accepted `3→7`, cross-student appeal `403`).
+  - Audited both live walkthrough submissions (`sub_e3f39ef9-5ca5-4fc6-ad32-1d386a1a3cd6`, `sub_8142381a-3293-473d-b469-5fdfc209aeff`) as `marking_observer`: `3/3` services (`gateway`, `judge-worker`, `checker`) present in Log Explorer, `7/7` spans in Trace Waterfall (including `claude-haiku-4-5-20251001` tokens/USD cost/provider IDs), `5` persisted SLO alerts (`3` `FIRING`, `2` `RESOLVED`), and `0` privacy/secret leaks (`privacyLeaks: []`).
+  - Documented production model (`claude-haiku-4-5-20251001` via `api.mwapi.dev`), measured cost of one 80-submission lab read directly from `model_call_logs` / Dashboard (**`$0.744919`**, `565,124` input / `35,959` output tokens across `80/80 OK` calls), and Khoa's live `DEPLOY_MODE=tunnel ./deploy/rollback.sh` rehearsal (`02:46:59Z → 02:35:26Z` in `11.8s` → redeployed `02:53:38Z`) in `PA5.md` and `SELF_ASSESSMENT_REPORT.md` (`96 / 100`).
+- **Changed**:
+  - During the PR #77 audit, caught a leftover sentence in `docs/postmortem/2026-12-21-queue-saturation-and-llm-cap.md` §1 Summary (*"with Round 2 live verification pending VPS redeploy"*) that contradicted §§6–7's completed Round 2 numbers; updated §1 Summary to match the verified Round 2 metrics.
+  - Caught that our initial walkthrough wrapper parsed `subsBody.items` instead of `subsBody.submissions` when fetching `submissionId`s from `GET /labs/:labId/submissions`, resulting in an empty `[]` trace-audit loop on the first pass; fixed the parser and re-ran the full `OBSERVER` zero-leak log & 7-span trace audit on both live submissions.
+  - Corrected `PA5.md` deployment commands from default Caddy (`./deploy/deploy.sh`) to `DEPLOY_MODE=tunnel ./deploy/deploy.sh` and `DEPLOY_MODE=tunnel ./deploy/rollback.sh` after inspecting Khoa's real VPS rollback log, and normalized the Google Drive walkthrough URL (stripping `/u/0/`) so incognito graders open the shared folder without account-index redirects.
+- **Rejected**:
+  - Rejected claiming `100 / 100` in `SELF_ASSESSMENT_REPORT.md`; calibrated honestly to `96 / 100` with explicit *What we did not manage* entries for unset `ALERT_WEBHOOK_URL`, post-drain vs mid-burst Round 1 screenshot, and `Planned` status of detection-improvement follow-ups `#4`–`#6`.
+  - Rejected committing `ACCESS.md` or printing raw marking passwords into git history or logs.
+- **Validation**:
+  - Verified live `6/6` marking logins, `OBSERVER` read-only `403` isolation, `6/6` walkthrough E2E steps (`28s`), `3`-service logs + `7`-span traces + `0` privacy leaks, all relative Markdown links across `PA5.md` and `SELF_ASSESSMENT_REPORT.md`, and clean `git ls-files ACCESS.md` (empty).

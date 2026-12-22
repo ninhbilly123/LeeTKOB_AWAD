@@ -9,7 +9,7 @@
 
 ## 1. Summary
 
-During the Round 1 PA#5 load test (`80` concurrent C++17 submissions sent in `1.31s` to `lab_01b97b14-ef80-4949-bb40-c702fb0dcb5a`), two production defaults caused queue saturation and premature semantic-check degradation: `WORKER_CONCURRENCY=2` backed up the job queue to depth `80` (triggering both `queue_oldest_pending_age` and `judge_latency_p95` SLO alerts), and a leftover PA#4 default `MAX_LLM_CALLS_PER_LAB=25` cut off `54/80` submissions into `unsure (COST_CAP_EXCEEDED)`. Additionally, concurrent workers overshot the cap by `+1` call (`26` reached the LLM instead of `25`) due to a check-then-act race. We updated `docker-compose.prod.yml` to `WORKER_CONCURRENCY=4`, `MAX_LLM_CALLS_PER_LAB=200`, and explicit `DB_POOL_MAX=15`, with Round 2 live verification pending VPS redeploy.
+During the Round 1 PA#5 load test (`80` concurrent C++17 submissions sent in `1.31s` to `lab_01b97b14-ef80-4949-bb40-c702fb0dcb5a`), two production defaults caused queue saturation and premature semantic-check degradation: `WORKER_CONCURRENCY=2` backed up the job queue to depth `80` (triggering both `queue_oldest_pending_age` and `judge_latency_p95` SLO alerts), and a leftover PA#4 default `MAX_LLM_CALLS_PER_LAB=25` cut off `54/80` submissions into `unsure (COST_CAP_EXCEEDED)`. Additionally, concurrent workers overshot the cap by `+1` call (`26` reached the LLM instead of `25`) due to a check-then-act race. We updated `docker-compose.prod.yml` in PR #76 (`7b53a88` / `7041f290c629`) to `WORKER_CONCURRENCY=4`, `MAX_LLM_CALLS_PER_LAB=200`, and `DB_POOL_MAX=15`, and verified the fix live in Round 2 (`80/80 AC`, `80/80 LLM OK` at `$0.744919`, `+0 unsure`, `4m 28s` drain).
 
 ---
 
