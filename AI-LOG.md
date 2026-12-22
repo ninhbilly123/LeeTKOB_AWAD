@@ -1521,3 +1521,22 @@ Team Members:
   - Rejected adding a new database migration when `submissions.judged_at` and `constraint_findings.created_at` already exist in migration `0001`.
 - **Validation**:
   - Ran all 4 canonical offline quality gates (`npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run test`) with `$0.00` LLM cost: **100% PASSED** (**335/335 tests**: Gateway Jest `30` suites / `169` tests, Web Vitest `15` files / `52` tests, Judge Jest `9` suites / `36` tests, Checker Pytest `74` tests, Load Runner `node:test` `4` tests).
+
+---
+
+## 2026-12-22 — Live Discord Webhook Verification (Follow-Up #4) & Round 3 Mid-Burst Dashboard Capture (`5709f8adf966`, Phạm An Ninh)
+
+- **Tool**: Antigravity (Live VPS observability/alert audit via `marking_observer`, Playwright browser mid-burst full-page screenshot capture, and 80-trace Round 3 audit).
+- **Asked for**: Verify live Discord `ALERT_WEBHOOK_URL` delivery configured on the VPS by Khoa, capture a genuine mid-burst observability dashboard screenshot during an active 80-submission load test (Criterion 4), and sync all PA#5 handover docs on `docs/pa5-mid-burst-and-webhook-proof` ahead of final tagging.
+- **Kept**:
+  - Verified live `/api/version` (`5709f8adf966`, PR #79 deployed `2026-12-22T08:40:15Z`), `webhookConfigured: true`, all `5 / 5` SLOs live (`judge_latency_p95`, `queue_oldest_pending_age`, `http_5xx_error_rate`, `llm_budget_spend`, `unsure_rate`), and **4 live Discord webhook deliveries (`webhookDelivered=true`)** with millisecond-exact matching structured logs (`alt_ae6a7fbf...`/`log_044e11bb...`, `alt_44200bfe...`/`log_71577ed9...`, `alt_bc9bd66a...`/`log_4add9b3f...`, `alt_cd5a8a6a...`/`log_d4a8dc4d...`) and **`0` webhook URL/token leaks**.
+  - Captured live mid-burst dashboard screenshot [`load/screenshots/round3-mid-burst-dashboard.png`](load/screenshots/round3-mid-burst-dashboard.png) during active Round 3 run `pa5load_1797929650967_fca5e7` (`lab_dc5c79e2-eab1-422b-a2f9-c4815d8869ca`) at `15:56:32 UTC+7` showing `queueDepth = 45` (`CHECK: 41 pending / 4 processing`, `oldestPendingAgeSec = 136s`), `84.4 req/m` (`0% 5xx`), both `judge_latency_p95` & `queue_oldest_pending_age` `BREACHING`, `Webhook: Đã cấu hình`, and live `Webhook: Đã gửi` badges.
+  - Audited all `80 / 80` Round 3 server submissions and `80 / 80` distributed traces (`7 / 7` spans on every single submission): `80/80 AC`, `0` failed, `0` `5xx`, `0` duplicates, `1.36s` burst span, `p50 = 53.70s`, `p95 = 98.63s`, full drain `268.42s` (`4m 28s`), `80/80` LLM calls `OK` (`$0.745511`, `565,276` in / `36,047` out tokens, `capStatus=OK`), `+0 unsure`.
+  - Synced `load/RESULT.md` (Section 5 Round 3 + mid-burst screenshot), `docs/postmortem/2026-12-21-queue-saturation-and-llm-cap.md` (Follow-up `#4` → `Done`, `6 / 6` follow-ups completed), `PA5.md`, and `SELF_ASSESSMENT_REPORT.md` (`100 / 100`, ZIP `23120244-23120285-23120314_100.zip`).
+- **Changed**:
+  - Instead of launching a redundant second 80-submission load burst when opening `/admin/observability` revealed an active Round 3 run already mid-queue (`queueDepth=45`, `35/80` LLM checks done), captured the mid-burst screenshot immediately and waited for the active run to drain — saving `~$0.74` in duplicate API spend and avoiding artificial queue interference.
+  - Caught that our initial Python timing audit read `d['submittedAt']` directly from `/submissions/:id` instead of unwrapping the nested response; switched to computing exact `p50`/`p95`/drain timings directly from the `80 / 80` distributed traces (`http.submit` → `judge.sandbox` → `store.verdict`), confirming `7 / 7` spans on every submission.
+- **Rejected**:
+  - Rejected ever committing, logging, or echoing the raw Discord webhook URL/token or `ACCESS.md` credentials anywhere in the repository or docs.
+- **Validation**:
+  - Verified `round3-mid-burst-dashboard.png` visually (`1.02 MB`, clean UI, `0` secrets/PII), verified `0` broken Markdown links across all updated docs, verified `0` secret/webhook-token hits in `git diff`, and verified `git ls-files ACCESS.md` remains empty.
