@@ -11,11 +11,14 @@ import type {
 } from './observability.types';
 
 export interface SloThresholds {
+  windowSec: number;
   judgeP95MaxMs: number;
   queueAgeMaxSec: number;
   http5xxMaxPct: number;
   httpMinSamples: number;
   llmBudgetWarnPct: number;
+  unsureMaxPct: number;
+  unsureMinFindings: number;
   evalIntervalMs: number;
 }
 
@@ -49,11 +52,14 @@ function parsePosFloat(raw: string | undefined, fallback: number): number {
 
 export function resolveSloThresholds(env: NodeJS.ProcessEnv = process.env): SloThresholds {
   return {
+    windowSec: parsePosInt(env.SLO_WINDOW_SEC, 900),
     judgeP95MaxMs: parsePosInt(env.SLO_JUDGE_P95_MAX_MS, 60_000),
     queueAgeMaxSec: parsePosInt(env.SLO_QUEUE_AGE_MAX_SEC, 45),
     http5xxMaxPct: parsePosFloat(env.SLO_HTTP_5XX_MAX_PCT, 1.0),
     httpMinSamples: parsePosInt(env.SLO_HTTP_MIN_SAMPLES, 10),
     llmBudgetWarnPct: parsePosFloat(env.SLO_LLM_BUDGET_WARN_PCT, 80.0),
+    unsureMaxPct: parsePosFloat(env.SLO_UNSURE_MAX_PCT, 20.0),
+    unsureMinFindings: parsePosInt(env.SLO_UNSURE_MIN_FINDINGS, 10),
     evalIntervalMs: parseNonNegInt(env.SLO_EVAL_INTERVAL_MS, 30_000),
   };
 }
@@ -64,8 +70,15 @@ export function evaluateSlos(
 ): SloStatusItem[] {
   const t = resolveSloThresholds(env);
 
-  const p95 = snapshot.grading.endToEndP95Ms;
-  const judgeBreaching = snapshot.grading.totalJudged > 0 && p95 !== null && p95 > t.judgeP95MaxMs;
+  const recent = snapshot.recentWindow;
+  const windowSec = recent?.windowSec ?? t.windowSec;
+  const windowLabel = windowSec % 60 === 0 ? `${Math.round(windowSec / 60)}m` : `${windowSec}s`;
+
+  // Rolling-window evaluation so judge_latency_p95 auto-resolves after a load burst subsides
+  // (Post-mortem 2026-12-21 Follow-up #6).
+  const judgedCount = recent ? recent.judgedCount : snapshot.grading.totalJudged;
+  const p95 = recent ? recent.endToEndP95Ms : snapshot.grading.endToEndP95Ms;
+  const judgeBreaching = judgedCount > 0 && p95 !== null && p95 > t.judgeP95MaxMs;
 
   const oldestAge = snapshot.queue.oldestPendingAgeSec;
   const queueBreaching = oldestAge !== null && oldestAge > t.queueAgeMaxSec;
@@ -77,21 +90,33 @@ export function evaluateSlos(
   const budgetPct = snapshot.usage.budget.totalBudgetUsedPct;
   const budgetBreaching = budgetPct >= t.llmBudgetWarnPct;
 
+  // Rolling-window unsure-rate SLO catches premature COST_CAP_EXCEEDED or model degradation spikes
+  // (Post-mortem 2026-12-21 Follow-up #6).
+  const findingsCount = recent ? recent.findingsCount : snapshot.unsure.totalFindings;
+  const unsureCount = recent ? recent.unsureCount : snapshot.unsure.unsureCount;
+  const unsureRatePct = recent ? recent.unsureRatePct : snapshot.unsure.unsureRatePct;
+  const costCapExceededCount = recent
+    ? recent.costCapExceededCount
+    : snapshot.unsure.byReason.COST_CAP_EXCEEDED;
+  const unsureBreaching = findingsCount >= t.unsureMinFindings && unsureRatePct >= t.unsureMaxPct;
+  const costCapNote =
+    costCapExceededCount > 0 ? `, incl. ${costCapExceededCount} COST_CAP_EXCEEDED` : '';
+
   return [
     {
       key: 'judge_latency_p95',
-      name: 'Judge End-to-End p95 Latency',
-      objective: `95% of judged submissions complete within <= ${t.judgeP95MaxMs} ms`,
+      name: `Judge End-to-End p95 Latency (${windowLabel})`,
+      objective: `95% of judged submissions (${windowLabel} window) complete within <= ${t.judgeP95MaxMs} ms`,
       unit: 'ms',
       operator: '<=',
       threshold: t.judgeP95MaxMs,
       measured: p95,
       status: judgeBreaching ? 'BREACHING' : 'OK',
       summary: judgeBreaching
-        ? `Judge p95 latency ${p95} ms exceeded ${t.judgeP95MaxMs} ms SLO target.`
+        ? `Rolling ${windowLabel} judge p95 latency ${p95} ms (${judgedCount} judged) exceeded ${t.judgeP95MaxMs} ms SLO target.`
         : p95 !== null
-          ? `Judge p95 latency ${p95} ms is within <= ${t.judgeP95MaxMs} ms target.`
-          : 'No judged submissions recorded yet.',
+          ? `Rolling ${windowLabel} judge p95 latency ${p95} ms (${judgedCount} judged) is within <= ${t.judgeP95MaxMs} ms target.`
+          : `No submissions judged in the last ${windowLabel} window.`,
     },
     {
       key: 'queue_oldest_pending_age',
@@ -131,6 +156,21 @@ export function evaluateSlos(
       summary: budgetBreaching
         ? `LLM spend reached ${budgetPct}% ($${snapshot.usage.totalEstimatedCostUsd.toFixed(4)} / $${snapshot.usage.budget.maxCostUsdTotal.toFixed(2)}), breaching ${t.llmBudgetWarnPct}% warning SLO.`
         : `LLM spend is at ${budgetPct}% ($${snapshot.usage.totalEstimatedCostUsd.toFixed(4)} / $${snapshot.usage.budget.maxCostUsdTotal.toFixed(2)}).`,
+    },
+    {
+      key: 'unsure_rate',
+      name: `Checker Unsure / Cost-Cap Rate (${windowLabel})`,
+      objective: `${windowLabel} unsure finding share < ${t.unsureMaxPct}% (min ${t.unsureMinFindings} findings)`,
+      unit: '%',
+      operator: '<',
+      threshold: t.unsureMaxPct,
+      measured: unsureRatePct,
+      status: unsureBreaching ? 'BREACHING' : 'OK',
+      summary: unsureBreaching
+        ? `Rolling ${windowLabel} unsure rate reached ${unsureRatePct}% (${unsureCount}/${findingsCount}${costCapNote}), breaching < ${t.unsureMaxPct}% SLO.`
+        : findingsCount > 0
+          ? `Rolling ${windowLabel} unsure rate is ${unsureRatePct}% (${unsureCount}/${findingsCount}${costCapNote}), within < ${t.unsureMaxPct}% target.`
+          : `No constraint findings recorded in the last ${windowLabel} window.`,
     },
   ];
 }

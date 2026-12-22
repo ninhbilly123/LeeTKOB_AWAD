@@ -108,8 +108,22 @@ export interface UnsureMetrics {
   byReason: Record<UnsureReason, number>;
 }
 
+export interface RecentObservabilityWindow {
+  windowSec: number;
+  judgedCount: number;
+  endToEndP95Ms: number | null;
+  findingsCount: number;
+  unsureCount: number;
+  unsureRatePct: number;
+  costCapExceededCount: number;
+}
+
 export type SloKey =
-  'judge_latency_p95' | 'queue_oldest_pending_age' | 'http_5xx_error_rate' | 'llm_budget_spend';
+  | 'judge_latency_p95'
+  | 'queue_oldest_pending_age'
+  | 'http_5xx_error_rate'
+  | 'llm_budget_spend'
+  | 'unsure_rate';
 
 export type SloLiveStatus = 'OK' | 'BREACHING';
 export type SloAlertState = 'FIRING' | 'RESOLVED';
@@ -167,6 +181,14 @@ export interface AdminObservabilitySnapshot {
   taReview: TaReviewMetrics;
   http: HttpMetrics;
   unsure: UnsureMetrics;
+  recentWindow?: RecentObservabilityWindow;
+}
+
+export function resolveSloWindowSec(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.SLO_WINDOW_SEC?.trim();
+  if (!raw) return 900;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 900;
 }
 
 export function resolveLlmBudgetLimits(env: NodeJS.ProcessEnv = process.env): {
@@ -495,6 +517,33 @@ export function formatPrometheusMetrics(snapshot: AdminObservabilitySnapshot): s
   for (const reason of UNSURE_REASONS) {
     lines.push(
       `leetkob_checker_unsure_by_reason_total{reason="${reason}"} ${snapshot.unsure.byReason[reason]}`,
+    );
+  }
+
+  if (snapshot.recentWindow) {
+    const w = `${snapshot.recentWindow.windowSec}s`;
+    lines.push(
+      '# HELP leetkob_grading_end_to_end_recent_p95_ms Rolling-window end-to-end grading p95 latency in ms.',
+    );
+    lines.push('# TYPE leetkob_grading_end_to_end_recent_p95_ms gauge');
+    lines.push(
+      `leetkob_grading_end_to_end_recent_p95_ms{window="${w}"} ${snapshot.recentWindow.endToEndP95Ms ?? 0}`,
+    );
+
+    lines.push(
+      '# HELP leetkob_checker_recent_unsure_rate_pct Rolling-window share of findings rated unsure (%).',
+    );
+    lines.push('# TYPE leetkob_checker_recent_unsure_rate_pct gauge');
+    lines.push(
+      `leetkob_checker_recent_unsure_rate_pct{window="${w}"} ${snapshot.recentWindow.unsureRatePct}`,
+    );
+
+    lines.push(
+      '# HELP leetkob_checker_recent_cost_cap_exceeded_total Rolling-window COST_CAP_EXCEEDED findings.',
+    );
+    lines.push('# TYPE leetkob_checker_recent_cost_cap_exceeded_total gauge');
+    lines.push(
+      `leetkob_checker_recent_cost_cap_exceeded_total{window="${w}"} ${snapshot.recentWindow.costCapExceededCount}`,
     );
   }
 

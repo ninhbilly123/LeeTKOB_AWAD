@@ -269,12 +269,13 @@ Additive extension of the I4 snapshot: preserves `generatedAt`, `persistenceMode
 
 #### Canonical SLO Definitions
 
-| `sloKey`                   | Default Threshold (`env`)                       | Breach Condition                                                           |
-| -------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------- |
-| `judge_latency_p95`        | `<= 60000` ms (`SLO_JUDGE_P95_MAX_MS`)          | `grading.totalJudged > 0 && grading.endToEndP95Ms > max`                   |
-| `queue_oldest_pending_age` | `<= 45` s (`SLO_QUEUE_AGE_MAX_SEC`)             | `queue.oldestPendingAgeSec > max`                                          |
-| `http_5xx_error_rate`      | `< 1.0` % (`SLO_HTTP_5XX_MAX_PCT`, min 10 reqs) | `http.window5m.requestCount >= 10 && http.window5m.error5xxRatePct >= max` |
-| `llm_budget_spend`         | `< 80.0` % (`SLO_LLM_BUDGET_WARN_PCT`)          | `usage.budget.totalBudgetUsedPct >= max`                                   |
+| `sloKey`                   | Default Threshold (`env`)                                                              | Breach Condition                                                                           |
+| -------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `judge_latency_p95`        | `<= 60000` ms (`SLO_JUDGE_P95_MAX_MS`, rolling `SLO_WINDOW_SEC=900` / 15m window)      | `recentWindow.judgedCount > 0 && recentWindow.endToEndP95Ms > max`                         |
+| `queue_oldest_pending_age` | `<= 45` s (`SLO_QUEUE_AGE_MAX_SEC`)                                                    | `queue.oldestPendingAgeSec > max`                                                          |
+| `http_5xx_error_rate`      | `< 1.0` % (`SLO_HTTP_5XX_MAX_PCT`, min 10 reqs)                                        | `http.window5m.requestCount >= 10 && http.window5m.error5xxRatePct >= max`                 |
+| `llm_budget_spend`         | `< 80.0` % (`SLO_LLM_BUDGET_WARN_PCT`)                                                 | `usage.budget.totalBudgetUsedPct >= max`                                                   |
+| `unsure_rate`              | `< 20.0` % (`SLO_UNSURE_MAX_PCT`, min `SLO_UNSURE_MIN_FINDINGS=10`, rolling 15m window)| `recentWindow.findingsCount >= min && recentWindow.unsureRatePct >= max`                   |
 
 Every state transition (`OK -> FIRING` or `FIRING -> RESOLVED`) persists a row to `slo_alert_events`, emits a structured JSON log line (`event: "slo_alert_firing"` or `"slo_alert_resolved"`) with the exact same `triggeredAt` timestamp into `observability_logs` and `stdout`, and dispatches an optional JSON POST to `ALERT_WEBHOOK_URL` (safe no-op when unset; never crashes Gateway on network errors).
 
@@ -319,6 +320,6 @@ Every state transition (`OK -> FIRING` or `FIRING -> RESOLVED`) persists a row t
 
 ## 5. Versions and Compatibility
 
-- Adding `http` and `unsure` to `AdminObservabilitySnapshot` is strictly additive and backward-compatible with existing PA#4 consumers.
+- Adding `http`, `unsure`, `recentWindow`, and the 5th SLO `unsure_rate` to observability responses is strictly additive and backward-compatible with existing PA#4/PA#5 consumers.
 - Removing or renaming any existing top-level snapshot key, weakening `OBSERVER` read-only isolation, or exposing prompts/source code/secrets/PII is a breaking contract violation.
 - Both `/admin/*` and `/v1/admin/*` aliases remain active and identical.

@@ -62,6 +62,8 @@ export class JudgeWorker {
   private slotCounter = 0;
   private pollTimer: NodeJS.Timeout | null = null;
   private staleTimer: NodeJS.Timeout | null = null;
+  private readonly inFlightLlmCallsByLab = new Map<string, number>();
+  private readonly labBudgetLocks = new Map<string, Promise<void>>();
 
   constructor(options: JudgeWorkerOptions) {
     this.workerId = options.workerId;
@@ -80,6 +82,50 @@ export class JudgeWorker {
     this.maxLlmCostUsdPerLab = options.maxLlmCostUsdPerLab ?? 2.0;
     this.maxLlmCostUsdTotal = options.maxLlmCostUsdTotal ?? 100.0;
     this.logger = options.logger ?? ((line) => process.stdout.write(`${line}\n`));
+  }
+
+  private estimateSemanticCallSlots(
+    constraints: ReadonlyArray<{ id: string; text: string }>,
+  ): number {
+    let semanticCount = 0;
+    for (const c of constraints) {
+      const isBanList = /^\s*do\s+not\s+(?:use|call)\b/i.test(c.text) && /`[^`]+`/.test(c.text);
+      if (!isBanList) {
+        semanticCount += 1;
+      }
+    }
+    return semanticCount;
+  }
+
+  private async withLabBudgetLock<T>(labId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.labBudgetLocks.get(labId) ?? Promise.resolve();
+    let releaseLock!: () => void;
+    const current = new Promise<void>((resolve) => {
+      releaseLock = resolve;
+    });
+    const tail = prev.then(() => current);
+    this.labBudgetLocks.set(labId, tail);
+
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      releaseLock();
+      if (this.labBudgetLocks.get(labId) === tail) {
+        this.labBudgetLocks.delete(labId);
+      }
+    }
+  }
+
+  private releaseLabLlmReservation(labId: string, reservedCalls: number): void {
+    if (reservedCalls <= 0) return;
+    const current = this.inFlightLlmCallsByLab.get(labId) ?? 0;
+    const next = Math.max(0, current - reservedCalls);
+    if (next === 0) {
+      this.inFlightLlmCallsByLab.delete(labId);
+    } else {
+      this.inFlightLlmCallsByLab.set(labId, next);
+    }
   }
 
   private resolveJobTraceId(job: SubmissionJob): string {
@@ -417,90 +463,80 @@ export class JudgeWorker {
         return;
       }
 
-      const usage = this.jobStore.getLlmUsageSummary
-        ? await this.jobStore.getLlmUsageSummary(job.labId)
-        : {
-            labCalls: await this.jobStore.countLabModelCalls(job.labId),
-            labCostMicros: 0,
-            totalCostMicros: 0,
-          };
       const maxLabCostMicros = Math.round(this.maxLlmCostUsdPerLab * 1_000_000);
       const maxTotalCostMicros = Math.round(this.maxLlmCostUsdTotal * 1_000_000);
-      const capReason =
-        usage.labCalls >= this.maxLlmCallsPerLab
-          ? 'calls_per_lab'
-          : usage.labCostMicros >= maxLabCostMicros
-            ? 'usd_per_lab'
-            : usage.totalCostMicros >= maxTotalCostMicros
-              ? 'usd_total'
-              : null;
-      const costCapExceeded = capReason !== null;
+      const estimatedSemanticCalls = this.estimateSemanticCallSlots(constraints);
 
-      const checkerCallStartMs = Date.now();
-      const checkerResult = await this.checkerClient.check({
-        submissionId: job.submissionId,
-        statement: job.statement ?? '',
-        sourceCode: job.code,
-        constraints,
-        studentIdentifiers: job.studentIdentifiers ?? [job.studentId],
-        costCapExceeded,
-        requestId: traceId,
+      // Serialize per-lab cap inspection + in-flight call reservation to prevent TOCTOU overshoot
+      // when WORKER_CONCURRENCY > 1 (Post-mortem 2026-12-21 Follow-up #5).
+      const reservation = await this.withLabBudgetLock(job.labId, async () => {
+        const usage = this.jobStore.getLlmUsageSummary
+          ? await this.jobStore.getLlmUsageSummary(job.labId)
+          : {
+              labCalls: await this.jobStore.countLabModelCalls(job.labId),
+              labCostMicros: 0,
+              totalCostMicros: 0,
+            };
+        const inFlightCalls = this.inFlightLlmCallsByLab.get(job.labId) ?? 0;
+        const effectiveLabCalls = usage.labCalls + inFlightCalls;
+        const capReason =
+          effectiveLabCalls >= this.maxLlmCallsPerLab
+            ? 'calls_per_lab'
+            : usage.labCostMicros >= maxLabCostMicros
+              ? 'usd_per_lab'
+              : usage.totalCostMicros >= maxTotalCostMicros
+                ? 'usd_total'
+                : null;
+        const costCapExceeded = capReason !== null;
+        const reservedCalls =
+          !costCapExceeded && estimatedSemanticCalls > 0 ? estimatedSemanticCalls : 0;
+        if (reservedCalls > 0) {
+          this.inFlightLlmCallsByLab.set(job.labId, inFlightCalls + reservedCalls);
+        }
+        return { usage, capReason, costCapExceeded, reservedCalls };
       });
-      const checkerCallEndMs = Date.now();
-      const checkerTotalMs = Math.max(0, checkerCallEndMs - checkerCallStartMs);
 
-      const hardRuleCount = checkerResult.results.filter((r) => r.source === 'HARD_RULE').length;
-      const totalLlmLatencyMs = checkerResult.callLogs.reduce(
-        (sum, c) => sum + (Number.isFinite(c.latencyMs) && c.latencyMs > 0 ? c.latencyMs : 0),
-        0,
-      );
-      const fallbackHardRulesMs = Math.max(0, checkerTotalMs - totalLlmLatencyMs);
-      const hardRulesDurationMs =
-        checkerResult.hardRulesMs !== undefined ? checkerResult.hardRulesMs : fallbackHardRulesMs;
-      const hardRulesStartIso =
-        checkerResult.hardRulesStartedAt ?? new Date(checkerCallStartMs).toISOString();
-      const hardRulesEndMs = checkerResult.hardRulesEndedAt
-        ? Date.parse(checkerResult.hardRulesEndedAt)
-        : Math.min(checkerCallEndMs, Date.parse(hardRulesStartIso) + hardRulesDurationMs);
-      const hardRulesEndIso = Number.isFinite(hardRulesEndMs)
-        ? new Date(Math.max(Date.parse(hardRulesStartIso), hardRulesEndMs)).toISOString()
-        : new Date(checkerCallEndMs).toISOString();
+      const { usage, capReason, costCapExceeded, reservedCalls } = reservation;
 
-      spans.push(
-        buildSanitizedSpan(
-          {
-            submissionId: job.submissionId,
-            traceId,
-            service: 'checker',
-            spanName: 'checker.hard_rules',
-            status: 'OK',
-            startedAt: hardRulesStartIso,
-            endedAt: hardRulesEndIso,
-            durationMs: hardRulesDurationMs,
-            metadata: {
-              hardRuleCount,
-              totalConstraints: constraints.length,
-            },
-          },
-          job.studentIdentifiers,
-        ),
-      );
+      let checkerCallStartMs = 0;
+      let checkerCallEndMs = 0;
+      let checkerTotalMs = 0;
+      let hardRuleCount = 0;
+      let storeStartMs = 0;
+      let storeEndMs = 0;
+      let checkerResult!: Awaited<ReturnType<CheckerClient['check']>>;
+      let reservationReleased = reservedCalls === 0;
 
-      // Record one span per LLM model call carrying model, tokens, cost, and status (never prompts/raw responses).
-      let cursorMs = Date.parse(hardRulesEndIso);
-      for (let idx = 0; idx < checkerResult.callLogs.length; idx += 1) {
-        const call = checkerResult.callLogs[idx];
-        const callLatencyMs =
-          Number.isFinite(call.latencyMs) && call.latencyMs >= 0 ? Math.round(call.latencyMs) : 0;
-        const spanStartMs =
-          call.startedAt && Number.isFinite(Date.parse(call.startedAt))
-            ? Date.parse(call.startedAt)
-            : cursorMs;
-        const spanEndMs =
-          call.endedAt && Number.isFinite(Date.parse(call.endedAt))
-            ? Math.max(spanStartMs, Date.parse(call.endedAt))
-            : spanStartMs + callLatencyMs;
-        cursorMs = spanEndMs;
+      try {
+        checkerCallStartMs = Date.now();
+        checkerResult = await this.checkerClient.check({
+          submissionId: job.submissionId,
+          statement: job.statement ?? '',
+          sourceCode: job.code,
+          constraints,
+          studentIdentifiers: job.studentIdentifiers ?? [job.studentId],
+          costCapExceeded,
+          requestId: traceId,
+        });
+        checkerCallEndMs = Date.now();
+        checkerTotalMs = Math.max(0, checkerCallEndMs - checkerCallStartMs);
+
+        hardRuleCount = checkerResult.results.filter((r) => r.source === 'HARD_RULE').length;
+        const totalLlmLatencyMs = checkerResult.callLogs.reduce(
+          (sum, c) => sum + (Number.isFinite(c.latencyMs) && c.latencyMs > 0 ? c.latencyMs : 0),
+          0,
+        );
+        const fallbackHardRulesMs = Math.max(0, checkerTotalMs - totalLlmLatencyMs);
+        const hardRulesDurationMs =
+          checkerResult.hardRulesMs !== undefined ? checkerResult.hardRulesMs : fallbackHardRulesMs;
+        const hardRulesStartIso =
+          checkerResult.hardRulesStartedAt ?? new Date(checkerCallStartMs).toISOString();
+        const hardRulesEndMs = checkerResult.hardRulesEndedAt
+          ? Date.parse(checkerResult.hardRulesEndedAt)
+          : Math.min(checkerCallEndMs, Date.parse(hardRulesStartIso) + hardRulesDurationMs);
+        const hardRulesEndIso = Number.isFinite(hardRulesEndMs)
+          ? new Date(Math.max(Date.parse(hardRulesStartIso), hardRulesEndMs)).toISOString()
+          : new Date(checkerCallEndMs).toISOString();
 
         spans.push(
           buildSanitizedSpan(
@@ -508,47 +544,112 @@ export class JudgeWorker {
               submissionId: job.submissionId,
               traceId,
               service: 'checker',
-              spanName: 'checker.llm_call',
-              status: call.status === 'OK' ? 'OK' : 'ERROR',
-              startedAt: new Date(spanStartMs).toISOString(),
-              endedAt: new Date(spanEndMs).toISOString(),
-              durationMs: callLatencyMs,
+              spanName: 'checker.hard_rules',
+              status: 'OK',
+              startedAt: hardRulesStartIso,
+              endedAt: hardRulesEndIso,
+              durationMs: hardRulesDurationMs,
               metadata: {
-                callOrdinal: call.callOrdinal ?? idx + 1,
-                providerRequestId: call.requestId || null,
-                model: call.model,
-                promptVersion: call.promptVersion ?? checkerResult.promptVersion ?? null,
-                constraints: call.constraints,
-                inputTokens: call.inputTokens,
-                outputTokens: call.outputTokens,
-                estimatedCostUsd: Number(call.estimatedCostUsd.toFixed(6)),
-                callStatus: call.status,
+                hardRuleCount,
+                totalConstraints: constraints.length,
               },
             },
             job.studentIdentifiers,
           ),
         );
-      }
 
-      const storeStartMs = Date.now();
-      await this.jobStore.recordCheckerResult({
-        submissionId: job.submissionId,
-        labId: job.labId,
-        workerId: this.workerId,
-        model: checkerResult.model,
-        promptVersion: checkerResult.promptVersion,
-        checkedAt: checkerResult.checkedAt,
-        findings: checkerResult.results.map((r) => ({
-          constraintCode: r.constraint,
-          source: r.source,
-          verdict: r.verdict,
-          unsureReason: r.unsureReason,
-          evidence: r.evidence,
-          reason: r.reason,
-        })),
-        callLogs: checkerResult.callLogs,
-      });
-      const storeEndMs = Date.now();
+        // Record one span per LLM model call carrying model, tokens, cost, and status (never prompts/raw responses).
+        let cursorMs = Date.parse(hardRulesEndIso);
+        for (let idx = 0; idx < checkerResult.callLogs.length; idx += 1) {
+          const call = checkerResult.callLogs[idx];
+          const callLatencyMs =
+            Number.isFinite(call.latencyMs) && call.latencyMs >= 0 ? Math.round(call.latencyMs) : 0;
+          const spanStartMs =
+            call.startedAt && Number.isFinite(Date.parse(call.startedAt))
+              ? Date.parse(call.startedAt)
+              : cursorMs;
+          const spanEndMs =
+            call.endedAt && Number.isFinite(Date.parse(call.endedAt))
+              ? Math.max(spanStartMs, Date.parse(call.endedAt))
+              : spanStartMs + callLatencyMs;
+          cursorMs = spanEndMs;
+
+          spans.push(
+            buildSanitizedSpan(
+              {
+                submissionId: job.submissionId,
+                traceId,
+                service: 'checker',
+                spanName: 'checker.llm_call',
+                status: call.status === 'OK' ? 'OK' : 'ERROR',
+                startedAt: new Date(spanStartMs).toISOString(),
+                endedAt: new Date(spanEndMs).toISOString(),
+                durationMs: callLatencyMs,
+                metadata: {
+                  callOrdinal: call.callOrdinal ?? idx + 1,
+                  providerRequestId: call.requestId || null,
+                  model: call.model,
+                  promptVersion: call.promptVersion ?? checkerResult.promptVersion ?? null,
+                  constraints: call.constraints,
+                  inputTokens: call.inputTokens,
+                  outputTokens: call.outputTokens,
+                  estimatedCostUsd: Number(call.estimatedCostUsd.toFixed(6)),
+                  callStatus: call.status,
+                },
+              },
+              job.studentIdentifiers,
+            ),
+          );
+        }
+
+        const persistCheckerResult = async () => {
+          storeStartMs = Date.now();
+          await this.jobStore.recordCheckerResult({
+            submissionId: job.submissionId,
+            labId: job.labId,
+            workerId: this.workerId,
+            model: checkerResult.model,
+            promptVersion: checkerResult.promptVersion,
+            checkedAt: checkerResult.checkedAt,
+            findings: checkerResult.results.map((r) => ({
+              constraintCode: r.constraint,
+              source: r.source,
+              verdict: r.verdict,
+              unsureReason: r.unsureReason,
+              evidence: r.evidence,
+              reason: r.reason,
+            })),
+            callLogs: checkerResult.callLogs,
+          });
+          storeEndMs = Date.now();
+        };
+
+        if (reservedCalls > 0) {
+          // Atomically persist model_call_logs and release the in-flight reservation under
+          // the per-lab budget lock so concurrent slots never observe double-counted or missed calls.
+          await this.withLabBudgetLock(job.labId, async () => {
+            try {
+              await persistCheckerResult();
+            } finally {
+              if (!reservationReleased) {
+                this.releaseLabLlmReservation(job.labId, reservedCalls);
+                reservationReleased = true;
+              }
+            }
+          });
+        } else {
+          await persistCheckerResult();
+        }
+      } finally {
+        if (!reservationReleased) {
+          await this.withLabBudgetLock(job.labId, async () => {
+            if (!reservationReleased) {
+              this.releaseLabLlmReservation(job.labId, reservedCalls);
+              reservationReleased = true;
+            }
+          });
+        }
+      }
 
       spans.push(
         buildSanitizedSpan(

@@ -268,4 +268,211 @@ describe('E3 + I1 + I4: USD Cost Caps (Per-Lab & Total) and X-Request-Id Trace P
     const parsedBody = JSON.parse(calls[0].body) as Record<string, unknown>;
     expect(parsedBody.requestId).toBeUndefined();
   });
+
+  it('prevents TOCTOU per-lab LLM call cap overshoot across 4 concurrent worker slots (Post-mortem Follow-up #5)', async () => {
+    const store = new InMemoryJobStore();
+    const received: CheckerRequest[] = [];
+    let maxConcurrentLlmCalls = 0;
+    let activeLlmCalls = 0;
+
+    const fakeChecker: CheckerClient = {
+      check: async (req: CheckerRequest): Promise<CheckerResult> => {
+        received.push(req);
+        if (!req.costCapExceeded) {
+          activeLlmCalls += 1;
+          maxConcurrentLlmCalls = Math.max(maxConcurrentLlmCalls, activeLlmCalls);
+          // Hold the simulated LLM call open long enough for all 4 concurrent slots to race
+          await new Promise((resolve) => setTimeout(resolve, 60));
+          activeLlmCalls -= 1;
+        }
+        return {
+          submissionId: req.submissionId,
+          results: [
+            {
+              constraint: 'C1',
+              source: 'HARD_RULE',
+              verdict: 'pass',
+              evidence: [],
+              unsureReason: null,
+              reason: 'No banned identifiers.',
+            },
+            {
+              constraint: 'C2',
+              source: 'LLM',
+              verdict: req.costCapExceeded ? 'unsure' : 'pass',
+              evidence: [],
+              unsureReason: req.costCapExceeded ? 'COST_CAP_EXCEEDED' : null,
+              reason: req.costCapExceeded ? 'Lab LLM cap reached' : 'OK',
+            },
+          ],
+          model: req.costCapExceeded ? null : 'claude-haiku-4-5-20251001',
+          promptVersion: req.costCapExceeded ? null : 'v1',
+          checkedAt: new Date().toISOString(),
+          callLogs: req.costCapExceeded
+            ? []
+            : [
+                {
+                  requestId: `req_${req.submissionId}`,
+                  model: 'claude-haiku-4-5-20251001',
+                  promptVersion: 'v1',
+                  constraints: ['C2'],
+                  sanitizedPrompt: 'sanitized',
+                  inputTokens: 900,
+                  outputTokens: 120,
+                  latencyMs: 60,
+                  estimatedCostUsd: 0.0015,
+                  status: 'OK',
+                },
+              ],
+        };
+      },
+    };
+
+    const worker = new JudgeWorker({
+      workerId: 'w_concurrent_cap',
+      jobStore: store,
+      sandboxRunner: noopSandbox,
+      checkerClient: fakeChecker,
+      concurrency: 4,
+      pollIntervalMs: 15,
+      maxLlmCallsPerLab: 2,
+      maxLlmCostUsdPerLab: 2.0,
+      maxLlmCostUsdTotal: 100.0,
+      logger: () => undefined,
+    });
+
+    // Enqueue 6 CHECK jobs for the exact same lab, each having 1 hard-rule + 1 semantic constraint
+    for (let i = 1; i <= 6; i += 1) {
+      store.enqueue(
+        makeCheckJob({
+          id: `j_conc_${i}`,
+          submissionId: `sub_conc_${i}`,
+          labId: 'lab_concurrent_cap',
+          constraints: [
+            { id: 'C1', code: 'C1', text: 'Do not use `std::sort`.', deduction: 3 },
+            { id: 'C2', code: 'C2', text: 'Implement merge sort yourself.', deduction: 4 },
+          ],
+        }),
+      );
+    }
+
+    await worker.start();
+    const deadline = Date.now() + 5_000;
+    while (received.length < 6 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    await worker.stop();
+
+    expect(received).toHaveLength(6);
+    const allowedCalls = received.filter((r) => !r.costCapExceeded);
+    const cappedCalls = received.filter((r) => r.costCapExceeded);
+
+    // Strictly 2 LLM calls allowed (matching maxLlmCallsPerLab=2) and 4 capped — zero overshoot!
+    expect(allowedCalls).toHaveLength(2);
+    expect(cappedCalls).toHaveLength(4);
+    expect(maxConcurrentLlmCalls).toBe(2);
+    expect(await store.countLabModelCalls('lab_concurrent_cap')).toBe(2);
+
+    for (const capped of cappedCalls) {
+      expect(store.findings.get(capped.submissionId)?.get('C2')?.unsureReason).toBe(
+        'COST_CAP_EXCEEDED',
+      );
+    }
+  });
+
+  it('does not reserve LLM call slots for hard-rule-only submissions', async () => {
+    const store = new InMemoryJobStore();
+    const received: CheckerRequest[] = [];
+
+    const fakeChecker: CheckerClient = {
+      check: async (req: CheckerRequest): Promise<CheckerResult> => {
+        received.push(req);
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const hasSemantic = req.constraints.some((c) => !/^do\s+not\s+use/i.test(c.text));
+        return {
+          submissionId: req.submissionId,
+          results: req.constraints.map((c) => ({
+            constraint: c.id,
+            source: hasSemantic && c.id === 'C2' ? 'LLM' : 'HARD_RULE',
+            verdict: hasSemantic && c.id === 'C2' && req.costCapExceeded ? 'unsure' : 'pass',
+            evidence: [],
+            unsureReason:
+              hasSemantic && c.id === 'C2' && req.costCapExceeded ? 'COST_CAP_EXCEEDED' : null,
+            reason: 'OK',
+          })),
+          model: hasSemantic && !req.costCapExceeded ? 'claude-haiku-4-5-20251001' : null,
+          promptVersion: hasSemantic && !req.costCapExceeded ? 'v1' : null,
+          checkedAt: new Date().toISOString(),
+          callLogs:
+            hasSemantic && !req.costCapExceeded
+              ? [
+                  {
+                    requestId: `req_${req.submissionId}`,
+                    model: 'claude-haiku-4-5-20251001',
+                    promptVersion: 'v1',
+                    constraints: ['C2'],
+                    sanitizedPrompt: 'sanitized',
+                    inputTokens: 500,
+                    outputTokens: 80,
+                    latencyMs: 40,
+                    estimatedCostUsd: 0.001,
+                    status: 'OK',
+                  },
+                ]
+              : [],
+        };
+      },
+    };
+
+    const worker = new JudgeWorker({
+      workerId: 'w_hard_rule_only',
+      jobStore: store,
+      sandboxRunner: noopSandbox,
+      checkerClient: fakeChecker,
+      concurrency: 4,
+      pollIntervalMs: 15,
+      maxLlmCallsPerLab: 1,
+      logger: () => undefined,
+    });
+
+    // 2 hard-rule-only jobs + 1 semantic job on the same lab with maxLlmCallsPerLab=1
+    store.enqueue(
+      makeCheckJob({
+        id: 'j_hr_1',
+        submissionId: 'sub_hr_1',
+        labId: 'lab_mixed',
+        constraints: [{ id: 'C1', code: 'C1', text: 'Do not use `std::sort`.', deduction: 3 }],
+      }),
+    );
+    store.enqueue(
+      makeCheckJob({
+        id: 'j_hr_2',
+        submissionId: 'sub_hr_2',
+        labId: 'lab_mixed',
+        constraints: [{ id: 'C1', code: 'C1', text: 'Do not use `std::sort`.', deduction: 3 }],
+      }),
+    );
+    store.enqueue(
+      makeCheckJob({
+        id: 'j_sem_1',
+        submissionId: 'sub_sem_1',
+        labId: 'lab_mixed',
+        constraints: [
+          { id: 'C2', code: 'C2', text: 'Implement merge sort recursively.', deduction: 4 },
+        ],
+      }),
+    );
+
+    await worker.start();
+    const deadline = Date.now() + 5_000;
+    while (received.length < 3 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    await worker.stop();
+
+    const semanticReq = received.find((r) => r.submissionId === 'sub_sem_1');
+    expect(semanticReq).toBeDefined();
+    expect(semanticReq!.costCapExceeded).toBe(false);
+    expect(await store.countLabModelCalls('lab_mixed')).toBe(1);
+  });
 });

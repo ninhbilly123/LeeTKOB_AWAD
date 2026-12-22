@@ -21,6 +21,7 @@ import {
   computeLabCapStatus,
   computePercentile,
   resolveLlmBudgetLimits,
+  resolveSloWindowSec,
 } from '../observability/observability.types';
 import { getHttpMetricsSnapshot } from '../observability/http-metrics.tracker';
 import {
@@ -481,6 +482,7 @@ export class SubmissionStore {
       await this.postgres!.recordCheckerResult(input);
       return;
     }
+    const findingCreatedAt = input.checkedAt ?? new Date().toISOString();
     const records: ConstraintFindingRecord[] = input.findings.map((f) => {
       const isQueued =
         f.verdict === 'violation' || f.verdict === 'unsure' || Boolean(f.isSampledPass);
@@ -503,6 +505,7 @@ export class SubmissionStore {
         taReason: null,
         reviewedBy: null,
         reviewedAt: null,
+        createdAt: findingCreatedAt,
       };
     });
     this.findings.set(input.submissionId, records);
@@ -1328,8 +1331,11 @@ export class SubmissionStore {
       RE: 0,
       CE: 0,
     };
+    const sloWindowSec = resolveSloWindowSec();
+    const windowCutoffMs = nowMs - sloWindowSec * 1000;
     let totalJudged = 0;
     const e2eDurations: number[] = [];
+    const recentE2eDurations: number[] = [];
     const sandboxDurations: number[] = [];
 
     for (const sub of this.submissions.values()) {
@@ -1338,9 +1344,14 @@ export class SubmissionStore {
         verdictBreakdown[sub.overallVerdict] += 1;
       }
       if (sub.judgedAt && sub.submittedAt) {
-        const diff = Date.parse(sub.judgedAt) - Date.parse(sub.submittedAt);
+        const judgedMs = Date.parse(sub.judgedAt);
+        const diff = judgedMs - Date.parse(sub.submittedAt);
         if (Number.isFinite(diff)) {
-          e2eDurations.push(Math.max(0, diff));
+          const clamped = Math.max(0, diff);
+          e2eDurations.push(clamped);
+          if (Number.isFinite(judgedMs) && judgedMs >= windowCutoffMs) {
+            recentE2eDurations.push(clamped);
+          }
         }
       }
       if (typeof sub.maxTimeMs === 'number' && Number.isFinite(sub.maxTimeMs)) {
@@ -1348,6 +1359,7 @@ export class SubmissionStore {
       }
     }
     e2eDurations.sort((a, b) => a - b);
+    recentE2eDurations.sort((a, b) => a - b);
     sandboxDurations.sort((a, b) => a - b);
 
     const statusBreakdown: Record<ModelCallStatus, number> = {
@@ -1432,15 +1444,31 @@ export class SubmissionStore {
     let llmPassOverriddenToViolation = 0;
     let totalFindings = 0;
     let unsureCount = 0;
+    let recentFindingsCount = 0;
+    let recentUnsureCount = 0;
+    let recentCostCapExceededCount = 0;
     const unsureByReason: Partial<
       Record<NonNullable<ConstraintFindingRecord['unsureReason']>, number>
     > = {};
 
-    for (const list of this.findings.values()) {
+    for (const [subId, list] of this.findings.entries()) {
+      const parentSub = this.submissions.get(subId);
+      const fallbackTs = parentSub?.checkedAt ?? parentSub?.judgedAt ?? parentSub?.submittedAt;
       for (const f of list) {
         totalFindings += 1;
+        const tsMs = Date.parse(f.createdAt ?? fallbackTs ?? '');
+        const inRecentWindow = Number.isFinite(tsMs) ? tsMs >= windowCutoffMs : true;
+        if (inRecentWindow) {
+          recentFindingsCount += 1;
+        }
         if (f.verdict === 'unsure') {
           unsureCount += 1;
+          if (inRecentWindow) {
+            recentUnsureCount += 1;
+            if (f.unsureReason === 'COST_CAP_EXCEEDED') {
+              recentCostCapExceededCount += 1;
+            }
+          }
           if (f.unsureReason) {
             unsureByReason[f.unsureReason] = (unsureByReason[f.unsureReason] ?? 0) + 1;
           }
@@ -1519,6 +1547,18 @@ export class SubmissionStore {
         unsureCount,
         byReason: unsureByReason,
       }),
+      recentWindow: {
+        windowSec: sloWindowSec,
+        judgedCount: recentE2eDurations.length,
+        endToEndP95Ms: computePercentile(recentE2eDurations, 0.95),
+        findingsCount: recentFindingsCount,
+        unsureCount: recentUnsureCount,
+        unsureRatePct:
+          recentFindingsCount > 0
+            ? Number(((recentUnsureCount / recentFindingsCount) * 100).toFixed(2))
+            : 0,
+        costCapExceededCount: recentCostCapExceededCount,
+      },
     };
   }
 

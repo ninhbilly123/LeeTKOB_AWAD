@@ -246,6 +246,7 @@ export interface ConstraintFindingRecord {
   taReason: string | null;
   reviewedBy: string | null;
   reviewedAt: string | null;
+  createdAt?: string;
 }
 
 export type ModelCallStatus =
