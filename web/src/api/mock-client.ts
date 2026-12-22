@@ -2975,6 +2975,20 @@ export class MockApiClient implements LeeTkobApiClient {
         status: snapshot.usage.budget.totalBudgetUsedPct >= 80 ? 'BREACHING' : 'OK',
         summary: `LLM spend is at ${snapshot.usage.budget.totalBudgetUsedPct}%.`,
       },
+      {
+        key: 'unsure_rate',
+        name: 'Checker Unsure / Cost-Cap Rate (15m)',
+        objective: '15m unsure finding share < 20% (min 10 findings)',
+        unit: '%',
+        operator: '<',
+        threshold: 20,
+        measured: snapshot.unsure?.unsureRatePct ?? 0,
+        status:
+          (snapshot.unsure?.totalFindings ?? 0) >= 10 && (snapshot.unsure?.unsureRatePct ?? 0) >= 20
+            ? 'BREACHING'
+            : 'OK',
+        summary: `Rolling 15m unsure rate is ${snapshot.unsure?.unsureRatePct ?? 0}%, within < 20% target.`,
+      },
     ];
 
     const history: SloAlertEventRecord[] = [

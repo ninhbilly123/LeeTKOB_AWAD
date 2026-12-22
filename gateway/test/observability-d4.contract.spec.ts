@@ -38,11 +38,14 @@ describe('PA#5 Task D4: Dashboard Metrics (HTTP & Unsure), Read-Only OBSERVER RB
   afterEach(async () => {
     sloAlertService.setWebhookFetchForTesting(null);
     delete process.env.ALERT_WEBHOOK_URL;
+    delete process.env.SLO_WINDOW_SEC;
     delete process.env.SLO_QUEUE_AGE_MAX_SEC;
     delete process.env.SLO_JUDGE_P95_MAX_MS;
     delete process.env.SLO_HTTP_5XX_MAX_PCT;
     delete process.env.SLO_HTTP_MIN_SAMPLES;
     delete process.env.SLO_LLM_BUDGET_WARN_PCT;
+    delete process.env.SLO_UNSURE_MAX_PCT;
+    delete process.env.SLO_UNSURE_MIN_FINDINGS;
     await app.close();
   });
 
@@ -568,5 +571,267 @@ describe('PA#5 Task D4: Dashboard Metrics (HTTP & Unsure), Read-Only OBSERVER RB
     expect(alertsGet.body.history).toHaveLength(2);
     expect(alertsGet.body.history[0].state).toBe('RESOLVED');
     expect(alertsGet.body.history[1].state).toBe('FIRING');
+  });
+
+  it('evaluates judge_latency_p95 over a rolling 15m window so historical bursts auto-resolve (Post-mortem Follow-up #6)', async () => {
+    process.env.SLO_WINDOW_SEC = '900';
+    process.env.SLO_JUDGE_P95_MAX_MS = '60000';
+
+    const adminToken = await login('admin', 'admin123');
+    const observerToken = await login('observer', 'observer123');
+    const studentToken = await login('student1', 'student123');
+
+    const nowMs = Date.now();
+
+    // 1. Seed a historical slow submission (120s e2e) judged 30 minutes ago — outside the 15m window.
+    const oldSubRes = await request(app.getHttpServer())
+      .post(`/labs/${LAB_ID}/submissions`)
+      .set('Authorization', `Bearer ${studentToken}`)
+      .set('Content-Type', 'application/json')
+      .set('Idempotency-Key', randomUUID())
+      .send({ code: 'int main(){return 0;}' })
+      .expect(201);
+    const oldSubId = (oldSubRes.body.id ?? oldSubRes.body.submissionId) as string;
+    const oldSubmittedIso = new Date(nowMs - 32 * 60_000).toISOString();
+    const oldJudgedIso = new Date(nowMs - 30 * 60_000).toISOString();
+
+    await submissionStore.recordJudgeResultAsync({
+      submissionId: oldSubId,
+      overallVerdict: 'WA',
+      compileOutput: null,
+      testResults: [{ ordinal: 1, verdict: 'WA', timeMs: 12, memoryKb: 2048 }],
+      maxTimeMs: 12,
+      maxMemoryKb: 2048,
+      judgedAt: oldJudgedIso,
+    });
+    const oldSub = submissionStore.getSubmission(oldSubId);
+    expect(oldSub).toBeDefined();
+    oldSub!.submittedAt = oldSubmittedIso;
+
+    // Lifetime p95 is 120,000 ms, yet rolling 15m window has 0 judged submissions -> judge_latency_p95 stays OK!
+    const snapOld = await request(app.getHttpServer())
+      .get('/admin/observability')
+      .set('Authorization', `Bearer ${observerToken}`)
+      .expect(200);
+    expect(snapOld.body.grading.endToEndP95Ms).toBeGreaterThanOrEqual(120_000);
+    expect(snapOld.body.recentWindow.windowSec).toBe(900);
+    expect(snapOld.body.recentWindow.judgedCount).toBe(0);
+    expect(snapOld.body.recentWindow.endToEndP95Ms).toBeNull();
+
+    const evalOld = await request(app.getHttpServer())
+      .post('/admin/alerts/evaluate')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    const judgeSloOld = (evalOld.body.slos as Array<{ key: string; status: string }>).find(
+      (s) => s.key === 'judge_latency_p95',
+    );
+    expect(judgeSloOld?.status).toBe('OK');
+    expect(evalOld.body.history).toHaveLength(0);
+
+    // 2. Seed a recent slow submission (90s e2e) judged 30s ago -> breaches 15m judge_latency_p95!
+    const recentSubRes = await request(app.getHttpServer())
+      .post(`/labs/${LAB_ID}/submissions`)
+      .set('Authorization', `Bearer ${studentToken}`)
+      .set('Content-Type', 'application/json')
+      .set('Idempotency-Key', randomUUID())
+      .send({ code: 'int main(){return 0;}' })
+      .expect(201);
+    const recentSubId = (recentSubRes.body.id ?? recentSubRes.body.submissionId) as string;
+    const recentSubmittedIso = new Date(nowMs - 120_000).toISOString();
+    const recentJudgedIso = new Date(nowMs - 30_000).toISOString();
+
+    await submissionStore.recordJudgeResultAsync({
+      submissionId: recentSubId,
+      overallVerdict: 'WA',
+      compileOutput: null,
+      testResults: [{ ordinal: 1, verdict: 'WA', timeMs: 12, memoryKb: 2048 }],
+      maxTimeMs: 12,
+      maxMemoryKb: 2048,
+      judgedAt: recentJudgedIso,
+    });
+    const recentSub = submissionStore.getSubmission(recentSubId);
+    expect(recentSub).toBeDefined();
+    recentSub!.submittedAt = recentSubmittedIso;
+
+    const evalBreach = await request(app.getHttpServer())
+      .post('/admin/alerts/evaluate')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    const judgeSloBreach = (
+      evalBreach.body.slos as Array<{ key: string; status: string; measured: number | null }>
+    ).find((s) => s.key === 'judge_latency_p95');
+    expect(judgeSloBreach?.status).toBe('BREACHING');
+    expect(judgeSloBreach?.measured).toBeGreaterThanOrEqual(90_000);
+    expect(evalBreach.body.history).toHaveLength(1);
+    expect(evalBreach.body.history[0].sloKey).toBe('judge_latency_p95');
+    expect(evalBreach.body.history[0].state).toBe('FIRING');
+
+    const promDuringBreach = await request(app.getHttpServer())
+      .get('/admin/metrics')
+      .set('Authorization', `Bearer ${observerToken}`)
+      .expect(200);
+    expect(promDuringBreach.text).toContain(
+      'leetkob_grading_end_to_end_recent_p95_ms{window="900s"} 90000',
+    );
+
+    // 3. Age the recent submission past the 15m rolling window -> judge_latency_p95 auto-resolves!
+    recentSub!.submittedAt = new Date(nowMs - 22 * 60_000).toISOString();
+    recentSub!.judgedAt = new Date(nowMs - 20 * 60_000).toISOString();
+
+    const evalResolved = await request(app.getHttpServer())
+      .post('/admin/alerts/evaluate')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    const judgeSloResolved = (
+      evalResolved.body.slos as Array<{ key: string; status: string }>
+    ).find((s) => s.key === 'judge_latency_p95');
+    expect(judgeSloResolved?.status).toBe('OK');
+    expect(evalResolved.body.history).toHaveLength(2);
+    expect(evalResolved.body.history[0].sloKey).toBe('judge_latency_p95');
+    expect(evalResolved.body.history[0].state).toBe('RESOLVED');
+  });
+
+  it('triggers and auto-resolves the 5th SLO unsure_rate on COST_CAP_EXCEEDED spikes with matching log timestamps (Post-mortem Follow-up #6)', async () => {
+    process.env.SLO_WINDOW_SEC = '900';
+    process.env.SLO_UNSURE_MAX_PCT = '20';
+    process.env.SLO_UNSURE_MIN_FINDINGS = '10';
+
+    const adminToken = await login('admin', 'admin123');
+    const observerToken = await login('observer', 'observer123');
+    const studentToken = await login('student1', 'student123');
+
+    const subRes = await request(app.getHttpServer())
+      .post(`/labs/${LAB_ID}/submissions`)
+      .set('Authorization', `Bearer ${studentToken}`)
+      .set('Content-Type', 'application/json')
+      .set('Idempotency-Key', randomUUID())
+      .send({ code: '#include <iostream>\nint main(){ std::cout << 1; return 0; }\n' })
+      .expect(201);
+    const submissionId = (subRes.body.id ?? subRes.body.submissionId) as string;
+
+    const nowIso = new Date().toISOString();
+    await submissionStore.recordJudgeResultAsync({
+      submissionId,
+      overallVerdict: 'AC',
+      compileOutput: null,
+      testResults: [{ ordinal: 1, verdict: 'AC', timeMs: 10, memoryKb: 2048 }],
+      maxTimeMs: 10,
+      maxMemoryKb: 2048,
+      judgedAt: nowIso,
+    });
+
+    const makeFinding = (
+      idx: number,
+      verdict: 'pass' | 'unsure',
+      unsureReason: 'COST_CAP_EXCEEDED' | null = null,
+    ) => ({
+      constraintCode: `C${idx}`,
+      source: 'LLM' as const,
+      verdict,
+      unsureReason,
+      evidence: [],
+      reason: unsureReason ? 'Lab cap reached.' : 'Looks good.',
+    });
+
+    // 1. Only 5 findings (< minFindings=10) -> even at 100% unsure, unsure_rate stays OK (no false alarm)
+    await submissionStore.recordCheckerResultAsync({
+      submissionId,
+      labId: LAB_ID,
+      model: null,
+      promptVersion: null,
+      checkedAt: nowIso,
+      findings: Array.from({ length: 5 }, (_, i) =>
+        makeFinding(i + 1, 'unsure', 'COST_CAP_EXCEEDED'),
+      ),
+      callLogs: [],
+    });
+
+    const evalSmall = await request(app.getHttpServer())
+      .post('/admin/alerts/evaluate')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(evalSmall.body.slos).toHaveLength(5);
+    const unsureSmall = (evalSmall.body.slos as Array<{ key: string; status: string }>).find(
+      (s) => s.key === 'unsure_rate',
+    );
+    expect(unsureSmall?.status).toBe('OK');
+
+    // 2. 10 findings with 5 COST_CAP_EXCEEDED (50% >= 20%) -> fires unsure_rate SLO!
+    await submissionStore.recordCheckerResultAsync({
+      submissionId,
+      labId: LAB_ID,
+      model: null,
+      promptVersion: null,
+      checkedAt: nowIso,
+      findings: [
+        ...Array.from({ length: 5 }, (_, i) => makeFinding(i + 1, 'unsure', 'COST_CAP_EXCEEDED')),
+        ...Array.from({ length: 5 }, (_, i) => makeFinding(i + 6, 'pass', null)),
+      ],
+      callLogs: [],
+    });
+
+    const evalFire = await request(app.getHttpServer())
+      .post('/admin/alerts/evaluate')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    const unsureFire = (
+      evalFire.body.slos as Array<{
+        key: string;
+        status: string;
+        measured: number;
+        summary: string;
+      }>
+    ).find((s) => s.key === 'unsure_rate');
+    expect(unsureFire?.status).toBe('BREACHING');
+    expect(unsureFire?.measured).toBe(50);
+    expect(unsureFire?.summary).toContain('5 COST_CAP_EXCEEDED');
+    expect(evalFire.body.history).toHaveLength(1);
+    expect(evalFire.body.history[0].sloKey).toBe('unsure_rate');
+    expect(evalFire.body.history[0].state).toBe('FIRING');
+
+    const fireTs = evalFire.body.history[0].triggeredAt as string;
+    const logsRes = await request(app.getHttpServer())
+      .get('/admin/logs?limit=50')
+      .set('Authorization', `Bearer ${observerToken}`)
+      .expect(200);
+    const matchLog = (logsRes.body.items as Array<{ event: string; ts: string }>).find(
+      (item) => item.event === 'slo_alert_firing' && item.ts === fireTs,
+    );
+    expect(matchLog).toBeDefined();
+
+    const promRes = await request(app.getHttpServer())
+      .get('/admin/metrics')
+      .set('Authorization', `Bearer ${observerToken}`)
+      .expect(200);
+    expect(promRes.text).toContain('leetkob_checker_recent_unsure_rate_pct{window="900s"} 50');
+    expect(promRes.text).toContain(
+      'leetkob_checker_recent_cost_cap_exceeded_total{window="900s"} 5',
+    );
+
+    // 3. Recovery: 30 findings with 5 unsure (16.67% < 20%) -> resolves unsure_rate SLO!
+    await submissionStore.recordCheckerResultAsync({
+      submissionId,
+      labId: LAB_ID,
+      model: 'claude-haiku-4-5-20251001',
+      promptVersion: 'v1',
+      checkedAt: new Date().toISOString(),
+      findings: [
+        ...Array.from({ length: 5 }, (_, i) => makeFinding(i + 1, 'unsure', 'COST_CAP_EXCEEDED')),
+        ...Array.from({ length: 25 }, (_, i) => makeFinding(i + 6, 'pass', null)),
+      ],
+      callLogs: [],
+    });
+
+    const evalRecover = await request(app.getHttpServer())
+      .post('/admin/alerts/evaluate')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    const unsureRecover = (evalRecover.body.slos as Array<{ key: string; status: string }>).find(
+      (s) => s.key === 'unsure_rate',
+    );
+    expect(unsureRecover?.status).toBe('OK');
+    expect(evalRecover.body.history).toHaveLength(2);
+    expect(evalRecover.body.history[0].sloKey).toBe('unsure_rate');
+    expect(evalRecover.body.history[0].state).toBe('RESOLVED');
   });
 });

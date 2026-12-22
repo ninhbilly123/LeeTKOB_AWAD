@@ -1382,6 +1382,7 @@ Team Members:
   - All 4 canonical offline quality gates passed after final code edits: `npm run lint` (0 errors/warnings across Gateway, Web, Judge, Checker Ruff), `npm run format:check` (Prettier + Ruff Format clean across 23 Checker files), `npm run typecheck` (3 TS workspaces + Checker `mypy --strict` 23 files clean), `npm run test` (**319/319 passed**: Gateway Jest 29 suites / 162 tests, Web Vitest 14 files / 49 tests, Judge Jest 9 suites / 34 tests, Checker Pytest 74 tests).
   - `MODEL_OFF=1 python3 -m pytest checker -q`: `74 passed`.
   - Live `K2` VPS 80-submission load run (`load/RESULT.md`) and `D6` post-mortem follow-up verification remain pending `D5`/`D6` completion on the public deployment.
+
 ## 2026-12-16 — Implement PA#5 Task D4: Full Observability Dashboard (HTTP & `% unsure`), Read-Only `OBSERVER` Role, Log/Trace APIs & SLO Alert Engine (Nguyễn Nhật Duy)
 
 - **Tool**: Antigravity (Implementing PA#5 Task `D4` on branch `feat/pa5-observability-dashboard-slo-alerts` with offline verification across all 4 workspaces).
@@ -1429,7 +1430,6 @@ Team Members:
 - **Validation**:
   - Focused load-runner suite (`node --test load/load-test.spec.mjs`): `4/4` passed offline.
   - Ran all 4 canonical offline root quality gates on top of merged `origin/main` (`6a71d33`): `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run test` (**321/321 passed**: Gateway Jest 30 suites / 167 tests, Web Vitest 15 files / 52 tests, Judge Jest 9 suites / 34 tests, Checker Pytest 64 tests, Load Runner `node:test` 4 tests). Live VPS Round 1 & Round 2 runs with Docker sandbox ON remain pending VPS deploy.
-
 
 ---
 
@@ -1489,11 +1489,35 @@ Team Members:
   - Audited both live walkthrough submissions (`sub_e3f39ef9-5ca5-4fc6-ad32-1d386a1a3cd6`, `sub_8142381a-3293-473d-b469-5fdfc209aeff`) as `marking_observer`: `3/3` services (`gateway`, `judge-worker`, `checker`) present in Log Explorer, `7/7` spans in Trace Waterfall (including `claude-haiku-4-5-20251001` tokens/USD cost/provider IDs), `5` persisted SLO alerts (`3` `FIRING`, `2` `RESOLVED`), and `0` privacy/secret leaks (`privacyLeaks: []`).
   - Documented production model (`claude-haiku-4-5-20251001` via `api.mwapi.dev`), measured cost of one 80-submission lab read directly from `model_call_logs` / Dashboard (**`$0.744919`**, `565,124` input / `35,959` output tokens across `80/80 OK` calls), and Khoa's live `DEPLOY_MODE=tunnel ./deploy/rollback.sh` rehearsal (`02:46:59Z → 02:35:26Z` in `11.8s` → redeployed `02:53:38Z`) in `PA5.md` and `SELF_ASSESSMENT_REPORT.md` (`96 / 100`).
 - **Changed**:
-  - During the PR #77 audit, caught a leftover sentence in `docs/postmortem/2026-12-21-queue-saturation-and-llm-cap.md` §1 Summary (*"with Round 2 live verification pending VPS redeploy"*) that contradicted §§6–7's completed Round 2 numbers; updated §1 Summary to match the verified Round 2 metrics.
+  - During the PR #77 audit, caught a leftover sentence in `docs/postmortem/2026-12-21-queue-saturation-and-llm-cap.md` §1 Summary (_"with Round 2 live verification pending VPS redeploy"_) that contradicted §§6–7's completed Round 2 numbers; updated §1 Summary to match the verified Round 2 metrics.
   - Caught that our initial walkthrough wrapper parsed `subsBody.items` instead of `subsBody.submissions` when fetching `submissionId`s from `GET /labs/:labId/submissions`, resulting in an empty `[]` trace-audit loop on the first pass; fixed the parser and re-ran the full `OBSERVER` zero-leak log & 7-span trace audit on both live submissions.
   - Corrected `PA5.md` deployment commands from default Caddy (`./deploy/deploy.sh`) to `DEPLOY_MODE=tunnel ./deploy/deploy.sh` and `DEPLOY_MODE=tunnel ./deploy/rollback.sh` after inspecting Khoa's real VPS rollback log, and normalized the Google Drive walkthrough URL (stripping `/u/0/`) so incognito graders open the shared folder without account-index redirects.
 - **Rejected**:
-  - Rejected claiming `100 / 100` in `SELF_ASSESSMENT_REPORT.md`; calibrated honestly to `96 / 100` with explicit *What we did not manage* entries for unset `ALERT_WEBHOOK_URL`, post-drain vs mid-burst Round 1 screenshot, and `Planned` status of detection-improvement follow-ups `#4`–`#6`.
+  - Rejected claiming `100 / 100` in `SELF_ASSESSMENT_REPORT.md`; calibrated honestly to `96 / 100` with explicit _What we did not manage_ entries for unset `ALERT_WEBHOOK_URL`, post-drain vs mid-burst Round 1 screenshot, and `Planned` status of detection-improvement follow-ups `#4`–`#6`.
   - Rejected committing `ACCESS.md` or printing raw marking passwords into git history or logs.
 - **Validation**:
   - Verified live `6/6` marking logins, `OBSERVER` read-only `403` isolation, `6/6` walkthrough E2E steps (`28s`), `3`-service logs + `7`-span traces + `0` privacy leaks, all relative Markdown links across `PA5.md` and `SELF_ASSESSMENT_REPORT.md`, and clean `git ls-files ACCESS.md` (empty).
+
+---
+
+## 2026-12-22 — Implement Post-Mortem Detection & Concurrency Follow-Ups #5 & #6 (`fix/pa5-slo-detection-followup`, Phạm An Ninh)
+
+- **Tool**: Antigravity (Implementing rolling-window SLO evaluation, 5th SLO `unsure_rate`, per-lab in-flight LLM call reservation in `judge-worker`, automated regression tests, and syncing PA#5 docs on `fix/pa5-slo-detection-followup`).
+- **Asked for**: Close Post-Mortem Follow-ups #5 and #6 so PA#5 Criterion 5 has implemented detection-improving follow-ups with regression tests and Criterion 3's `judge_latency_p95` SLO auto-resolves after load bursts, with zero DB migrations and `$0.00` CI LLM cost.
+- **Kept**:
+  - **Follow-up #6 (Rolling `15m` `judge_latency_p95` + 5th SLO `unsure_rate`):**
+    - Added additive `recentWindow` (`RecentObservabilityWindow`) to `AdminObservabilitySnapshot` (`gateway/src/observability/observability.types.ts`, `web/src/types/observability.ts`, `web/src/api/mock-client.ts`, `docs/contract/observability.md`) computed via `FILTER (WHERE ... >= NOW() - ($1::int * INTERVAL '1 second'))` in `gateway/src/persistence/postgres.store.ts` (reusing existing `submissions.judged_at` and `constraint_findings.created_at` with `0` migrations) and matched in-memory in `gateway/src/submissions/submissions.store.ts`.
+    - Updated `gateway/src/observability/slo-alert.service.ts` to evaluate `judge_latency_p95` over `SLO_WINDOW_SEC` (default `900s` = `15m`) so historical bursts auto-resolve, added 5th SLO `unsure_rate` (`SLO_UNSURE_MAX_PCT=20.0`, `SLO_UNSURE_MIN_FINDINGS=10`, reporting `COST_CAP_EXCEEDED` counts), exposed additive Prometheus gauges (`leetkob_grading_end_to_end_recent_p95_ms`, `leetkob_checker_recent_unsure_rate_pct`, `leetkob_checker_recent_cost_cap_exceeded_total`), and documented env vars in `docker-compose.yml`, `.env.example`, and `deploy/.env.prod.example`.
+    - Added 2 contract regression tests in `gateway/test/observability-d4.contract.spec.ts` proving historical slow submissions do not breach `judge_latency_p95`, recent bursts fire & auto-resolve, and `unsure_rate` fires on `COST_CAP_EXCEEDED` spikes with exact matching structured log timestamps and auto-resolves on recovery.
+  - **Follow-up #5 (Anti-TOCTOU Per-Lab LLM Call Reservation):**
+    - Added serialized per-lab budget lock (`withLabBudgetLock`) and `inFlightLlmCallsByLab` reservation in `judge/src/queue/worker.ts` (matching `checker/src/hard_rules.py` ban-list detection so hard-rule-only jobs reserve `0` slots).
+    - Added 2 concurrency regression tests in `judge/test/cost-cap-and-trace.spec.ts` (`concurrency=4`, `maxLlmCallsPerLab=2`, `6` concurrent `CHECK` jobs → strictly `2` LLM calls and `4` `COST_CAP_EXCEEDED`, `0` overshoot; plus hard-rule-only non-blocking test).
+  - Synced `docs/postmortem/2026-12-21-queue-saturation-and-llm-cap.md` (Follow-ups `#5` & `#6` → `Done`, Gaps 2 & 3 closed), `PA5.md` (5-SLO table), and `SELF_ASSESSMENT_REPORT.md` (`98 / 100`).
+- **Changed**:
+  - During code review of `judge/src/queue/worker.ts`, caught a subtle microtask handoff race where releasing `inFlightLlmCallsByLab` outside `withLabBudgetLock` after `recordCheckerResult()` could transiently double-count an in-flight call right as a sibling slot checked the cap; wrapped `recordCheckerResult()` and `releaseLabLlmReservation()` together under `withLabBudgetLock` for atomic reservation handoff while keeping slow `checkerClient.check()` calls 100% parallel across all 4 slots.
+  - Updated the 2 new Prometheus substring assertions in `gateway/test/observability-d4.contract.spec.ts` to match the `{window="900s"}` label emitted by `formatPrometheusMetrics()`.
+- **Rejected**:
+  - Rejected mutating the existing `grading` or `unsure` top-level response fields (which would break existing API consumers and the strict `.toEqual` contract assertion in `gateway/test/observability-d4.contract.spec.ts`); used an additive `recentWindow` field instead.
+  - Rejected adding a new database migration when `submissions.judged_at` and `constraint_findings.created_at` already exist in migration `0001`.
+- **Validation**:
+  - Ran all 4 canonical offline quality gates (`npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run test`) with `$0.00` LLM cost: **100% PASSED** (**335/335 tests**: Gateway Jest `30` suites / `169` tests, Web Vitest `15` files / `52` tests, Judge Jest `9` suites / `36` tests, Checker Pytest `74` tests, Load Runner `node:test` `4` tests).

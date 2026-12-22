@@ -15,6 +15,7 @@ import {
   buildUnsureMetrics,
   computeLabCapStatus,
   resolveLlmBudgetLimits,
+  resolveSloWindowSec,
 } from '../observability/observability.types';
 import { getHttpMetricsSnapshot } from '../observability/http-metrics.tracker';
 import {
@@ -3379,6 +3380,7 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
   async getObservabilitySnapshot(): Promise<AdminObservabilitySnapshot> {
     const pool = this.requirePool();
     const budget = resolveLlmBudgetLimits();
+    const sloWindowSec = resolveSloWindowSec();
 
     const [queueRes, gradingRes, llmRes, labUsageRes, taReviewRes] = await Promise.all([
       pool.query<{
@@ -3416,6 +3418,8 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
         e2e_avg_ms: string | number | null;
         e2e_p50_ms: string | number | null;
         e2e_p95_ms: string | number | null;
+        recent_judged_count: string | number;
+        recent_e2e_p95_ms: string | number | null;
         sandbox_avg_ms: string | number | null;
         sandbox_p95_ms: string | number | null;
       }>(
@@ -3436,10 +3440,21 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
            PERCENTILE_CONT(0.95) WITHIN GROUP (
              ORDER BY GREATEST(0, EXTRACT(EPOCH FROM (judged_at - submitted_at)) * 1000)
            ) FILTER (WHERE judged_at IS NOT NULL)::double precision AS e2e_p95_ms,
+           COUNT(*) FILTER (
+             WHERE judged_at IS NOT NULL
+               AND judged_at >= NOW() - ($1::int * INTERVAL '1 second')
+           )::int AS recent_judged_count,
+           PERCENTILE_CONT(0.95) WITHIN GROUP (
+             ORDER BY GREATEST(0, EXTRACT(EPOCH FROM (judged_at - submitted_at)) * 1000)
+           ) FILTER (
+             WHERE judged_at IS NOT NULL
+               AND judged_at >= NOW() - ($1::int * INTERVAL '1 second')
+           )::double precision AS recent_e2e_p95_ms,
            AVG(max_time_ms) FILTER (WHERE max_time_ms IS NOT NULL)::double precision AS sandbox_avg_ms,
            PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY max_time_ms)
              FILTER (WHERE max_time_ms IS NOT NULL)::double precision AS sandbox_p95_ms
          FROM submissions`,
+        [sloWindowSec],
       ),
       pool.query<{
         total_calls: string | number;
@@ -3507,6 +3522,9 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
         unsure_cost_cap: string | number;
         unsure_model_off: string | number;
         unsure_provider: string | number;
+        recent_findings_count: string | number;
+        recent_unsure_count: string | number;
+        recent_unsure_cost_cap: string | number;
       }>(
         `SELECT
            COUNT(*) FILTER (WHERE source = 'LLM' AND verdict = 'violation' AND ta_decision IS NOT NULL)::int AS llm_violation_reviewed,
@@ -3521,8 +3539,21 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
            COUNT(*) FILTER (WHERE verdict = 'unsure' AND unsure_reason = 'TIMEOUT')::int AS unsure_timeout,
            COUNT(*) FILTER (WHERE verdict = 'unsure' AND unsure_reason = 'COST_CAP_EXCEEDED')::int AS unsure_cost_cap,
            COUNT(*) FILTER (WHERE verdict = 'unsure' AND unsure_reason = 'MODEL_OFF')::int AS unsure_model_off,
-           COUNT(*) FILTER (WHERE verdict = 'unsure' AND unsure_reason = 'PROVIDER_ERROR')::int AS unsure_provider
+           COUNT(*) FILTER (WHERE verdict = 'unsure' AND unsure_reason = 'PROVIDER_ERROR')::int AS unsure_provider,
+           COUNT(*) FILTER (
+             WHERE created_at >= NOW() - ($1::int * INTERVAL '1 second')
+           )::int AS recent_findings_count,
+           COUNT(*) FILTER (
+             WHERE verdict = 'unsure'
+               AND created_at >= NOW() - ($1::int * INTERVAL '1 second')
+           )::int AS recent_unsure_count,
+           COUNT(*) FILTER (
+             WHERE verdict = 'unsure'
+               AND unsure_reason = 'COST_CAP_EXCEEDED'
+               AND created_at >= NOW() - ($1::int * INTERVAL '1 second')
+           )::int AS recent_unsure_cost_cap
          FROM constraint_findings`,
+        [sloWindowSec],
       ),
     ]);
 
@@ -3657,6 +3688,22 @@ export class PostgresPersistence implements OnModuleInit, OnModuleDestroy {
           PROVIDER_ERROR: Number(t?.unsure_provider ?? 0),
         },
       }),
+      recentWindow: (() => {
+        const recentFindingsCount = Number(t?.recent_findings_count ?? 0);
+        const recentUnsureCount = Number(t?.recent_unsure_count ?? 0);
+        return {
+          windowSec: sloWindowSec,
+          judgedCount: Number(g?.recent_judged_count ?? 0),
+          endToEndP95Ms: roundOrNull(g?.recent_e2e_p95_ms),
+          findingsCount: recentFindingsCount,
+          unsureCount: recentUnsureCount,
+          unsureRatePct:
+            recentFindingsCount > 0
+              ? Number(((recentUnsureCount / recentFindingsCount) * 100).toFixed(2))
+              : 0,
+          costCapExceededCount: Number(t?.recent_unsure_cost_cap ?? 0),
+        };
+      })(),
     };
   }
 

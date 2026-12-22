@@ -7,7 +7,7 @@
   - Nguyễn Nhật Duy (`23120244`) — Version/Rollback Tooling, Appeals & SSE Walkthrough, Unified Logs/Traces, Observability Dashboard & SLO Alerts, 80-Submission Load Runner & Incident Post-Mortem (`D1`–`D6`)
   - Huỳnh Đăng Khoa (`23120285`) — Checker Structured Logs/Trace Spans/Redaction, 80-Way Concurrency Hardening, Production VPS Deployment, Rollback Rehearsal & Grading Seed (`K1`–`K2`)
   - Phạm An Ninh (`23120314`) — Marking Access Verification, Live 6-Step & Zero-Leak Observability Audit, Walkthrough Recording, Submission Handover (`PA5.md`, `AI-LOG.md`, `SELF_ASSESSMENT_REPORT.md`) & Packaging (`N1`–`N2`)
-- **Self-assessment:** [SELF_ASSESSMENT_REPORT.md](SELF_ASSESSMENT_REPORT.md) (**`96 / 100`** claimed)
+- **Self-assessment:** [SELF_ASSESSMENT_REPORT.md](SELF_ASSESSMENT_REPORT.md) (**`98 / 100`** claimed)
 - **AI log:** [AI-LOG.md](AI-LOG.md)
 - **Dedicated marking credentials:** Included in `ACCESS.md` **inside the submission ZIP** (listed in [`.gitignore`](.gitignore) and never committed to Git; verified `git ls-files ACCESS.md` is empty).
 
@@ -95,7 +95,7 @@ Sign in with the dedicated read-only **`marking_observer`** account in `ACCESS.m
   - **Dashboard KPIs (`GET /api/admin/observability`):** Sliding-window HTTP request rate & 4xx/5xx error rates (`1m`/`5m`/`15m`/`total`), queue depth & oldest pending job age, judge latency (`avg`/`p50`/`p95` + sandbox `avg`/`p95`), model calls (count, latency `avg`/`p50`/`p95`, errors & timeouts), `% unsure` share with 7-code breakdown, and token spend vs per-lab (`$2.00`) & global (`$100.00`) caps.
   - **Structured Log Explorer (`GET /api/admin/logs?submissionId=<id>`):** Search across all 3 services (`gateway`, `judge-worker`, `checker`) by a single `submissionId` or `traceId` with structured fields (`ts`, `level`, `service`, `traceId`, `requestId`, `submissionId`, `event`, `durationMs`, `metadata`). Metadata-only: never exposes API keys, `sanitized_prompt`, `raw_response`, `sourceCode`, or student PII (`0` leaks verified live).
   - **Distributed Trace Waterfall (`GET /api/admin/traces/<submissionId>`):** Crosses the PostgreSQL queue into `judge-worker` and `checker` across 7 ordered spans (`http.submit` → `queue.wait_judge` → `judge.sandbox` → `queue.wait_check` → `checker.hard_rules` → `checker.llm_call` [model, input/output tokens, USD cost, provider request ID] → `store.verdict`).
-  - **SLO Status & Alert History (`GET /api/admin/alerts`):** Live `OK`/`BREACHING` status of all 4 SLOs plus persisted `FIRING`/`RESOLVED` transition history.
+  - **SLO Status & Alert History (`GET /api/admin/alerts`):** Live `OK`/`BREACHING` status of all 5 SLOs plus persisted `FIRING`/`RESOLVED` transition history.
 - **Prometheus Metrics Endpoint:** [`GET https://leetkob.mangament.io.vn/api/admin/metrics`](https://leetkob.mangament.io.vn/api/admin/metrics) (`text/plain; version=0.0.4`, Bearer token required).
 
 ---
@@ -104,12 +104,13 @@ Sign in with the dedicated read-only **`marking_observer`** account in `ACCESS.m
 
 Evaluated periodically every `30s` by [`gateway/src/observability/slo-alert.service.ts`](gateway/src/observability/slo-alert.service.ts), persisted to `slo_alert_events` (migration `0006`), logged as structured JSON in `observability_logs`, and dispatchable to a webhook via `ALERT_WEBHOOK_URL`:
 
-| SLO Key | Objective & Alert Condition | Threshold | Live Firing Proof (UTC / UTC+7) |
+| SLO Key | Objective & Alert Condition | Threshold | Live Firing / Verification Proof (UTC / UTC+7) |
 | --- | --- | --- | --- |
-| `judge_latency_p95` | **95% of judged submissions complete within `<= 60s`** (`endToEndP95Ms <= 60000 ms`) | `60,000 ms` | **`FIRING`** (`alt_f9c61e15-a00d-4362-a79b-8b7b02e03aa2`) at `2026-12-21T10:26:02.916Z` (`17:26:02 UTC+7`): measured `78,222 ms > 60,000 ms` (`queueDepth=80`) |
+| `judge_latency_p95` | **95% of judged submissions in the rolling `15m` window (`SLO_WINDOW_SEC=900`) complete within `<= 60s`** (`recentWindow.endToEndP95Ms <= 60000 ms`, auto-resolving once bursts age out) | `60,000 ms` | **`FIRING`** (`alt_f9c61e15-a00d-4362-a79b-8b7b02e03aa2`) at `2026-12-21T10:26:02.916Z` (`17:26:02 UTC+7`): measured `78,222 ms > 60,000 ms` (`queueDepth=80`); rolling `15m` auto-resolve added in Post-mortem Follow-up #6 (`gateway/test/observability-d4.contract.spec.ts`). |
 | `queue_oldest_pending_age` | **Oldest pending `JUDGE`/`CHECK` job waits `<= 45s`** | `45 s` | Round 1: **`FIRING`** (`alt_281ca8c1-b31c-4f7f-9eb8-01590a0ae5e8`, `58s`, `10:25:32.927Z`) → **`RESOLVED`** (`alt_3fa7e470-3c09-4984-9f75-6d1aa439d934`, `0s`, `10:28:32.921Z`, matching log `log_595b9cec-c2e8-4416-98a6-c3fd5fb30804`).<br>Round 2: **`FIRING`** (`alt_898bf952-fa78-4d75-80b6-74718bde7d8e`, `52s`, `12:02:52.246Z`) → **`RESOLVED`** (`alt_86ca5888-d57c-4aa8-8ce4-c41607c80b5b`, `0s`, `12:06:22.230Z`). |
 | `http_5xx_error_rate` | **5-minute Gateway HTTP `5xx` error rate `< 1%`** (min `10` requests) | `1.0%` | Remained `OK` (`0%` `5xx` across both 80-submission bursts & walkthrough). |
 | `llm_budget_spend` | **Cumulative LLM spend `< 80%`** of global `$100.00` cap | `80.0%` | Remained `OK` (`1.03%` / `$1.0277` of `$100.00`). |
+| `unsure_rate` | **Rolling `15m` share of constraint findings rated `unsure` `< 20%`** (min `10` findings, `SLO_UNSURE_MAX_PCT=20.0`, `SLO_UNSURE_MIN_FINDINGS=10`, tracking `COST_CAP_EXCEEDED` spikes) | `20.0%` | Added in Post-mortem Follow-up #6 (`gateway/src/observability/slo-alert.service.ts`) so premature cost-cap cutoffs (like Round 1's `54/80` `COST_CAP_EXCEEDED`) trigger `FIRING` / `RESOLVED` with matching structured logs and Prometheus gauges (`gateway/test/observability-d4.contract.spec.ts`). |
 
 ---
 
@@ -142,6 +143,6 @@ docker run --rm \
 ## 7. Incident Post-Mortem & Walkthrough Recording
 
 - **Incident Post-Mortem (all 7 sections, real Round 1 load-test incident):** [`docs/postmortem/2026-12-21-queue-saturation-and-llm-cap.md`](docs/postmortem/2026-12-21-queue-saturation-and-llm-cap.md)
-  - Covers the real queue saturation (`queueDepth=80`, `queue_oldest_pending_age` & `judge_latency_p95` SLO breaches), premature `MAX_LLM_CALLS_PER_LAB=25` degradation (`54/80 unsure`), and `26`-vs-`25` TOCTOU cap overshoot, with verbatim timeline IDs matching live `/admin/alerts` and `observability_logs`, 5-Why analysis, PR #76 fix verified in Round 2, and 6 owned follow-up items (`3` `Done`, `3` detection-improvement actions).
+  - Covers the real queue saturation (`queueDepth=80`, `queue_oldest_pending_age` & `judge_latency_p95` SLO breaches), premature `MAX_LLM_CALLS_PER_LAB=25` degradation (`54/80 unsure`), and `26`-vs-`25` TOCTOU cap overshoot, with verbatim timeline IDs matching live `/admin/alerts` and `observability_logs`, 5-Why analysis, PR #76 fix verified in Round 2, and 6 owned follow-up items (**`5` `Done`**, including **`2` detection & concurrency-correctness follow-ups `#5` and `#6`** with automated regression tests, and `1` `Planned`).
 - **Walkthrough Recording (`<= 10 min`, continuous screen recording on `https://leetkob.mangament.io.vn` recorded after tagging & deploying `pa5`):**
   - **Public Google Drive folder (Anyone with the link — Viewer):** [https://drive.google.com/drive/folders/1m_e5LRtb2HzhnMStqZdCeSrAet62Gglb](https://drive.google.com/drive/folders/1m_e5LRtb2HzhnMStqZdCeSrAet62Gglb)

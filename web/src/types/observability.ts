@@ -160,8 +160,22 @@ export interface SubmissionTraceView {
   spans: SubmissionTraceSpan[];
 }
 
+export interface RecentObservabilityWindow {
+  windowSec: number;
+  judgedCount: number;
+  endToEndP95Ms: number | null;
+  findingsCount: number;
+  unsureCount: number;
+  unsureRatePct: number;
+  costCapExceededCount: number;
+}
+
 export type SloKey =
-  'judge_latency_p95' | 'queue_oldest_pending_age' | 'http_5xx_error_rate' | 'llm_budget_spend';
+  | 'judge_latency_p95'
+  | 'queue_oldest_pending_age'
+  | 'http_5xx_error_rate'
+  | 'llm_budget_spend'
+  | 'unsure_rate';
 
 export type SloLiveStatus = 'OK' | 'BREACHING';
 export type SloAlertState = 'FIRING' | 'RESOLVED';
@@ -207,4 +221,5 @@ export interface AdminObservabilitySnapshot {
   taReview: TaReviewMetrics;
   http?: HttpMetrics;
   unsure?: UnsureMetrics;
+  recentWindow?: RecentObservabilityWindow;
 }
