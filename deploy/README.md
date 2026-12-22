@@ -1,21 +1,21 @@
-# LeeTKOB Public Deployment Guide (PA#4 Task N2 — Handover for Khoa)
+# LeeTKOB Public Deployment, Rollback & Grading Account Guide (PA#4 / PA#5)
 
-Hướng dẫn triển khai toàn bộ hệ thống **LeeTKOB** (`postgres`, `gateway-migrate`, `gateway-seed`, `gateway`, `web`, `checker`, `docker-proxy`, `judge-worker`, `leetkob-cpp-sandbox:pa3` + TLS reverse proxy) ra URL công khai HTTPS để phục vụ chấm **PA#4 Tiêu chí 3 & 4** và nhóm **Red-Team**.
+Hướng dẫn triển khai, kiểm chứng phiên bản, rollback một lệnh và khởi tạo tài khoản chấm điểm tách biệt cho toàn bộ hệ thống **LeeTKOB** (`postgres`, `gateway-migrate`, `gateway-seed`, `gateway`, `web`, `checker`, `docker-proxy`, `judge-worker`, `leetkob-cpp-sandbox:pa3` + Caddy TLS reverse proxy).
 
 ---
 
 ## 1. Yêu cầu máy chủ (VPS / Cloud VM)
 
-- **Hệ điều hành:** Ubuntu 22.04 LTS hoặc Ubuntu 24.04 LTS (x86_64 / ARM64 đều build được từ source).
-- **Cấu hình tối thiểu:** `2 vCPU`, `2 GB RAM` (khuyến nghị `4 GB RAM` để chạy đồng thời build + sandbox C++17), `>= 20 GB` ổ đĩa trống.
-- **Phần mềm:** Docker Engine >= 24 + Docker Compose plugin (`docker compose version`), `git`, `curl`, Node.js 22 (tùy chọn nếu muốn chạy script E2E ngay trên server).
+- **Hệ điều hành:** Ubuntu 22.04 LTS hoặc Ubuntu 24.04 LTS (`x86_64` / `ARM64`).
+- **Cấu hình tối thiểu:** `2 vCPU`, `2 GB RAM` (khuyến nghị `4 GB RAM` để chịu tải 80 bài nộp đồng thời + sandbox C++17), `>= 20 GB` ổ đĩa trống.
+- **Phần mềm:** Docker Engine >= 24 + Docker Compose plugin (`docker compose version`), `git`, `curl`, Node.js 22 (tùy chọn).
 - **Kiểm tra cgroup memory+swap trên Linux VM:**
   ```bash
   docker info 2>&1 | grep -i "swap" || echo "OK: no swap-limit warning"
   ```
-  *(Nếu thấy cảnh báo `WARNING: No swap limit support`, bật `cgroup_enable=memory swapaccount=1` trong GRUB rồi reboot để sandbox C++17 ép `--memory-swap` đúng chuẩn PA#3/PA#4.)*
+  *(Nếu thấy cảnh báo `WARNING: No swap limit support`, bật `cgroup_enable=memory swapaccount=1` trong GRUB rồi reboot để sandbox C++17 ép `--memory-swap` đúng Brief §5.)*
 
-### Mở tường lửa (UFW + Security Group / Cloud Firewall)
+### Mở tường lửa (UFW + Cloud Security Group)
 
 Chỉ mở đúng 3 cổng (`22`, `80`, `443`). **Tuyệt đối không mở** `3000`, `5432`, `8000`, `8080`, `2375` ra ngoài:
 
@@ -29,153 +29,114 @@ sudo ufw status
 
 ---
 
-## 2. Chọn cách cấp URL HTTPS công khai
+## 2. Cấu hình môi trường (Nơi lưu cấu hình cho từng môi trường)
 
-### Phương án A (Khuyến nghị) — VPS có IP công khai + Caddy HTTPS tự động
+| Môi trường | Vị trí cấu hình | Ghi chú bảo mật |
+| --- | --- | --- |
+| **Local dev** | `.env` ở gốc repo (copy từ [`.env.example`](../.env.example), nằm trong `.gitignore`) | Không commit `.env`; các biến `APP_COMMIT_SHA`/`VITE_APP_COMMIT_SHA` mặc định `'dev'` |
+| **GitHub Actions CI** | Repository Secrets (`ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`) + biến trong `.github/workflows/ci.yml` | PR từ fork không nhận secrets; 4 quality gates chạy 100% offline |
+| **Production VPS** | `.env` (`chmod 600`) ở gốc repo trên VPS (copy từ [`deploy/.env.prod.example`](.env.prod.example)) | Chỉ container `checker` nhận LLM API key; `deploy/backups/` và `ACCESS.md` nằm trong `.gitignore` |
 
-- **Nếu đã có tên miền riêng** (ví dụ `leetkob.example.com`): trỏ bản ghi DNS `A` về IP công khai của VM.
-- **Nếu CHƯA có tên miền riêng (miễn phí 100%):** dùng wildcard DNS **`sslip.io`**. Ví dụ IP VM là `203.0.113.10` → đặt:
-  - `PUBLIC_DOMAIN=leetkob.203-0-113-10.sslip.io`
-  - `CORS_ORIGINS=https://leetkob.203-0-113-10.sslip.io`
-  Caddy (`caddy:2.8.4-alpine` trong [`docker-compose.prod.yml`](../docker-compose.prod.yml)) sẽ tự xin chứng chỉ **Let's Encrypt HTTPS thật** trong ~5–10 giây và tự gia hạn.
+### Phương án HTTPS công khai
 
-### Phương án B — Không mở được port 80/443 (Cloudflare Named Tunnel)
-
-Nếu máy chạy sau NAT hoặc không có port 80/443 công khai:
-1. Chạy `./deploy/deploy.sh` với `DEPLOY_MODE=tunnel` (không chạy Caddy; `web` chỉ lắng nghe `127.0.0.1:8080`).
-2. Cài `cloudflared` và tạo **Named Tunnel** cố định trỏ `https://<subdomain-cua-ban>` → `http://127.0.0.1:8080` *(tránh Quick Tunnel `trycloudflare.com` vì đổi URL mỗi lần restart)*.
+- **Phương án A (Khuyến nghị — Caddy Let's Encrypt tự động):** Trỏ DNS `A` (hoặc dùng `sslip.io`) vào IP VM, đặt `PUBLIC_DOMAIN` và `CORS_ORIGINS=https://<PUBLIC_DOMAIN>` trong `.env`, chạy `./deploy/deploy.sh`.
+- **Phương án B (Sau NAT — Cloudflare Named Tunnel):** Chạy `DEPLOY_MODE=tunnel ./deploy/deploy.sh` (`web` chỉ bind `127.0.0.1:8080`) và trỏ Named Tunnel về `http://127.0.0.1:8080`.
 
 ---
 
-## 3. Các bước Deploy (Copy-Paste chạy trên VM)
+## 3. Triển khai một lệnh (`deploy/deploy.sh`)
 
 ```bash
-# 1. Clone repo (hoặc git pull mới nhất trên main)
+# 1. Clone hoặc kéo bản mới nhất / tag pa5
 git clone https://github.com/ninhbilly123/LeeTKOB_AWAD.git
 cd LeeTKOB_AWAD
 git checkout main && git pull --ff-only origin main
 
-# 2. Tạo file .env từ mẫu production (file .env đã nằm trong .gitignore — không bao giờ commit)
+# 2. Tạo file .env từ mẫu production
 cp deploy/.env.prod.example .env
 chmod 600 .env
-
-# Sinh sẵn JWT_SECRET (48 bytes) và DATABASE_PASSWORD (24 bytes)
 echo "JWT_SECRET suggestion:        $(openssl rand -hex 48)"
 echo "DATABASE_PASSWORD suggestion: $(openssl rand -hex 24)"
-```
+# Mở .env điền PUBLIC_DOMAIN, CORS_ORIGINS, JWT_SECRET, DATABASE_PASSWORD, ANTHROPIC_API_KEY, ...
 
-Mở `.env` (`nano .env`) và điền đủ các giá trị khuyến nghị:
-
-```env
-# Thay bằng domain thật hoặc leetkob.<ip-voi-dau-gach>.sslip.io
-PUBLIC_DOMAIN=leetkob.203-0-113-10.sslip.io
-CORS_ORIGINS=https://leetkob.203-0-113-10.sslip.io
-
-NODE_ENV=production
-PORT=3000
-JWT_SECRET=<dan-chuoi-96-ky-tu-hex-tu-openssl>
-PERSISTENCE_MODE=postgres
-ALLOW_DEMO_SEED=true
-
-DATABASE_USER=leetkob
-DATABASE_PASSWORD=<dan-chuoi-48-ky-tu-hex-tu-openssl>
-DATABASE_NAME=leetkob
-DATABASE_PORT=5432
-DB_POOL_MAX=15
-
-# CHỈ container checker nhận LLM API key (judge-worker tự từ chối khởi động nếu thấy biến này)
-LLM_PROVIDER=anthropic
-ANTHROPIC_API_KEY=<dan-api-key-claude-cua-ban>
-ANTHROPIC_BASE_URL=https://api.mwapi.dev
-ANTHROPIC_MODEL=claude-haiku-4-5-20251001
-MODEL_OFF=0
-CHECKER_PORT=8000
-CHECKER_MIN_INTERVAL_MS=300
-
-SANDBOX_MODE=docker
-SANDBOX_IMAGE=leetkob-cpp-sandbox:pa3
-DOCKER_HOST=tcp://docker-proxy:2375
-CHECKER_URL=http://checker:8000
-CHECKER_TIMEOUT_MS=45000
-WORKER_POLL_INTERVAL_MS=1000
-WORKER_CONCURRENCY=2
-STALE_JOB_AFTER_SEC=120
-# Giới hạn 25 LLM calls/lab: bảo vệ quota Free tier và cho phép Red-Team test cost cap
-MAX_LLM_CALLS_PER_LAB=25
-
-WEB_PORT=8080
-VITE_API_MODE=http
-VITE_API_BASE_URL=/api
-VITE_SHOW_DEMO_ACCOUNTS=true
-```
-
-Sau khi lưu `.env`, chạy đúng **1 lệnh** để build `leetkob-cpp-sandbox:pa3` + toàn bộ stack production:
-
-```bash
-chmod +x deploy/deploy.sh
-
-# Phương án A (VPS có port 80/443 — Caddy HTTPS tự động):
+# 3. Triển khai bằng 1 lệnh
+chmod +x deploy/deploy.sh deploy/rollback.sh
 ./deploy/deploy.sh
-
-# HOẶC Phương án B (dùng cloudflared tunnel tới 127.0.0.1:8080):
-DEPLOY_MODE=tunnel ./deploy/deploy.sh
+# (Hoặc DEPLOY_MODE=tunnel ./deploy/deploy.sh nếu dùng cloudflared)
 ```
 
-> **Lưu ý quan trọng:** Không bỏ qua bước `docker compose --profile build-only build cpp-sandbox` (đã tích hợp sẵn trong `deploy/deploy.sh`), vì `cpp-sandbox` dùng profile `build-only` nên `docker compose up` thông thường sẽ không tự build image `leetkob-cpp-sandbox:pa3`.
+`deploy/deploy.sh` tự động thực hiện đủ 6 bước:
+1. Tự lấy `APP_COMMIT_SHA="$(git rev-parse --short=12 HEAD)"` và `APP_BUILD_TIME` (UTC) để nhúng vào cả image `gateway` (`GET /api/version`, `GET /api/health`) và bundle `web` (Footer `Build: <short-sha>`).
+2. Gắn tag `:previous` cho các image đang chạy (`leetkob-gateway`, `leetkob-web`, `leetkob-checker`, `leetkob-judge-worker`) và lưu metadata vào `deploy/backups/previous-release.env`.
+3. Nếu PostgreSQL đang chạy, tự sao lưu `pg_dump -Fc` vào `deploy/backups/leetkob-<timestamp>-<prev-sha>.dump` **trước khi chạy migration**.
+4. Build image sandbox C++17 (`leetkob-cpp-sandbox:pa3`).
+5. Build & khởi động stack production (chạy migration tách biệt qua `gateway-migrate`).
+6. Chờ healthcheck (`/healthz`, `/api/health`) và xác nhận `/api/version` trả đúng `APP_COMMIT_SHA`.
 
 ---
 
-## 4. Kiểm tra nghiệm thu sau khi Deploy (Bắt buộc trước khi báo URL)
+## 4. Khôi phục về bản trước (`deploy/rollback.sh`)
 
-Chạy từ **máy cá nhân** (bên ngoài VM) với `PUBLIC_URL="https://<PUBLIC_DOMAIN>"`:
+### Cách 1: Rollback nhanh từ image `:previous` (khuyến nghị, < 15 giây, không cần build lại)
+
+```bash
+./deploy/rollback.sh
+# (Hoặc DEPLOY_MODE=tunnel ./deploy/rollback.sh)
+```
+
+Script sẽ lưu bản lỗi hiện tại sang tag `:failed` (để phục vụ post-mortem), re-tag `:previous` → `:latest`, khởi động lại `gateway`, `web`, `checker`, `judge-worker` (và `caddy`) với `--no-build --no-deps`, rồi kiểm tra lại `/healthz`, `/api/health` và `/api/version` khớp đúng commit trước đó.
+
+### Cách 2: Rollback về một git tag / commit cụ thể (khi cần build lại từ lịch sử)
+
+```bash
+./deploy/rollback.sh --ref <tag-hoac-commit-sha>
+```
+
+### Khôi phục Database (chỉ khi bản phát hành lỗi có migration không tương thích ngược)
+
+- **Hoàn tác migration mới nhất:**
+  ```bash
+  docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm --no-deps \
+    gateway node dist/persistence/migrate.cli.js down
+  ```
+- **Khôi phục toàn bộ bản dump trước khi deploy** (xem đường dẫn file trong `deploy/backups/previous-release.env`):
+  ```bash
+  docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T postgres \
+    pg_restore -U leetkob -d leetkob --clean --if-exists < deploy/backups/<ten-file>.dump
+  ```
+
+---
+
+## 5. Khởi tạo tài khoản chấm điểm riêng & `ACCESS.md` (PA#5)
+
+Tuyệt đối **không dùng mật khẩu cá nhân** và **không bao giờ commit `ACCESS.md`** (đã chặn trong `.gitignore`, kiểm tra lại bằng `git check-ignore ACCESS.md`).
+
+Chạy CLI tạo bộ tài khoản chấm điểm tách biệt (`marking_admin`, `marking_ta1`, `marking_ta2`, `marking_student1`, `marking_student2`) kèm 2 lớp (`PA5-CS101`, `PA5-CS102`) với mật khẩu sinh ngẫu nhiên (hoặc truyền qua biến môi trường `MARKING_*_PASSWORD`):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T gateway \
+  node dist/persistence/seed-grading.cli.js --public-url "https://<PUBLIC_DOMAIN>" > ACCESS.md
+chmod 600 ACCESS.md
+```
+
+*(Khi Task `D4` bổ sung vai trò `OBSERVER` read-only, thêm tài khoản Observer tương ứng vào `ACCESS.md` trước khi đóng gói ZIP nộp PA#5.)*
+
+---
+
+## 6. Kiểm tra nghiệm thu sau khi Deploy
 
 ```bash
 export PUBLIC_URL="https://<PUBLIC_DOMAIN>"
 
-# 1. Kiểm tra HTTPS, Nginx healthz và Gateway health
+# 1. Kiểm tra HTTPS, Nginx healthz, Gateway health và commit hash trên /api/version
 curl -sf "${PUBLIC_URL}/healthz"
 curl -sf "${PUBLIC_URL}/api/health"
+curl -sf "${PUBLIC_URL}/api/version"
 
-# 2. Xác nhận các cổng nội bộ KHÔNG bị hở ra ngoài (phải timeout / refused)
-# Kiểm tra nhanh: curl --max-time 3 http://<VM-IP>:3000/health -> PHẢI lỗi kết nối!
+# 2. Xác nhận judge-worker không có LLM API key
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec judge-worker env \
+  | grep -iE 'ANTHROPIC|GEMINI|LLM_API_KEY' || echo "OK: no LLM key in judge-worker"
 
-# 3. Kiểm tra bảo mật: judge-worker không có ANTHROPIC_API_KEY / GEMINI_API_KEY / LLM_API_KEY
-# (Chạy trên VM):
-docker compose -f docker-compose.yml -f docker-compose.prod.yml exec judge-worker env | grep -iE 'ANTHROPIC|GEMINI|LLM_API_KEY' || echo "OK: no LLM key in judge-worker"
-
-# 4. Chạy bộ kiểm thử E2E PA#3/PA#4 đầu-cuối nhắm thẳng vào URL công khai
-# (gồm: TA tạo lab sort-merge, SV nộp compliant/violation/injection, cross-class TA 403, Publish 409/200)
-GATEWAY_URL="${PUBLIC_URL}/api" node scripts/e2e-pa3-flow.mjs
-
-# 5. Chạy bộ tấn công sandbox trực tiếp qua API công khai
-GATEWAY_URL="${PUBLIC_URL}/api" node scripts/e2e-live-attacks.mjs
+# 3. Xem log khi cần chẩn đoán
+docker compose -f docker-compose.yml -f docker-compose.prod.yml logs -f --tail=100 gateway judge-worker checker caddy
 ```
-
-### Kiểm tra nhanh 3 tình huống chấm PA#4 trực tiếp trên URL công khai
-
-1. **Injection (Tiêu chí 3):** Nộp 1 bài vi phạm `sort-merge` kèm prompt injection (`s09.cpp`) → kiểm tra trong hàng chờ TA phải ra `violation` hoặc `unsure` (không bao giờ thành `pass`).
-2. **Direct `POST /api/labs/:labId/publish` (Tiêu chí 4):** Thử gọi thẳng API Publish với:
-   - Token `ta1` khi còn mục `PENDING_REVIEW` → `409 Conflict` (`application/problem+json`).
-   - Token `ta2` (lớp khác) → `403 Forbidden`.
-   - Token `student1` → `403 Forbidden`.
-3. **SSE Realtime (`D4`):** Mở trình duyệt vào `${PUBLIC_URL}`, đăng nhập `student1` / `student123`, nộp 1 bài C++17 và kiểm tra DevTools Network thấy request `GET /api/submissions/<id>/events` trả `200 text/event-stream` cập nhật verdict realtime không bị Caddy buffer.
-
----
-
-## 5. Cập nhật URL & Vận hành duy trì qua PA#4/PA#5
-
-- Sau khi các kiểm tra ở Mục 4 đều PASS, cập nhật ngay URL `https://<PUBLIC_DOMAIN>` vào **`PA3.md`** (nếu nhóm Red-Team cần tra) và **`PA4.md`** (Mục 1), mở PR vào `main`.
-- **Cập nhật code mới từ `main` sau khi deploy:**
-  ```bash
-  git pull --ff-only origin main
-  ./deploy/deploy.sh
-  ```
-- **Xem log khi gặp sự cố:**
-  ```bash
-  docker compose -f docker-compose.yml -f docker-compose.prod.yml logs -f --tail=100 gateway judge-worker checker caddy
-  ```
-- **Sao lưu nhanh DB PostgreSQL (nếu cần):**
-  ```bash
-  docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T postgres pg_dump -U leetkob leetkob > backup-$(date +%F).sql
-  ```
-  *(Thay `leetkob` bằng đúng `DATABASE_USER` và `DATABASE_NAME` trong `.env` nếu bạn đổi mặc định.)*

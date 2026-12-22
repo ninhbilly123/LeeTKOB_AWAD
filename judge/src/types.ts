@@ -32,6 +32,7 @@ export interface JobConstraint {
 export interface SubmissionJob {
   id: string;
   submissionId: string;
+  traceId?: string | null;
   labId: string;
   studentId: string;
   studentIdentifiers?: string[];
@@ -46,6 +47,7 @@ export interface SubmissionJob {
   attempts?: number;
   lastError?: string | null;
   createdAt: string;
+  stageEnqueuedAt?: string;
 }
 
 export interface SubmissionTestResult {
@@ -110,6 +112,8 @@ export interface ModelCallLog {
   latencyMs: number;
   estimatedCostUsd: number;
   status: ModelCallStatus;
+  startedAt?: string;
+  endedAt?: string;
 }
 
 export interface CheckerResult {
@@ -119,6 +123,48 @@ export interface CheckerResult {
   promptVersion: string | null;
   checkedAt: string;
   callLogs: ModelCallLog[];
+  hardRulesMs?: number;
+  hardRulesStartedAt?: string;
+  hardRulesEndedAt?: string;
+}
+
+export type ObservabilityLogLevel = 'debug' | 'info' | 'warn' | 'error';
+export type ObservabilityServiceName = 'gateway' | 'judge-worker' | 'checker';
+export type TraceSpanName =
+  | 'http.submit'
+  | 'queue.wait_judge'
+  | 'judge.sandbox'
+  | 'queue.wait_check'
+  | 'checker.hard_rules'
+  | 'checker.llm_call'
+  | 'store.verdict';
+export type TraceSpanStatus = 'OK' | 'ERROR' | 'SKIPPED';
+
+export interface WorkerObservabilityLogInput {
+  id: string;
+  ts: string;
+  level: ObservabilityLogLevel;
+  service: ObservabilityServiceName;
+  traceId: string | null;
+  requestId: string | null;
+  submissionId: string | null;
+  labId: string | null;
+  event: string;
+  durationMs: number | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface WorkerTraceSpanInput {
+  id: string;
+  submissionId: string;
+  traceId: string;
+  service: ObservabilityServiceName;
+  spanName: TraceSpanName;
+  status: TraceSpanStatus;
+  startedAt: string;
+  endedAt: string;
+  durationMs: number;
+  metadata: Record<string, unknown>;
 }
 
 export interface CheckerCompletionInput {

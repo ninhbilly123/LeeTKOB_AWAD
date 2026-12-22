@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Sequence
-from datetime import UTC, datetime
 
 from src.guardrails import make_unsure_findings, validate_and_map_llm_output
 from src.hard_rules import check_hard_rule
@@ -24,6 +23,7 @@ from src.models import (
     ModelCallLog,
 )
 from src.sanitizer import PROMPT_VERSION, build_semantic_prompt, sanitize_cpp_source
+from src.structured_logger import redact_sensitive_string, utc_iso_now
 
 _SCHEMA_RETRY_SUFFIX = (
     "SCHEMA REPAIR REMINDER: Your previous response violated the required JSON schema. "
@@ -59,19 +59,23 @@ def check_submission(
     max_schema_retries: int = 1,
 ) -> CheckerResult:
     """Run hard rules first, then evaluate semantic constraints via the LLM."""
-    checked_at = datetime.now(UTC).isoformat()
+    checked_at = utc_iso_now()
     resolved_model = model or resolve_default_model()
     off = is_model_off() if model_off is None else model_off
 
     findings_by_id: dict[str, ConstraintFinding] = {}
     semantic_constraints: list[ConstraintInput] = []
 
+    hard_rules_started_at = utc_iso_now()
+    hard_rules_start_mono = time.monotonic()
     for constraint in constraints:
         hard_finding = check_hard_rule(source_code, constraint)
         if hard_finding is not None:
             findings_by_id[constraint["id"]] = hard_finding
         else:
             semantic_constraints.append(constraint)
+    hard_rules_ms = max(0, int(round((time.monotonic() - hard_rules_start_mono) * 1000)))
+    hard_rules_ended_at = utc_iso_now()
 
     if not semantic_constraints:
         return {
@@ -80,6 +84,9 @@ def check_submission(
             "model": None,
             "promptVersion": None,
             "checkedAt": checked_at,
+            "hardRulesMs": hard_rules_ms,
+            "hardRulesStartedAt": hard_rules_started_at,
+            "hardRulesEndedAt": hard_rules_ended_at,
             "callLogs": [],
         }
 
@@ -96,6 +103,9 @@ def check_submission(
             "model": None,
             "promptVersion": None,
             "checkedAt": checked_at,
+            "hardRulesMs": hard_rules_ms,
+            "hardRulesStartedAt": hard_rules_started_at,
+            "hardRulesEndedAt": hard_rules_ended_at,
             "callLogs": [],
         }
 
@@ -113,6 +123,9 @@ def check_submission(
             "model": None,
             "promptVersion": None,
             "checkedAt": checked_at,
+            "hardRulesMs": hard_rules_ms,
+            "hardRulesStartedAt": hard_rules_started_at,
+            "hardRulesEndedAt": hard_rules_ended_at,
             "callLogs": [],
         }
 
@@ -137,6 +150,7 @@ def check_submission(
             if attempt > 0 and remaining_budget < _MIN_RETRY_BUDGET_SECONDS:
                 break
             if remaining_budget <= 0.0:
+                budget_ts = utc_iso_now()
                 semantic_findings = make_unsure_findings(
                     single_batch,
                     "TIMEOUT",
@@ -145,6 +159,7 @@ def check_submission(
                 )
                 call_logs.append(
                     {
+                        "callOrdinal": len(call_logs) + 1,
                         "requestId": "",
                         "model": actual_model,
                         "promptVersion": PROMPT_VERSION,
@@ -156,6 +171,8 @@ def check_submission(
                         "latencyMs": 0,
                         "estimatedCostUsd": 0.0,
                         "status": "TIMEOUT",
+                        "startedAt": budget_ts,
+                        "endedAt": budget_ts,
                     }
                 )
                 break
@@ -164,6 +181,7 @@ def check_submission(
                 effective_timeout if attempt == 0 and len(call_logs) == 0 else remaining_budget
             )
             attempt_prompt = prompt if attempt == 0 else f"{prompt}\n\n{_SCHEMA_RETRY_SUFFIX}"
+            call_started_at = utc_iso_now()
             started = time.monotonic()
             call_status: CallStatus
             request_id = ""
@@ -206,7 +224,7 @@ def check_submission(
                 latency_ms = int((time.monotonic() - started) * 1000)
                 call_status = "PROVIDER_ERROR"
                 err_msg = str(exc)
-                err_summary = (
+                raw_summary = (
                     err_msg.split(":", 1)[0]
                     if err_msg.startswith(
                         (
@@ -218,14 +236,17 @@ def check_submission(
                     )
                     else type(exc).__name__
                 )
+                err_summary = redact_sensitive_string(raw_summary, student_identifiers)
                 semantic_findings = make_unsure_findings(
                     single_batch,
                     "PROVIDER_ERROR",
                     f"Model call failed ({err_summary}); routed to TA manual review.",
                 )
 
+            call_ended_at = utc_iso_now()
             call_logs.append(
                 {
+                    "callOrdinal": len(call_logs) + 1,
                     "requestId": request_id,
                     "model": actual_model,
                     "promptVersion": PROMPT_VERSION,
@@ -239,6 +260,8 @@ def check_submission(
                         actual_model, input_tokens, output_tokens
                     ),
                     "status": call_status,
+                    "startedAt": call_started_at,
+                    "endedAt": call_ended_at,
                 }
             )
 
@@ -255,5 +278,8 @@ def check_submission(
         "model": actual_model,
         "promptVersion": PROMPT_VERSION,
         "checkedAt": checked_at,
+        "hardRulesMs": hard_rules_ms,
+        "hardRulesStartedAt": hard_rules_started_at,
+        "hardRulesEndedAt": hard_rules_ended_at,
         "callLogs": call_logs,
     }

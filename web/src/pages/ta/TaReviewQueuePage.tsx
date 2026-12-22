@@ -1291,10 +1291,11 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                           <strong>Phản hồi TA:</strong> {appeal.taDecisionReason}
                         </div>
                         <div className="field-hint">
-                          Đã chốt lúc:{' '}
-                          {appeal.resolvedAt ? formatDateTimeVi(appeal.resolvedAt) : '—'} • Sinh
-                          viên không thể mở lại (<code>FAQ-14</code>); TA vẫn có thể chỉnh tay từng
-                          bài trong hàng chờ nếu cần (<code>FAQ-12</code>).
+                          Người quyết định:{' '}
+                          <strong>{appeal.resolvedByName ?? appeal.resolvedBy ?? 'TA'}</strong> • Đã
+                          chốt lúc: {appeal.resolvedAt ? formatDateTimeVi(appeal.resolvedAt) : '—'}{' '}
+                          • Sinh viên không thể mở lại (<code>FAQ-14</code>); TA vẫn có thể chỉnh
+                          tay từng bài trong hàng chờ nếu cần (<code>FAQ-12</code>).
                         </div>
                       </div>
                     )}

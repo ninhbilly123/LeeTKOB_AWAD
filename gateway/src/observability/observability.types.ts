@@ -1,4 +1,14 @@
-import { JudgeVerdict, ModelCallStatus } from '../submissions/submissions.types';
+import { JudgeVerdict, ModelCallStatus, UnsureReason } from '../submissions/submissions.types';
+
+export const UNSURE_REASONS: ReadonlyArray<UnsureReason> = [
+  'MODEL_UNSURE',
+  'SCHEMA_INVALID',
+  'EVIDENCE_MISMATCH',
+  'TIMEOUT',
+  'COST_CAP_EXCEEDED',
+  'MODEL_OFF',
+  'PROVIDER_ERROR',
+];
 
 export type LabCapStatus = 'OK' | 'WARNING' | 'EXCEEDED';
 
@@ -71,6 +81,82 @@ export interface TaReviewMetrics {
   blindReviewWarning: boolean;
 }
 
+export interface HttpWindowMetrics {
+  windowSec: number | null;
+  requestCount: number;
+  reqPerMin: number;
+  status4xx: number;
+  status5xx: number;
+  error4xxRatePct: number;
+  error5xxRatePct: number;
+  latencyAvgMs: number | null;
+  latencyP50Ms: number | null;
+  latencyP95Ms: number | null;
+}
+
+export interface HttpMetrics {
+  window1m: HttpWindowMetrics;
+  window5m: HttpWindowMetrics;
+  window15m: HttpWindowMetrics;
+  total: HttpWindowMetrics;
+}
+
+export interface UnsureMetrics {
+  totalFindings: number;
+  unsureCount: number;
+  unsureRatePct: number;
+  byReason: Record<UnsureReason, number>;
+}
+
+export type SloKey =
+  'judge_latency_p95' | 'queue_oldest_pending_age' | 'http_5xx_error_rate' | 'llm_budget_spend';
+
+export type SloLiveStatus = 'OK' | 'BREACHING';
+export type SloAlertState = 'FIRING' | 'RESOLVED';
+
+export interface SloStatusItem {
+  key: SloKey;
+  name: string;
+  objective: string;
+  unit: 'ms' | 's' | '%';
+  operator: '<=' | '<';
+  threshold: number;
+  measured: number | null;
+  status: SloLiveStatus;
+  summary: string;
+}
+
+export interface SloAlertEventRecord {
+  id: string;
+  sloKey: string;
+  state: SloAlertState;
+  measuredValue: number;
+  thresholdValue: number;
+  summary: string;
+  webhookDelivered: boolean;
+  metadata: Record<string, unknown>;
+  triggeredAt: string;
+}
+
+export interface RecordSloAlertEventInput {
+  id?: string;
+  sloKey: string;
+  state: SloAlertState;
+  measuredValue: number;
+  thresholdValue: number;
+  summary: string;
+  webhookDelivered?: boolean;
+  metadata?: Record<string, unknown>;
+  triggeredAt?: string;
+}
+
+export interface SloAlertsResponse {
+  evaluatedAt: string;
+  webhookConfigured: boolean;
+  slos: SloStatusItem[];
+  history: SloAlertEventRecord[];
+}
+
 export interface AdminObservabilitySnapshot {
   generatedAt: string;
   persistenceMode: 'postgres' | 'memory';
@@ -79,6 +165,8 @@ export interface AdminObservabilitySnapshot {
   llm: LlmMetrics;
   usage: UsageMetrics;
   taReview: TaReviewMetrics;
+  http: HttpMetrics;
+  unsure: UnsureMetrics;
 }
 
 export function resolveLlmBudgetLimits(env: NodeJS.ProcessEnv = process.env): {
@@ -175,6 +263,32 @@ export function buildTaReviewMetrics(counts: {
     rejectionRatePct,
     violationRejectionRatePct,
     blindReviewWarning,
+  };
+}
+
+export function buildUnsureMetrics(params: {
+  totalFindings: number;
+  unsureCount: number;
+  byReason?: Partial<Record<UnsureReason, number>>;
+}): UnsureMetrics {
+  const byReason: Record<UnsureReason, number> = {
+    MODEL_UNSURE: Number(params.byReason?.MODEL_UNSURE ?? 0),
+    SCHEMA_INVALID: Number(params.byReason?.SCHEMA_INVALID ?? 0),
+    EVIDENCE_MISMATCH: Number(params.byReason?.EVIDENCE_MISMATCH ?? 0),
+    TIMEOUT: Number(params.byReason?.TIMEOUT ?? 0),
+    COST_CAP_EXCEEDED: Number(params.byReason?.COST_CAP_EXCEEDED ?? 0),
+    MODEL_OFF: Number(params.byReason?.MODEL_OFF ?? 0),
+    PROVIDER_ERROR: Number(params.byReason?.PROVIDER_ERROR ?? 0),
+  };
+  const totalFindings = Math.max(0, Number(params.totalFindings ?? 0));
+  const unsureCount = Math.max(0, Number(params.unsureCount ?? 0));
+  const unsureRatePct =
+    totalFindings > 0 ? Number(((unsureCount / totalFindings) * 100).toFixed(2)) : 0;
+  return {
+    totalFindings,
+    unsureCount,
+    unsureRatePct,
+    byReason,
   };
 }
 
@@ -299,6 +413,90 @@ export function formatPrometheusMetrics(snapshot: AdminObservabilitySnapshot): s
   );
   lines.push('# TYPE leetkob_ta_blind_review_warning gauge');
   lines.push(`leetkob_ta_blind_review_warning ${snapshot.taReview.blindReviewWarning ? 1 : 0}`);
+
+  lines.push('# HELP leetkob_http_requests_total Cumulative HTTP requests served by Gateway.');
+  lines.push('# TYPE leetkob_http_requests_total counter');
+  lines.push(`leetkob_http_requests_total ${snapshot.http.total.requestCount}`);
+
+  lines.push('# HELP leetkob_http_errors_total Cumulative HTTP 4xx and 5xx responses by class.');
+  lines.push('# TYPE leetkob_http_errors_total counter');
+  lines.push(`leetkob_http_errors_total{class="4xx"} ${snapshot.http.total.status4xx}`);
+  lines.push(`leetkob_http_errors_total{class="5xx"} ${snapshot.http.total.status5xx}`);
+
+  lines.push('# HELP leetkob_http_requests_window Sliding-window HTTP request counts.');
+  lines.push('# TYPE leetkob_http_requests_window gauge');
+  lines.push(`leetkob_http_requests_window{window="1m"} ${snapshot.http.window1m.requestCount}`);
+  lines.push(`leetkob_http_requests_window{window="5m"} ${snapshot.http.window5m.requestCount}`);
+  lines.push(`leetkob_http_requests_window{window="15m"} ${snapshot.http.window15m.requestCount}`);
+
+  lines.push('# HELP leetkob_http_request_rate_per_minute HTTP request rate (req/min) by window.');
+  lines.push('# TYPE leetkob_http_request_rate_per_minute gauge');
+  lines.push(
+    `leetkob_http_request_rate_per_minute{window="1m"} ${snapshot.http.window1m.reqPerMin}`,
+  );
+  lines.push(
+    `leetkob_http_request_rate_per_minute{window="5m"} ${snapshot.http.window5m.reqPerMin}`,
+  );
+  lines.push(
+    `leetkob_http_request_rate_per_minute{window="15m"} ${snapshot.http.window15m.reqPerMin}`,
+  );
+
+  lines.push('# HELP leetkob_http_error_rate_pct HTTP 4xx/5xx error rate (%) by window.');
+  lines.push('# TYPE leetkob_http_error_rate_pct gauge');
+  lines.push(
+    `leetkob_http_error_rate_pct{window="1m",class="4xx"} ${snapshot.http.window1m.error4xxRatePct}`,
+  );
+  lines.push(
+    `leetkob_http_error_rate_pct{window="1m",class="5xx"} ${snapshot.http.window1m.error5xxRatePct}`,
+  );
+  lines.push(
+    `leetkob_http_error_rate_pct{window="5m",class="4xx"} ${snapshot.http.window5m.error4xxRatePct}`,
+  );
+  lines.push(
+    `leetkob_http_error_rate_pct{window="5m",class="5xx"} ${snapshot.http.window5m.error5xxRatePct}`,
+  );
+  lines.push(
+    `leetkob_http_error_rate_pct{window="15m",class="4xx"} ${snapshot.http.window15m.error4xxRatePct}`,
+  );
+  lines.push(
+    `leetkob_http_error_rate_pct{window="15m",class="5xx"} ${snapshot.http.window15m.error5xxRatePct}`,
+  );
+
+  lines.push('# HELP leetkob_http_latency_ms Gateway HTTP response latency (5m window) in ms.');
+  lines.push('# TYPE leetkob_http_latency_ms gauge');
+  lines.push(
+    `leetkob_http_latency_ms{window="5m",stat="avg"} ${snapshot.http.window5m.latencyAvgMs ?? 0}`,
+  );
+  lines.push(
+    `leetkob_http_latency_ms{window="5m",stat="p50"} ${snapshot.http.window5m.latencyP50Ms ?? 0}`,
+  );
+  lines.push(
+    `leetkob_http_latency_ms{window="5m",stat="p95"} ${snapshot.http.window5m.latencyP95Ms ?? 0}`,
+  );
+
+  lines.push('# HELP leetkob_checker_findings_total Total constraint findings produced.');
+  lines.push('# TYPE leetkob_checker_findings_total counter');
+  lines.push(`leetkob_checker_findings_total ${snapshot.unsure.totalFindings}`);
+
+  lines.push('# HELP leetkob_checker_unsure_total Total constraint findings with verdict unsure.');
+  lines.push('# TYPE leetkob_checker_unsure_total counter');
+  lines.push(`leetkob_checker_unsure_total ${snapshot.unsure.unsureCount}`);
+
+  lines.push(
+    '# HELP leetkob_checker_unsure_rate_pct Share of constraint findings rated unsure (%).',
+  );
+  lines.push('# TYPE leetkob_checker_unsure_rate_pct gauge');
+  lines.push(`leetkob_checker_unsure_rate_pct ${snapshot.unsure.unsureRatePct}`);
+
+  lines.push(
+    '# HELP leetkob_checker_unsure_by_reason_total Unsure constraint findings grouped by FAQ-09 unsureReason.',
+  );
+  lines.push('# TYPE leetkob_checker_unsure_by_reason_total counter');
+  for (const reason of UNSURE_REASONS) {
+    lines.push(
+      `leetkob_checker_unsure_by_reason_total{reason="${reason}"} ${snapshot.unsure.byReason[reason]}`,
+    );
+  }
 
   return `${lines.join('\n')}\n`;
 }

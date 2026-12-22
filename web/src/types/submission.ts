@@ -60,6 +60,7 @@ export interface GradeAppealItem {
   status: GradeAppealStatus;
   taDecisionReason: string | null;
   resolvedBy: string | null;
+  resolvedByName?: string | null;
   createdAt: string;
   resolvedAt: string | null;
 }

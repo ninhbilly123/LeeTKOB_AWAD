@@ -16,6 +16,11 @@ COPY web/package.json ./web/package.json
 COPY judge/package.json ./judge/package.json
 RUN npm ci --workspace=web --include-workspace-root=false
 
+ARG VITE_APP_COMMIT_SHA=dev
+ARG VITE_APP_BUILD_TIME=
+ENV VITE_APP_COMMIT_SHA=${VITE_APP_COMMIT_SHA}
+ENV VITE_APP_BUILD_TIME=${VITE_APP_BUILD_TIME}
+
 COPY web ./web
 RUN npm run build --workspace=web
 

@@ -14,7 +14,18 @@ import {
   type UpdateLabConstraintItem,
   type UpdateLabConstraintsResult,
 } from '../types/lab';
-import type { AdminObservabilitySnapshot, LabCapStatus } from '../types/observability';
+import type {
+  AdminObservabilitySnapshot,
+  LabCapStatus,
+  ObservabilityLogEntry,
+  ObservabilityLogsResponse,
+  SloAlertEventRecord,
+  SloAlertsResponse,
+  SloStatusItem,
+  SubmissionTraceSpan,
+  SubmissionTraceView,
+  UnsureReason,
+} from '../types/observability';
 import {
   ApiError,
   type FieldValidationError,
@@ -215,7 +226,17 @@ export class MockApiClient implements LeeTkobApiClient {
 
   constructor(options: MockApiClientOptions = {}) {
     const seed = createInitialSeed();
-    this.users = seed.users;
+    this.users = [
+      ...seed.users,
+      {
+        id: 'usr_observer_01',
+        email: 'observer@leetkob.edu.vn',
+        password: 'demo-password',
+        displayName: 'Giám sát viên (Read-Only Observer)',
+        role: 'OBSERVER',
+        classIds: [],
+      },
+    ];
     this.classes = seed.classes;
     this.labs = seed.labs;
     this.submissions = seed.submissions.map((sub) => ({
@@ -278,7 +299,7 @@ export class MockApiClient implements LeeTkobApiClient {
 
   private ensureClassAccess(user: MockUserRecord, classId: string, instance: string): void {
     if (user.role === 'ADMIN') return;
-    if (!user.classIds.includes(classId)) {
+    if (user.role === 'OBSERVER' || !user.classIds.includes(classId)) {
       throw problemError(
         403,
         'forbidden',
@@ -455,6 +476,15 @@ export class MockApiClient implements LeeTkobApiClient {
 
   async listClasses(token: string): Promise<PaginatedResponse<ClassSummary>> {
     const user = this.authenticate(token, '/classes');
+    if (user.role === 'OBSERVER') {
+      throw problemError(
+        403,
+        'forbidden',
+        'Forbidden',
+        'Tài khoản OBSERVER chỉ có quyền đọc bảng điều khiển giám sát hệ thống.',
+        '/classes',
+      );
+    }
     const visible =
       user.role === 'ADMIN'
         ? this.classes
@@ -1985,6 +2015,7 @@ export class MockApiClient implements LeeTkobApiClient {
       status: 'PENDING',
       taDecisionReason: null,
       resolvedBy: null,
+      resolvedByName: null,
       createdAt: new Date(nowMs).toISOString(),
       resolvedAt: null,
     };
@@ -2088,6 +2119,7 @@ export class MockApiClient implements LeeTkobApiClient {
     appeal.status = decision;
     appeal.taDecisionReason = trimmed;
     appeal.resolvedBy = user.id;
+    appeal.resolvedByName = user.displayName;
     appeal.resolvedAt = resolvedAt;
 
     if (decision === 'ACCEPTED') {
@@ -2346,12 +2378,12 @@ export class MockApiClient implements LeeTkobApiClient {
   async getAdminObservability(token: string): Promise<AdminObservabilitySnapshot> {
     const instance = '/admin/observability';
     const user = this.authenticate(token, instance);
-    if (user.role !== 'ADMIN') {
+    if (user.role !== 'ADMIN' && user.role !== 'OBSERVER') {
       throw problemError(
         403,
         'forbidden',
         'Forbidden',
-        'Chỉ quản trị viên (ADMIN) mới có quyền xem bảng điều khiển giám sát & chi phí LLM.',
+        'Chỉ quản trị viên (ADMIN) hoặc giám sát viên (OBSERVER) mới có quyền xem bảng điều khiển giám sát & chi phí LLM.',
         instance,
       );
     }
@@ -2388,6 +2420,17 @@ export class MockApiClient implements LeeTkobApiClient {
     let llmViolationRejectedToPass = 0;
     let llmPassReviewed = 0;
     let llmPassOverriddenToViolation = 0;
+    let totalFindings = 0;
+    let unsureCount = 0;
+    const unsureByReason: Record<UnsureReason, number> = {
+      MODEL_UNSURE: 0,
+      SCHEMA_INVALID: 0,
+      EVIDENCE_MISMATCH: 0,
+      TIMEOUT: 0,
+      COST_CAP_EXCEEDED: 0,
+      MODEL_OFF: 0,
+      PROVIDER_ERROR: 0,
+    };
 
     for (const sub of this.submissions) {
       if (sub.status === 'QUEUED') judgePending += 1;
@@ -2427,6 +2470,14 @@ export class MockApiClient implements LeeTkobApiClient {
       }
 
       for (const cv of sub.constraintVerdicts) {
+        totalFindings += 1;
+        if (cv.verdict === 'unsure') {
+          unsureCount += 1;
+          const reason = (cv.unsureReason ?? 'MODEL_UNSURE') as UnsureReason;
+          if (reason in unsureByReason) {
+            unsureByReason[reason] += 1;
+          }
+        }
         if (cv.source !== 'LLM' || !cv.taDecision) continue;
         if (cv.verdict === 'violation') {
           llmViolationReviewed += 1;
@@ -2553,6 +2604,443 @@ export class MockApiClient implements LeeTkobApiClient {
         blindReviewWarning:
           totalReviewedLlmFindings >= 10 && rejectionRatePct !== null && rejectionRatePct < 2.0,
       },
+      http: {
+        window1m: {
+          windowSec: 60,
+          requestCount: Math.max(12, this.submissions.length * 4),
+          reqPerMin: Math.max(12, this.submissions.length * 4),
+          status4xx: 1,
+          status5xx: 0,
+          error4xxRatePct: Number(
+            ((1 / Math.max(12, this.submissions.length * 4)) * 100).toFixed(2),
+          ),
+          error5xxRatePct: 0,
+          latencyAvgMs: 18,
+          latencyP50Ms: 12,
+          latencyP95Ms: 48,
+        },
+        window5m: {
+          windowSec: 300,
+          requestCount: Math.max(36, this.submissions.length * 10),
+          reqPerMin: Number((Math.max(36, this.submissions.length * 10) / 5).toFixed(2)),
+          status4xx: 2,
+          status5xx: 0,
+          error4xxRatePct: Number(
+            ((2 / Math.max(36, this.submissions.length * 10)) * 100).toFixed(2),
+          ),
+          error5xxRatePct: 0,
+          latencyAvgMs: 21,
+          latencyP50Ms: 14,
+          latencyP95Ms: 55,
+        },
+        window15m: {
+          windowSec: 900,
+          requestCount: Math.max(80, this.submissions.length * 20),
+          reqPerMin: Number((Math.max(80, this.submissions.length * 20) / 15).toFixed(2)),
+          status4xx: 3,
+          status5xx: 0,
+          error4xxRatePct: Number(
+            ((3 / Math.max(80, this.submissions.length * 20)) * 100).toFixed(2),
+          ),
+          error5xxRatePct: 0,
+          latencyAvgMs: 22,
+          latencyP50Ms: 15,
+          latencyP95Ms: 62,
+        },
+        total: {
+          windowSec: null,
+          requestCount: Math.max(120, this.submissions.length * 25),
+          reqPerMin: 8.5,
+          status4xx: 4,
+          status5xx: 0,
+          error4xxRatePct: Number(
+            ((4 / Math.max(120, this.submissions.length * 25)) * 100).toFixed(2),
+          ),
+          error5xxRatePct: 0,
+          latencyAvgMs: 20,
+          latencyP50Ms: 14,
+          latencyP95Ms: 58,
+        },
+      },
+      unsure: {
+        totalFindings,
+        unsureCount,
+        unsureRatePct:
+          totalFindings > 0 ? Number(((unsureCount / totalFindings) * 100).toFixed(2)) : 0,
+        byReason: unsureByReason,
+      },
     };
+  }
+
+  private buildMockLogsForSubmission(sub: MockInternalSubmission): ObservabilityLogEntry[] {
+    const baseMs = Date.parse(sub.submittedAt) || this.nowProvider();
+    const traceId = `trc_${sub.id}`;
+    return [
+      {
+        id: `log_${sub.id}_1`,
+        ts: new Date(baseMs).toISOString(),
+        level: 'info',
+        service: 'gateway',
+        traceId,
+        requestId: traceId,
+        submissionId: sub.id,
+        labId: sub.labId,
+        event: 'submission_enqueued',
+        durationMs: 18,
+        metadata: { status: 'QUEUED' },
+      },
+      {
+        id: `log_${sub.id}_2`,
+        ts: new Date(baseMs + 95).toISOString(),
+        level: 'info',
+        service: 'judge-worker',
+        traceId,
+        requestId: traceId,
+        submissionId: sub.id,
+        labId: sub.labId,
+        event: 'judge_sandbox_completed',
+        durationMs: sub.maxTimeMs ?? 380,
+        metadata: { overallVerdict: sub.overallVerdict ?? 'AC' },
+      },
+      {
+        id: `log_${sub.id}_3`,
+        ts: new Date(baseMs + 560).toISOString(),
+        level: 'info',
+        service: 'checker',
+        traceId,
+        requestId: traceId,
+        submissionId: sub.id,
+        labId: sub.labId,
+        event: 'checker_completed',
+        durationMs: 1420,
+        metadata: {
+          model: 'claude-haiku-4-5-20251001',
+          inputTokens: 1480,
+          outputTokens: 185,
+          estimatedCostUsd: 0.002405,
+          findingCount: sub.constraintVerdicts.length,
+        },
+      },
+    ];
+  }
+
+  async getObservabilityLogs(
+    token: string,
+    query?: { submissionId?: string; traceId?: string; limit?: number },
+  ): Promise<ObservabilityLogsResponse> {
+    const instance = '/admin/logs';
+    const user = this.authenticate(token, instance);
+    if (user.role !== 'ADMIN' && user.role !== 'OBSERVER') {
+      throw problemError(
+        403,
+        'forbidden',
+        'Forbidden',
+        'Chỉ quản trị viên (ADMIN) hoặc giám sát viên (OBSERVER) mới có quyền xem log có cấu trúc.',
+        instance,
+      );
+    }
+
+    const allLogs: ObservabilityLogEntry[] = [
+      ...this.submissions.flatMap((sub) => this.buildMockLogsForSubmission(sub)),
+      {
+        id: 'log_slo_alert_1',
+        ts: '2026-11-12T08:05:00.000Z',
+        level: 'warn',
+        service: 'gateway',
+        traceId: null,
+        requestId: null,
+        submissionId: null,
+        labId: null,
+        event: 'slo_alert_firing',
+        durationMs: null,
+        metadata: {
+          sloKey: 'queue_oldest_pending_age',
+          state: 'FIRING',
+          measuredValue: 52,
+          thresholdValue: 45,
+          webhookDelivered: true,
+        },
+      },
+      {
+        id: 'log_slo_alert_2',
+        ts: '2026-11-12T08:07:30.000Z',
+        level: 'info',
+        service: 'gateway',
+        traceId: null,
+        requestId: null,
+        submissionId: null,
+        labId: null,
+        event: 'slo_alert_resolved',
+        durationMs: null,
+        metadata: {
+          sloKey: 'queue_oldest_pending_age',
+          state: 'RESOLVED',
+          measuredValue: 8,
+          thresholdValue: 45,
+          webhookDelivered: true,
+        },
+      },
+    ];
+
+    const subId = query?.submissionId?.trim();
+    const traceId = query?.traceId?.trim();
+    const limit = Math.min(500, Math.max(1, Math.floor(query?.limit ?? 200)));
+    let filtered = allLogs;
+    if (subId) {
+      filtered = filtered.filter((entry) => entry.submissionId === subId);
+    }
+    if (traceId) {
+      filtered = filtered.filter((entry) => entry.traceId === traceId);
+    }
+    const sorted = [...filtered].sort((a, b) =>
+      subId || traceId
+        ? a.ts.localeCompare(b.ts) || a.id.localeCompare(b.id)
+        : b.ts.localeCompare(a.ts) || b.id.localeCompare(a.id),
+    );
+    return { items: sorted.slice(0, limit) };
+  }
+
+  async getSubmissionTrace(token: string, submissionId: string): Promise<SubmissionTraceView> {
+    const trimmed = submissionId.trim();
+    const instance = `/admin/traces/${trimmed}`;
+    const user = this.authenticate(token, instance);
+    if (user.role !== 'ADMIN' && user.role !== 'OBSERVER') {
+      throw problemError(
+        403,
+        'forbidden',
+        'Forbidden',
+        'Chỉ quản trị viên (ADMIN) hoặc giám sát viên (OBSERVER) mới có quyền xem distributed trace.',
+        instance,
+      );
+    }
+
+    const sub = this.submissions.find((item) => item.id === trimmed);
+    if (!sub) {
+      return { submissionId: trimmed, traceId: null, totalDurationMs: 0, spans: [] };
+    }
+
+    const t0 = Date.parse(sub.submittedAt) || this.nowProvider();
+    const traceId = `trc_${sub.id}`;
+    const sandboxMs = Math.max(120, sub.maxTimeMs ?? 380);
+    const spans: SubmissionTraceSpan[] = [
+      {
+        id: `spn_${sub.id}_1`,
+        submissionId: sub.id,
+        traceId,
+        service: 'gateway',
+        spanName: 'http.submit',
+        status: 'OK',
+        startedAt: new Date(t0).toISOString(),
+        endedAt: new Date(t0 + 22).toISOString(),
+        durationMs: 22,
+        metadata: { labId: sub.labId },
+      },
+      {
+        id: `spn_${sub.id}_2`,
+        submissionId: sub.id,
+        traceId,
+        service: 'judge-worker',
+        spanName: 'queue.wait_judge',
+        status: 'OK',
+        startedAt: new Date(t0 + 22).toISOString(),
+        endedAt: new Date(t0 + 95).toISOString(),
+        durationMs: 73,
+        metadata: { stage: 'JUDGE' },
+      },
+      {
+        id: `spn_${sub.id}_3`,
+        submissionId: sub.id,
+        traceId,
+        service: 'judge-worker',
+        spanName: 'judge.sandbox',
+        status: 'OK',
+        startedAt: new Date(t0 + 95).toISOString(),
+        endedAt: new Date(t0 + 95 + sandboxMs).toISOString(),
+        durationMs: sandboxMs,
+        metadata: { overallVerdict: sub.overallVerdict ?? 'AC' },
+      },
+      {
+        id: `spn_${sub.id}_4`,
+        submissionId: sub.id,
+        traceId,
+        service: 'judge-worker',
+        spanName: 'queue.wait_check',
+        status: 'OK',
+        startedAt: new Date(t0 + 95 + sandboxMs).toISOString(),
+        endedAt: new Date(t0 + 165 + sandboxMs).toISOString(),
+        durationMs: 70,
+        metadata: { stage: 'CHECK' },
+      },
+      {
+        id: `spn_${sub.id}_5`,
+        submissionId: sub.id,
+        traceId,
+        service: 'checker',
+        spanName: 'checker.hard_rules',
+        status: 'OK',
+        startedAt: new Date(t0 + 165 + sandboxMs).toISOString(),
+        endedAt: new Date(t0 + 195 + sandboxMs).toISOString(),
+        durationMs: 30,
+        metadata: { engine: 'tree-sitter-cpp' },
+      },
+      {
+        id: `spn_${sub.id}_6`,
+        submissionId: sub.id,
+        traceId,
+        service: 'checker',
+        spanName: 'checker.llm_call',
+        status: 'OK',
+        startedAt: new Date(t0 + 195 + sandboxMs).toISOString(),
+        endedAt: new Date(t0 + 1525 + sandboxMs).toISOString(),
+        durationMs: 1330,
+        metadata: {
+          model: 'claude-haiku-4-5-20251001',
+          inputTokens: 1480,
+          outputTokens: 185,
+          estimatedCostUsd: 0.002405,
+          callStatus: 'OK',
+        },
+      },
+      {
+        id: `spn_${sub.id}_7`,
+        submissionId: sub.id,
+        traceId,
+        service: 'judge-worker',
+        spanName: 'store.verdict',
+        status: 'OK',
+        startedAt: new Date(t0 + 1525 + sandboxMs).toISOString(),
+        endedAt: new Date(t0 + 1560 + sandboxMs).toISOString(),
+        durationMs: 35,
+        metadata: { findingCount: sub.constraintVerdicts.length },
+      },
+    ];
+
+    return {
+      submissionId: sub.id,
+      traceId,
+      totalDurationMs: 1560 + sandboxMs,
+      spans,
+    };
+  }
+
+  private buildMockAlerts(snapshot: AdminObservabilitySnapshot): SloAlertsResponse {
+    const slos: SloStatusItem[] = [
+      {
+        key: 'judge_latency_p95',
+        name: 'Judge End-to-End p95 Latency',
+        objective: '95% of judged submissions complete within <= 60000 ms',
+        unit: 'ms',
+        operator: '<=',
+        threshold: 60000,
+        measured: snapshot.grading.endToEndP95Ms,
+        status:
+          snapshot.grading.endToEndP95Ms !== null && snapshot.grading.endToEndP95Ms > 60000
+            ? 'BREACHING'
+            : 'OK',
+        summary: `Judge p95 latency ${snapshot.grading.endToEndP95Ms ?? 0} ms is within <= 60000 ms target.`,
+      },
+      {
+        key: 'queue_oldest_pending_age',
+        name: 'Oldest Pending Queue Job Age',
+        objective: 'Oldest pending JUDGE/CHECK job waits <= 45 s',
+        unit: 's',
+        operator: '<=',
+        threshold: 45,
+        measured: snapshot.queue.oldestPendingAgeSec ?? 0,
+        status:
+          snapshot.queue.oldestPendingAgeSec !== null && snapshot.queue.oldestPendingAgeSec > 45
+            ? 'BREACHING'
+            : 'OK',
+        summary: `Oldest pending queue job age ${snapshot.queue.oldestPendingAgeSec ?? 0}s is within <= 45s target.`,
+      },
+      {
+        key: 'http_5xx_error_rate',
+        name: 'Gateway HTTP 5xx Error Rate (5m)',
+        objective: '5m HTTP 5xx error rate < 1% (min 10 requests)',
+        unit: '%',
+        operator: '<',
+        threshold: 1,
+        measured: snapshot.http?.window5m.error5xxRatePct ?? 0,
+        status: 'OK',
+        summary: `5m HTTP 5xx rate ${snapshot.http?.window5m.error5xxRatePct ?? 0}% is within target.`,
+      },
+      {
+        key: 'llm_budget_spend',
+        name: 'LLM Total Budget Consumption',
+        objective: 'Total LLM spend remains < 80% of configured budget cap',
+        unit: '%',
+        operator: '<',
+        threshold: 80,
+        measured: snapshot.usage.budget.totalBudgetUsedPct,
+        status: snapshot.usage.budget.totalBudgetUsedPct >= 80 ? 'BREACHING' : 'OK',
+        summary: `LLM spend is at ${snapshot.usage.budget.totalBudgetUsedPct}%.`,
+      },
+    ];
+
+    const history: SloAlertEventRecord[] = [
+      {
+        id: 'alt_mock_2',
+        sloKey: 'queue_oldest_pending_age',
+        state: 'RESOLVED',
+        measuredValue: 8,
+        thresholdValue: 45,
+        summary: 'Oldest pending queue job age 8s recovered within <= 45s target.',
+        webhookDelivered: true,
+        metadata: { queueDepth: 1 },
+        triggeredAt: '2026-11-12T08:07:30.000Z',
+      },
+      {
+        id: 'alt_mock_1',
+        sloKey: 'queue_oldest_pending_age',
+        state: 'FIRING',
+        measuredValue: 52,
+        thresholdValue: 45,
+        summary: 'Oldest pending queue job age 52s exceeded 45s SLO threshold.',
+        webhookDelivered: true,
+        metadata: { queueDepth: 18 },
+        triggeredAt: '2026-11-12T08:05:00.000Z',
+      },
+    ];
+
+    return {
+      evaluatedAt: snapshot.generatedAt,
+      webhookConfigured: true,
+      slos,
+      history,
+    };
+  }
+
+  async getObservabilityAlerts(token: string, limit = 50): Promise<SloAlertsResponse> {
+    const instance = '/admin/alerts';
+    const user = this.authenticate(token, instance);
+    if (user.role !== 'ADMIN' && user.role !== 'OBSERVER') {
+      throw problemError(
+        403,
+        'forbidden',
+        'Forbidden',
+        'Chỉ quản trị viên (ADMIN) hoặc giám sát viên (OBSERVER) mới có quyền xem cảnh báo SLO.',
+        instance,
+      );
+    }
+    const snapshot = await this.getAdminObservability(token);
+    const res = this.buildMockAlerts(snapshot);
+    return { ...res, history: res.history.slice(0, Math.max(1, limit)) };
+  }
+
+  async triggerSloEvaluation(token: string, limit = 50): Promise<SloAlertsResponse> {
+    const instance = '/admin/alerts/evaluate';
+    const user = this.authenticate(token, instance);
+    if (user.role !== 'ADMIN') {
+      throw problemError(
+        403,
+        'forbidden',
+        'Forbidden',
+        'Chỉ quản trị viên (ADMIN) mới có quyền kích hoạt đánh giá SLO thủ công.',
+        instance,
+      );
+    }
+    const snapshot = await this.getAdminObservability(token);
+    const res = this.buildMockAlerts(snapshot);
+    return { ...res, history: res.history.slice(0, Math.max(1, limit)) };
   }
 }

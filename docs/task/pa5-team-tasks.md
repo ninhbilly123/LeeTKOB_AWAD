@@ -39,7 +39,7 @@ Phân bổ theo yêu cầu nhóm, lấy **tổng khối lượng PA#5 = `100%` (
 
 ### Nguyễn Nhật Duy · `23120244` · **`70%` khối lượng (`14 SP` / `28 giờ`)**
 
-- [ ] **D1 · Version Endpoint, UI Footer Commit Hash, Rollback Script & Chặn commit `ACCESS.md` (`10%` · `2 SP` · Tiêu chí 1).**
+- [x] **D1 · Version Endpoint, UI Footer Commit Hash, Rollback Script & Chặn commit `ACCESS.md` (`10%` · `2 SP` · Tiêu chí 1).**
   - _Nhánh:_ `feat/pa5-version-and-rollback`
   - **Version endpoint & Footer hiển thị commit `pa5`:**
     - Cập nhật [`gateway/src/app.controller.ts`](../../gateway/src/app.controller.ts) & [`gateway/src/app.service.ts`](../../gateway/src/app.service.ts): thêm endpoint công khai `GET /version` (và alias `/v1/version`) trả `{ commit, buildTime, service: "leetkob-gateway" }` đọc từ biến môi trường `APP_COMMIT_SHA` (cũng bổ sung trường `commit` vào `GET /health`).
@@ -51,21 +51,21 @@ Phân bổ theo yêu cầu nhóm, lấy **tổng khối lượng PA#5 = `100%` (
     - Thêm `ACCESS.md` (và `ACCESS.*.md`) vào [`.gitignore`](../../.gitignore); bổ sung script hoặc tài liệu tạo nhóm tài khoản chấm điểm riêng (không dùng mật khẩu cá nhân).
   - **Tiêu chuẩn hoàn thành (DoD):** Unit/contract test cho `GET /version` & footer; `deploy/deploy.sh` & `deploy/rollback.sh` qua `bash -n`; `git check-ignore ACCESS.md` trả khớp; 4 quality gates xanh.
 
-- [ ] **D2 · Hoàn thiện Publishing, Appeals, Realtime SSE & Bộ kiểm thử E2E 6 bước Walkthrough (`10%` · `2 SP` · Tiêu chí 2).**
+- [x] **D2 · Hoàn thiện Publishing, Appeals, Realtime SSE & Bộ kiểm thử E2E 6 bước Walkthrough (`10%` · `2 SP` · Tiêu chí 2).**
   - _Nhánh:_ `feat/pa5-appeals-realtime-walkthrough`
   - **Rà soát & củng cố luồng Appeals + UI theo `FAQ-02`, `FAQ-08`, `FAQ-11`, `FAQ-12`, `FAQ-13`, `FAQ-14`:**
     - Trong [`gateway/src/submissions/submissions.service.ts`](../../gateway/src/submissions/submissions.service.ts) (`toGradeAppealView`): bổ sung `resolvedByName` (tên/username TA quyết định) bên cạnh `resolvedBy`, `resolvedAt` và `taDecisionReason` để giao diện sinh viên và TA hiển thị đầy đủ **ai đã quyết định, lúc nào và vì sao** mà không hiện mỗi raw ID.
     - Kiểm tra trên [`StudentLabSolvePage.tsx`](../../web/src/pages/student/StudentLabSolvePage.tsx) và [`TaReviewQueuePage.tsx`](../../web/src/pages/ta/TaReviewQueuePage.tsx):
-      - Bổ sung hiển thị đầy đủ **tên TA quyết định (`resolvedByName`)** và **thời điểm (`resolvedAt`)** bên cạnh lý do (`taDecisionReason`) trên **cả 2 khung `REJECTED`** (`StudentLabSolvePage.tsx:1242-1247`) **và `ACCEPTED`** (`StudentLabSolvePage.tsx:1387-1393`) để đáp ứng chính xác tiêu chí *"keeps a record of who decided, when and why"*.
+      - Bổ sung hiển thị đầy đủ **tên TA quyết định (`resolvedByName`)** và **thời điểm (`resolvedAt`)** bên cạnh lý do (`taDecisionReason`) trên **cả 2 khung `REJECTED`** (`StudentLabSolvePage.tsx:1242-1247`) **và `ACCEPTED`** (`StudentLabSolvePage.tsx:1387-1393`) để đáp ứng chính xác tiêu chí _"keeps a record of who decided, when and why"_.
       - Khi TA **chấp nhận** khiếu nại → điểm công bố trên màn hình SV tự cập nhật đúng công thức `FAQ-11` và giữ nguyên bản ghi người duyệt, thời điểm, lý do.
       - Khi TA **bác** khiếu nại → sinh viên thấy rõ trạng thái bị bác + người duyệt + thời điểm + lý do TA nhập; cố gửi khiếu nại lần 2 hoặc mở lại đều bị từ chối rõ ràng theo **`FAQ-14`** (`409 appeal-already-resolved`), đồng thời xác nhận luồng TA sửa điểm tay sau Publish (`FAQ-12`) vẫn hoạt động độc lập.
       - Kiểm tra chặt phản hồi RFC 9457 (`application/problem+json`) khi: (a) SV2 khiếu nại **trước Publish** (`409 lab-not-published`), (b) SV1 khiếu nại bài của **SV2** (`403 Forbidden`).
     - Kiểm tra luồng SSE realtime ([`submission-events.service.ts`](../../gateway/src/submissions/submission-events.service.ts), `StudentLabSolvePage.tsx`): trạng thái bài nộp đổi trực tiếp trên trang sinh viên từ `QUEUED` → `JUDGING` → kết quả cuối (`AC`/`WA`/...) **không cần reload trang** qua Nginx + Caddy.
   - **Kịch bản E2E tự động 6 bước:**
-    - Viết `scripts/e2e-pa5-walkthrough.mjs` trong [`scripts/`](../../scripts/) chạy được vào cả local lẫn URL public HTTPS, thực thi trọn vẹn **6 bước Tiêu chí 2** của rubric: tạo lab với `deadline` ngắn (vẫn giữ nguyên chặt `FAQ-12` cấm Publish trước hạn nộp, không thêm nút đóng lab sớm), cho **SV2 nộp bài vi phạm cả 2 ràng buộc** (1 luật cứng + 1 ngữ nghĩa → có **2 khoản trừ** sau Publish) để Bước 5 chứng minh trọn vẹn **cả hai nhánh** (*bác khoản trừ 1 có lý do + chặn mở lại theo `FAQ-14`*, và *chấp nhận khoản trừ 2 làm đổi điểm công bố kèm người duyệt/thời điểm/lý do*), kiểm chứng SSE realtime, kiểm chứng lỗi bước 2 & bước 6, và cập nhật contract test trong `gateway/test/` + `web/src/`.
+    - Viết `scripts/e2e-pa5-walkthrough.mjs` trong [`scripts/`](../../scripts/) chạy được vào cả local lẫn URL public HTTPS, thực thi trọn vẹn **6 bước Tiêu chí 2** của rubric: tạo lab với `deadline` ngắn (vẫn giữ nguyên chặt `FAQ-12` cấm Publish trước hạn nộp, không thêm nút đóng lab sớm), cho **SV2 nộp bài vi phạm cả 2 ràng buộc** (1 luật cứng + 1 ngữ nghĩa → có **2 khoản trừ** sau Publish) để Bước 5 chứng minh trọn vẹn **cả hai nhánh** (_bác khoản trừ 1 có lý do + chặn mở lại theo `FAQ-14`_, và _chấp nhận khoản trừ 2 làm đổi điểm công bố kèm người duyệt/thời điểm/lý do_), kiểm chứng SSE realtime, kiểm chứng lỗi bước 2 & bước 6, và cập nhật contract test trong `gateway/test/` + `web/src/`.
   - **Tiêu chuẩn hoàn thành (DoD):** Contract tests + Vitest + `e2e-pa5-walkthrough.mjs` chạy xanh 100%; liệt kê rõ danh sách mã FAQ đã áp dụng để đưa vào `PA5.md`.
 
-- [ ] **D3 · Structured Logs Thống Nhất, Distributed Trace Xuyên Hàng Đợi & Kiểm toán Chống Lộ Secret/PII (`15%` · `3 SP` · Tiêu chí 3 — Phần A).**
+- [x] **D3 · Structured Logs Thống Nhất, Distributed Trace Xuyên Hàng Đợi & Kiểm toán Chống Lộ Secret/PII (`15%` · `3 SP` · Tiêu chí 3 — Phần A).**
   - _Nhánh:_ `feat/pa5-structured-logs-and-tracing` _(Tier 2: cập nhật migration DB & contract nội bộ trước khi code)_
   - **Thống nhất Structured JSON Logs (`level`, `time`, `service`, `submissionId`, `traceId`):**
     - Cập nhật [`gateway/src/configure-app.ts`](../../gateway/src/configure-app.ts) và các điểm tạo/chấm/duyệt bài trong `gateway/src/submissions/`: mọi log dòng liên quan đến submission đều xuất JSON chuẩn gồm `{ ts, level, service, traceId, requestId, submissionId, labId, event, durationMs, ... }`.
@@ -87,7 +87,7 @@ Phân bổ theo yêu cầu nhóm, lấy **tổng khối lượng PA#5 = `100%` (
     - Rà soát và viết test tự động khẳng định **tuyệt đối không có** `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` / `JWT_SECRET` và **không có tên (`displayName`), `username`, `email` hay MSSV sinh viên** xuất hiện trong bất kỳ dòng log API/DB hay `stdout`/`stderr` nào.
   - **Tiêu chuẩn hoàn thành (DoD):** Migration `up`/`down` sạch; gửi 1 bài C++17 và truy vấn theo 1 `submissionId` ra đủ dòng log cả 3 service + đủ 7 bước span trace có thời lượng & model/tokens/cost; test redaction/privacy xanh 100%.
 
-- [ ] **D4 · Dashboard Đầy Đủ 6 Nhóm Chỉ Số, Vai Trò Read-Only Observer & SLO Alert Có Lịch Sử Bắn Thật (`12%` · `2.5 SP` · Tiêu chí 3 — Phần B).**
+- [x] **D4 · Dashboard Đầy Đủ 6 Nhóm Chỉ Số, Vai Trò Read-Only Observer & SLO Alert Có Lịch Sử Bắn Thật (`12%` · `2.5 SP` · Tiêu chí 3 — Phần B).**
   - _Nhánh:_ `feat/pa5-observability-dashboard-slo-alerts` _(phụ thuộc `D3`)_
   - **Bổ sung đủ toàn bộ chỉ số Dashboard theo Rubric:**
     - Mở rộng [`gateway/src/observability/`](../../gateway/src/observability/) và [`web/src/pages/admin/AdminObservabilityPage.tsx`](../../web/src/pages/admin/AdminObservabilityPage.tsx):
@@ -106,7 +106,7 @@ Phân bổ theo yêu cầu nhóm, lấy **tổng khối lượng PA#5 = `100%` (
     - **Kích hoạt thực tế ít nhất 1 lần** (trong lúc chạy load test `D5` hoặc diễn tập có kiểm soát) để lịch sử alert có bằng chứng bắn thật khớp 100% thời gian trong log.
   - **Tiêu chuẩn hoàn thành (DoD):** Unit/contract test cho `OBSERVER` (read-only), HTTP metrics, `unsure` share, Trace/Log query, và Alert evaluator; chụp ảnh màn hình Dashboard + Trace Waterfall + Alert History rõ nét.
 
-- [ ] **D5 · Container Load Test 80 Bài Đồng Thời (`load/`), Tối Ưu Nút Cổ Chai & `load/RESULT.md` (`15%` · `3 SP` · Tiêu chí 4).**
+- [x] **D5 · Container Load Test 80 Bài Đồng Thời (`load/`), Tối Ưu Nút Cổ Chai & `load/RESULT.md` (`15%` · `3 SP` · Tiêu chí 4).**
   - _Nhánh:_ `feat/pa5-load-test-80-submissions` _(phối hợp với `K2`)_
   - **Xây dựng bộ Load Test đóng gói Container (`load/`):**
     - Tạo thư mục `load/` ở gốc repo gồm script (Node.js 22 hoặc k6/Python) + **`load/Dockerfile`** (non-root `USER`, không mount volume, chỉ dùng mạng, truyền `BASE_URL` và thông tin đăng nhập/lab qua `-e`).
@@ -124,7 +124,7 @@ Phân bổ theo yêu cầu nhóm, lấy **tổng khối lượng PA#5 = `100%` (
     - Viết **`load/RESULT.md`** đầy đủ: ngày giờ chạy (UTC+7), URL & commit hash, toàn văn output của script, ảnh chụp dashboard trong lúc chạy, phân tích nút cổ chai đầu tiên, link commit đã sửa vì nút cổ chai đó, và giải thích rõ nếu cost cap chuyển bài sang `unsure`.
   - **Tiêu chuẩn hoàn thành (DoD):** Chạy thử lệnh `docker run --rm --network ...` không gắn `-v` (zero mounts) thành công sạch sẽ; 80/80 bài về đích < 15 phút, `0` duplicate, `0` `5xx`; `load/RESULT.md` đầy đủ bằng chứng + commit tối ưu.
 
-- [ ] **D6 · Viết Incident Post-Mortem 7 Mục Chuẩn Mực (`8%` · `1.5 SP` · Tiêu chí 5).**
+- [x] **D6 · Viết Incident Post-Mortem 7 Mục Chuẩn Mực (`8%` · `1.5 SP` · Tiêu chí 5).**
   - _Nhánh:_ `docs/pa5-incident-postmortem` _(phối hợp bằng chứng với `K2` & `N1`)_
   - Chọn **1 sự cố thực sự đã xảy ra** trong hệ thống (ưu tiên sự cố thực tế ghi nhận được trong quá trình triển khai PA#5 / chạy load test 80 bài / kẹt hàng đợi / cạn quota / lỗi sandbox — có log thật, alert Tiêu chí 3 bắn thật và commit sửa thật; tuyệt đối không bịa sự cố và không rewrite commit lịch sử).
   - Tạo **`docs/postmortem/<YYYY-MM-DD>-<slug>.md`** đủ **7 mục bắt buộc**:
@@ -141,35 +141,38 @@ Phân bổ theo yêu cầu nhóm, lấy **tổng khối lượng PA#5 = `100%` (
 
 ### Huỳnh Đăng Khoa · `23120285` · **`15%` khối lượng (`3 SP` / `6 giờ`)**
 
-- [ ] **K1 · Nâng Cấp `checker/` Cho Structured Logs, Trace Spans Chi Tiết & Bảo Đảm Không Lộ Secret/PII (`8%` · `1.5 SP` · Tiêu chí 3).**
+- [x] **K1 · Nâng Cấp `checker/` Cho Structured Logs, Trace Spans Chi Tiết & Bảo Đảm Không Lộ Secret/PII (`8%` · `1.5 SP` · Tiêu chí 3).**
   - _Nhánh:_ `feat/pa5-checker-trace-spans-and-logs` _(phối hợp schema nội bộ với Duy ở `D3`)_
-  - Cập nhật [`checker/src/server.py`](../../checker/src/server.py) & [`checker/src/semantic_checker.py`](../../checker/src/semantic_checker.py):
-    - Thay hàm `CheckerRequestHandler.log_message` (đang in `[checker-http] ...` text thuần) bằng JSON có cấu trúc `{ ts, level, service: "checker", requestId, submissionId, event, ... }`.
-    - Đo riêng thời lượng bước luật cứng AST (`hardRulesMs`, `startedAt`, `endedAt`) và đảm bảo mỗi phần tử trong `callLogs[]` trả về từ `POST /check` mang đủ `startedAt`, `endedAt`, `latencyMs`, `model`, `inputTokens`, `outputTokens`, `estimatedCostUsd`, `status` để `judge-worker` (`D3`) ghi thành các span con trong Trace Waterfall.
-    - Xác minh [`checker/src/llm_client.py`](../../checker/src/llm_client.py) và `server.py` không bao giờ ghi raw prompt chứa định danh sinh viên hoặc header `x-api-key` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` vào `stderr`/`stdout` kể cả khi xảy ra exception hay timeout.
-  - Viết unit test trong `checker/tests/` chứng minh: (1) response `POST /check` chứa đầy đủ `hardRulesMs` + span timing cho từng lần gọi model, (2) capture toàn bộ `stdout`/`stderr` trong cả ca thành công lẫn ca lỗi/timeout/injection đều **không chứa** API key hay tên/MSSV sinh viên.
-  - **Tiêu chuẩn hoàn thành (DoD):** `pytest`, `ruff`, `mypy` và `MODEL_OFF=1` offline pass 100%; ghép thông với `judge-worker` của `D3` hiển thị rõ span AST và span model trong Trace Waterfall.
+  - Cập nhật [`checker/src/server.py`](../../checker/src/server.py), [`checker/src/semantic_checker.py`](../../checker/src/semantic_checker.py), [`checker/src/models.py`](../../checker/src/models.py), [`checker/src/llm_client.py`](../../checker/src/llm_client.py) & [`checker/src/structured_logger.py`](../../checker/src/structured_logger.py):
+    - Thay toàn bộ log text thuần (`CheckerRequestHandler.log_message`, `log_error`, `handle_error`, `main`) bằng JSON có cấu trúc `{ ts, level, service: "checker", traceId, requestId, submissionId, event, durationMs, ... }` kèm `_LOG_WRITE_LOCK` an toàn đa luồng.
+    - Đo riêng thời lượng bước luật cứng AST (`hardRulesMs`, `hardRulesStartedAt`, `hardRulesEndedAt`) trên cả 4 nhánh trả về và đảm bảo mỗi phần tử trong `callLogs[]` từ `POST /check` mang đủ `callOrdinal`, `startedAt`, `endedAt`, `latencyMs`, `model`, `inputTokens`, `outputTokens`, `estimatedCostUsd`, `status` để `judge-worker` (`D3`) ghi thành các span con trong Trace Waterfall.
+    - Kiểm tra & khử nhạy (`redact_sensitive_string`) trên `llm_client.py`, `semantic_checker.py`, `server.py` để không bao giờ ghi raw prompt chứa định danh sinh viên hoặc header `x-api-key` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` vào `stderr`/`stdout` hay exception/timeout.
+  - Đã bổ sung [`checker/tests/test_trace_and_redaction.py`](../../checker/tests/test_trace_and_redaction.py) chứng minh: (1) response `POST /check` chứa đầy đủ `hardRulesMs` + span timing cho từng lần gọi model, (2) capture toàn bộ `stdout`/`stderr` trong cả ca thành công lẫn ca lỗi/timeout/injection đều **không chứa** API key hay tên/MSSV sinh viên.
+  - **Tiêu chuẩn hoàn thành (DoD):** `pytest` (74/74), `ruff`, `mypy` và `MODEL_OFF=1` offline pass 100%; khớp 100% schema `D3` trong [`docs/contract/queue-and-judge.md`](../contract/queue-and-judge.md).
 
 - [ ] **K2 · Kiểm Chứng Tải & Chi Phí `checker/` Dưới 80 Bài Đồng Thời + Đóng Góp Follow-Up Post-Mortem (`7%` · `1.5 SP` · Tiêu chí 4, 5 & 6).**
-  - _Nhánh:_ `fix/pa5-checker-load-hardening`
-  - Phối hợp cùng Duy (`D5`) chạy kiểm thử tải 80 bài đồng thời qua `checker` (với model thật `claude-haiku-4-5-20251001` trên `api.mwapi.dev` và `cost cap` hợp lý):
-    - Rà soát độ an toàn luồng (thread-safety) của `ThreadingHTTPServer`, `CHECKER_MIN_INTERVAL_MS`, retry/backoff khi gặp `429`/`5xx`, đảm bảo 80 bài nộp đồng thời không gây crash, deadlock hoặc rò rỉ bộ nhớ trên container `checker`.
+  - _Nhánh:_ `fix/pa5-checker-load-hardening` _(phần code hardening & test đồng thời 80 bài đã chuẩn bị trên `feat/pa5-checker-trace-spans-and-logs`, phần đo thật trên VPS chờ `D5`/`D6`)_
+  - Đã hoàn thành phần hardening offline: nâng `CheckerHttpServer.request_queue_size = 128`, `daemon_threads = True`, đóng stream `HTTPError` trong `finally` của `llm_client.py` tránh rò rỉ FD khi retry `429`/`5xx`, khóa ghi log đa luồng `_LOG_WRITE_LOCK`, và viết [`checker/tests/test_load_concurrency.py`](../../checker/tests/test_load_concurrency.py) kiểm chứng 80 request đồng thời (`ThreadPoolExecutor(80)`) + retry `429`/`503` + đối chiếu tổng `estimatedCostUsd` khớp 100% giữa response và JSON log.
+  - Phối hợp cùng Duy (`D5`) chạy kiểm thử tải 80 bài đồng thời qua `checker` (với model thật `claude-haiku-4-5-20251001` trên `api.mwapi.dev` và `cost cap` hợp lý) sau khi `D5` dựng script `load/` và deploy lên VPS:
     - Đo và đối chiếu **chi phí thực tế của 1 lab 80 bài** trực tiếp từ metrics/database (không ước lượng giấy) để ghi vào `load/RESULT.md` và `AI-LOG.md`.
-  - Thực hiện hoặc kiểm chứng **1 hạng mục Follow-up** trong Post-mortem (`D6`, ví dụ thêm regression test / guardrail metric / điều chỉnh timeout hoặc retry) và ghi đầy đủ mục `AI-LOG.md` (có `Changed | Rejected` thật) cho phần `checker/` & load test.
-  - **Tiêu chuẩn hoàn thành (DoD):** 0 crash/0 lỗi `5xx` từ `checker` trong lượt chạy 80 bài; số liệu chi phí thực tế khớp giữa DB `model_call_logs`, Dashboard và `load/RESULT.md`.
+  - Thực hiện hoặc kiểm chứng **1 hạng mục Follow-up** trong Post-mortem (`D6`, ví dụ thêm regression test / guardrail metric / điều chỉnh timeout hoặc retry) và cập nhật mục `AI-LOG.md` sau lượt chạy VPS thật.
+  - **Phần thao tác SSH VPS bàn giao từ `N1` (do Khoa đang trực tiếp giữ VPS & deploy):**
+    - Chạy `./deploy/deploy.sh` lên `https://leetkob.mangament.io.vn/` (bản chạy load test và bản chốt cuối khớp commit `pa5`).
+    - Chạy diễn tập 1 vòng `./deploy/rollback.sh` (lùi về `:previous` rồi nâng lại bản mới) và gửi 2 dòng output `/api/version` trước–sau cho Ninh đưa vào `PA5.md`.
+    - Chạy 1 lần `seed-grading.cli.js --public-url "https://leetkob.mangament.io.vn"` sinh 6 tài khoản chấm điểm (`marking_admin`, `marking_observer`, `marking_ta1/2`, `marking_student1/2`) và gửi output cho Ninh qua kênh riêng (không commit git); trông máy chủ/Docker giữ VPS sống suốt cửa sổ chấm bài.
+  - **Tiêu chuẩn hoàn thành (DoD):** 0 crash/0 lỗi `5xx` từ `checker` trong lượt chạy 80 bài; số liệu chi phí thực tế khớp giữa DB `model_call_logs`, Dashboard và `load/RESULT.md`; đã bàn giao output `seed-grading.cli.js` + bằng chứng `rollback.sh` và VPS chạy đúng commit `pa5`.
 
 ---
 
 ### Phạm An Ninh · `23120314` (Leader) · **`15%` khối lượng (`3 SP` / `6 giờ`)**
 
-- [ ] **N1 · Triển Khai Public HTTPS Bản `pa5`, Diễn Tập Rollback, Tạo `ACCESS.md` & Quay Video Walkthrough (`8%` · `1.5 SP` · Tiêu chí 1, 2 & Hand-in).**
-  - Sau khi các PR của Duy (`D1`–`D6`) và Khoa (`K1`–`K2`) đã merge vào `main` và xanh CI:
-    - Chạy triển khai bản chính thức của commit `pa5` lên VPS công khai `https://leetkob.mangament.io.vn/` qua `./deploy/deploy.sh`, xác nhận HTTPS hoạt động ổn định, `GET /api/version` và footer trên UI hiển thị chính xác commit hash của `pa5`.
-    - Chạy diễn tập `deploy/rollback.sh` (kiểm chứng thực tế quay về bản trước rồi nâng lại bản `pa5`) để đảm bảo hướng dẫn rollback trong `PA5.md` chạy thật không lỗi.
-    - Khởi tạo tài khoản chấm điểm tách biệt mật khẩu cá nhân và soạn **`ACCESS.md`** (chỉ lưu local để đưa vào ZIP, tuyệt đối không commit): gồm Admin, **Read-Only Observer** (truy cập dashboard/logs/traces/alerts), TA 1, TA 2, Student 1, Student 2 (và thông số `TA`/`CLASS_ID`/`INVITE_CODE`/`OBSERVER` chạy `load/`), kèm **ghi chú ngắn hướng dẫn giảng viên đặt `deadline` ngắn (ví dụ `+2 phút`) khi tạo lab ở Bước 1 Walkthrough** để qua hạn trước khi bấm Publish theo đúng `FAQ-12`.
-    - Sau khi đẩy tag `pa5` và deploy xong đúng commit `pa5`, quay **1 video màn hình liên tục `<= 10 phút`** trên URL công khai `https://leetkob.mangament.io.vn/` thực hiện đủ **6 bước của Tiêu chí 2** (bao gồm quay rõ trạng thái judge tự cập nhật không reload trang, và cho SV2 có 2 khoản trừ để quay đủ cả 1 khiếu nại bị bác theo `FAQ-14` lẫn 1 khiếu nại được chấp nhận đổi điểm), upload unlisted lấy link đưa vào `PA5.md`.
-    - Theo dõi giữ VPS & HTTPS deployment sống liên tục **từ 17/12 đến 22:00 ngày 23/12/2026** (chú ý không deploy lại hoặc đổi commit khác `pa5` sau hạn nộp!).
-  - **Tiêu chuẩn hoàn thành (DoD):** URL HTTPS sống ổn định trên 2 lần kiểm tra độc lập cách nhau > 6 giờ; `GET /api/version` = commit `pa5`; toàn bộ tài khoản trong `ACCESS.md` đăng nhập thành công; video walkthrough rõ nét ≤ 10 phút quay sau khi tag `pa5`.
+- [ ] **N1 · Hoàn Thiện `ACCESS.md`, Dry-Run Walkthrough & Observability Live, Quay Video Walkthrough (`pa5`) & Giám Sát Từ Xa (`8%` · `1.5 SP` · Tiêu chí 1, 2 & Hand-in).**
+  - _Phối hợp với Khoa (người giữ SSH VPS):_ Khoa phụ trách chạy `./deploy/deploy.sh`, diễn tập `./deploy/rollback.sh`, chạy `seed-grading.cli.js` trên VPS và trông hạ tầng; Ninh kiểm chứng độc lập từ xa trên URL public `https://leetkob.mangament.io.vn/` và chốt đầu ra nộp bài:
+    - Nhận output 6 tài khoản từ `seed-grading.cli.js` của Khoa qua kênh riêng, hoàn thiện **`ACCESS.md`** (chỉ lưu local để đưa vào ZIP, tuyệt đối không commit; kiểm tra `git ls-files ACCESS.md` rỗng): gồm Admin, **Read-Only Observer** (truy cập dashboard/logs/traces/alerts), TA 1, TA 2, Student 1, Student 2, thông số `load/` (`CLASS_ID=class_pa5_cs101`, `INVITE_CODE=PA5-CS101`, `TA`, `OBSERVER`), kèm **ghi chú hướng dẫn giảng viên đặt `deadline` ngắn (ví dụ `+2 phút`) khi tạo lab ở Bước 1 Walkthrough** theo đúng `FAQ-12`. Kiểm thử đăng nhập thành công **6/6 tài khoản** (và xác nhận `marking_observer` read-only trả `403` cho thao tác ghi).
+    - Thu thập bằng chứng diễn tập `deploy/rollback.sh` từ Khoa và chạy dry-run [`scripts/e2e-pa5-walkthrough.mjs`](../../scripts/e2e-pa5-walkthrough.mjs) + kiểm tra Tiêu chí 3 (`OBSERVER`: log 3 service không lộ API key/PII/`sanitized_prompt`, Trace Waterfall xuyên queue, Dashboard 6 nhóm chỉ số, Alert History đã từng `FIRING`) trên URL public trước khi tag `pa5`.
+    - **Phương án 1 (URL video cố định trước khi tag `pa5`):** Tạo trước 1 thư mục Google Drive công khai (*Anyone with the link can view*) để điền sẵn vào `PA5.md` ở `N2` → sau khi push tag `pa5` và Khoa deploy xong đúng commit `pa5` (xác nhận `GET /api/version` & footer khớp `pa5`), quay **1 video màn hình liên tục `<= 10 phút`** trên `https://leetkob.mangament.io.vn/` thực hiện đủ **6 bước của Tiêu chí 2** (quay rõ SSE không reload trang, SV2 có 2 khoản trừ cho cả 1 khiếu nại bị bác theo `FAQ-14` lẫn 1 khiếu nại được chấp nhận đổi điểm, lướt nhanh `marking_observer`), rồi tải video vào đúng thư mục Google Drive đó (không phát sinh thêm commit sau tag `pa5`).
+    - Phối hợp Khoa theo dõi giữ VPS & HTTPS deployment sống liên tục xuyên suốt cửa sổ chấm bài (kiểm tra `/api/health` & `/api/version` trên 2 mốc độc lập cách nhau > 6 giờ; tuyệt đối không đổi commit khác `pa5` sau hạn nộp!).
+  - **Tiêu chuẩn hoàn thành (DoD):** URL HTTPS sống ổn định trên 2 lần kiểm tra độc lập cách nhau > 6 giờ; `GET /api/version` & Footer = commit `pa5`; 6/6 tài khoản trong `ACCESS.md` đăng nhập & phân quyền đúng; có bằng chứng `rollback.sh` từ Khoa; video walkthrough rõ nét ≤ 10 phút quay sau khi tag `pa5` mở được ở chế độ ẩn danh.
 
 - [ ] **N2 · Hoàn Thiện `PA5.md`, `AI-LOG.md`, `SELF_ASSESSMENT_REPORT.md`, Push Tag `pa5` & Đóng Gói ZIP Nộp Bài (`7%` · `1.5 SP` · Tiêu chí 6 & Hand-in).**
   - _Nhánh:_ `docs/pa5-submission-handover`
@@ -209,7 +212,7 @@ flowchart TD
 
     subgraph W3["Chặng 3 · 13/12 – 14/12: Post-Mortem & Diễn tập Public Deployment"]
         D6["Duy (D6 · 8%): Viết docs/postmortem/YYYY-MM-DD-slug.md (7 mục, dẫn chứng từng mốc + follow-up)"]
-        N1["Ninh (N1 · 8%): Deploy commit pa5 lên VPS HTTPS, test rollback, tạo ACCESS.md"]
+        N1["Ninh (N1 · 8%): ACCESS.md (6 TK), dry-run walkthrough/OBSERVER, video pa5 (GDrive) · Khoa hỗ trợ SSH deploy/rollback/seed"]
     end
 
     subgraph W4["Chặng 4 · 15/12 – 16/12 (trước 22:00): Tag pa5, Video & Đóng gói Nộp bài"]
@@ -231,14 +234,14 @@ flowchart TD
     N1 --> N2
 ```
 
-| Mốc chốt                   | Người giao → Người nhận                             | Điều kiện hoàn thành để chuyển bước                                                                                                                                                                                                                                      |
-| -------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Tối 09/12**              | Khoa (`K1`) & Duy (`D1`, `D2`) → Duy (`D3`)         | `GET /version`, UI footer, `rollback.sh`, `e2e-pa5-walkthrough.mjs` (đủ cả rejected & accepted appeal + `resolvedByName`/`resolvedAt`) và `checker` trả `hardRulesMs` + `modelSpans` + JSON logs đã merge vào `main` (chưa đụng VPS PA#4).                               |
-| **Tối 10/12**              | Duy (`D3`, `D4`) → Duy (`D5`) & Ninh (`N1`)         | Tra cứu log cả 3 service theo 1 `submissionId` (không trả `sanitized_prompt`), Trace Waterfall xuyên hàng đợi, Dashboard đủ 6 nhóm chỉ số, tài khoản `OBSERVER` read-only và SLO Alert đã hoạt động xanh CI.                                                            |
-| **Tối 12/12**              | Duy (`D5`) & Khoa (`K2`) → Duy (`D6`) & Ninh (`N1`) | Load test 80 SV trong `load/` (Docker không mount, tự tạo lab & 80 SV mới) chạy đạt **80/80 < 15 phút, 0 trùng, 0 `5xx`** trên deployment thật (sandbox ON); đã có ảnh dashboard lúc tải, commit tối ưu nút cổ chai và `load/RESULT.md`.                                |
-| **Tối 14/12**              | Duy (`D6`) & Khoa (`K2`) → Ninh (`N2`)              | Hoàn tất `docs/postmortem/<YYYY-MM-DD>-<slug>.md` đủ 7 mục, 100% mốc timeline khớp log/alert/commit thật, ≥ 1 follow-up đã `Done` & link commit, ≥ 1 follow-up cải thiện phát hiện.                                                                                      |
+| Mốc chốt                   | Người giao → Người nhận                             | Điều kiện hoàn thành để chuyển bước                                                                                                                                                                                                                                                                               |
+| -------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Tối 09/12**              | Khoa (`K1`) & Duy (`D1`, `D2`) → Duy (`D3`)         | `GET /version`, UI footer, `rollback.sh`, `e2e-pa5-walkthrough.mjs` (đủ cả rejected & accepted appeal + `resolvedByName`/`resolvedAt`) và `checker` trả `hardRulesMs` + `modelSpans` + JSON logs đã merge vào `main` (chưa đụng VPS PA#4).                                                                        |
+| **Tối 10/12**              | Duy (`D3`, `D4`) → Duy (`D5`) & Ninh (`N1`)         | Tra cứu log cả 3 service theo 1 `submissionId` (không trả `sanitized_prompt`), Trace Waterfall xuyên hàng đợi, Dashboard đủ 6 nhóm chỉ số, tài khoản `OBSERVER` read-only và SLO Alert đã hoạt động xanh CI.                                                                                                      |
+| **Tối 12/12**              | Duy (`D5`) & Khoa (`K2`) → Duy (`D6`) & Ninh (`N1`) | Load test 80 SV trong `load/` (Docker không mount, tự tạo lab & 80 SV mới) chạy đạt **80/80 < 15 phút, 0 trùng, 0 `5xx`** trên deployment thật (sandbox ON); đã có ảnh dashboard lúc tải, commit tối ưu nút cổ chai và `load/RESULT.md`.                                                                          |
+| **Tối 14/12**              | Duy (`D6`) & Khoa (`K2`) → Ninh (`N2`)              | Hoàn tất `docs/postmortem/<YYYY-MM-DD>-<slug>.md` đủ 7 mục, 100% mốc timeline khớp log/alert/commit thật, ≥ 1 follow-up đã `Done` & link commit, ≥ 1 follow-up cải thiện phát hiện.                                                                                                                               |
 | **Chiều 15/12**            | Ninh (`N1`, `N2`) + Cả nhóm duyệt chéo              | Chốt commit `pa5`, push tag `pa5`, deploy đúng commit `pa5` lên `https://leetkob.mangament.io.vn/`, xác nhận `GET /api/version` & footer khớp `pa5`, quay xong video walkthrough ≤ 10 phút (đủ 2 khoản trừ cho rejected + accepted), hoàn thiện `PA5.md`, `AI-LOG.md`, `SELF_ASSESSMENT_REPORT.md` & `ACCESS.md`. |
-| **Trước 22:00 ngày 16/12** | Ninh (`N2`)                                         | Kiểm tra bản giải nén `23120244-23120285-23120314_<tổng>.zip` (có `.git` + `ACCESS.md`, không dính `.env` / `node_modules`) và nộp trên Classroom; giữ VPS sống nguyên bản `pa5` đến **22:00 ngày 23/12/2026**.                                                          |
+| **Trước 22:00 ngày 16/12** | Ninh (`N2`)                                         | Kiểm tra bản giải nén `23120244-23120285-23120314_<tổng>.zip` (có `.git` + `ACCESS.md`, không dính `.env` / `node_modules`) và nộp trên Classroom; giữ VPS sống nguyên bản `pa5` đến **22:00 ngày 23/12/2026**.                                                                                                   |
 
 ---
 

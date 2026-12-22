@@ -5,8 +5,10 @@ import { centipointsToPoints, pointsToCentipoints } from '../src/persistence/map
 import {
   CONSTRAINT_REVISIONS_MIGRATION_VERSION,
   HARDENING_MIGRATION_VERSION,
+  LAB_SAMPLE_SEED_MIGRATION_VERSION,
   LATEST_MIGRATION_VERSION,
   listMigrationPairs,
+  OBSERVABILITY_TRACES_MIGRATION_VERSION,
   REFRESH_TOKENS_MIGRATION_VERSION,
   REQUIRED_MIGRATION_VERSION,
   rollbackLastMigration,
@@ -173,6 +175,8 @@ describe('Database Hardening: Migrations, Config, Centipoints & Worker Outbox', 
         HARDENING_MIGRATION_VERSION,
         REFRESH_TOKENS_MIGRATION_VERSION,
         CONSTRAINT_REVISIONS_MIGRATION_VERSION,
+        LAB_SAMPLE_SEED_MIGRATION_VERSION,
+        OBSERVABILITY_TRACES_MIGRATION_VERSION,
         LATEST_MIGRATION_VERSION,
       ]);
 
@@ -181,6 +185,27 @@ describe('Database Hardening: Migrations, Config, Centipoints & Worker Outbox', 
 
       const rolledBackLatest = await rollbackLastMigration(pool);
       expect(rolledBackLatest).toBe(LATEST_MIGRATION_VERSION);
+      expect(appliedVersions).toEqual([
+        REQUIRED_MIGRATION_VERSION,
+        HARDENING_MIGRATION_VERSION,
+        REFRESH_TOKENS_MIGRATION_VERSION,
+        CONSTRAINT_REVISIONS_MIGRATION_VERSION,
+        LAB_SAMPLE_SEED_MIGRATION_VERSION,
+        OBSERVABILITY_TRACES_MIGRATION_VERSION,
+      ]);
+
+      const rolledBackObservability = await rollbackLastMigration(pool);
+      expect(rolledBackObservability).toBe(OBSERVABILITY_TRACES_MIGRATION_VERSION);
+      expect(appliedVersions).toEqual([
+        REQUIRED_MIGRATION_VERSION,
+        HARDENING_MIGRATION_VERSION,
+        REFRESH_TOKENS_MIGRATION_VERSION,
+        CONSTRAINT_REVISIONS_MIGRATION_VERSION,
+        LAB_SAMPLE_SEED_MIGRATION_VERSION,
+      ]);
+
+      const rolledBackSampleSeed = await rollbackLastMigration(pool);
+      expect(rolledBackSampleSeed).toBe(LAB_SAMPLE_SEED_MIGRATION_VERSION);
       expect(appliedVersions).toEqual([
         REQUIRED_MIGRATION_VERSION,
         HARDENING_MIGRATION_VERSION,

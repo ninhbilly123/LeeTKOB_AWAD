@@ -1245,6 +1245,20 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                                                 {existingAppeal.taDecisionReason}
                                               </div>
                                             )}
+                                            {existingAppeal.status !== 'PENDING' && (
+                                              <div className="field-hint">
+                                                Người quyết định:{' '}
+                                                <strong>
+                                                  {existingAppeal.resolvedByName ??
+                                                    existingAppeal.resolvedBy ??
+                                                    'TA'}
+                                                </strong>{' '}
+                                                • Lúc:{' '}
+                                                {existingAppeal.resolvedAt
+                                                  ? formatDateTimeVi(existingAppeal.resolvedAt)
+                                                  : '—'}
+                                              </div>
+                                            )}
                                           </div>
                                         ) : canAppealSubmission && findingId ? (
                                           isAppealWindowOpen ? (
@@ -1385,10 +1399,20 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                                     Khiếu nại đã được TA chấp nhận — đã gỡ khoản trừ (FAQ-13)
                                   </strong>
                                   {acceptedAppeals.map((apl) => (
-                                    <div key={apl.id}>
-                                      <strong className="mono">{apl.constraintCode}</strong> (gỡ -
-                                      {apl.deduction} điểm): <strong>Phản hồi TA:</strong>{' '}
-                                      {apl.taDecisionReason}
+                                    <div key={apl.id} style={{ display: 'grid', gap: '0.15rem' }}>
+                                      <div>
+                                        <strong className="mono">{apl.constraintCode}</strong> (gỡ -
+                                        {apl.deduction} điểm): <strong>Phản hồi TA:</strong>{' '}
+                                        {apl.taDecisionReason}
+                                      </div>
+                                      <div style={{ fontSize: '0.82rem', opacity: 0.92 }}>
+                                        Người quyết định:{' '}
+                                        <strong>
+                                          {apl.resolvedByName ?? apl.resolvedBy ?? 'TA'}
+                                        </strong>{' '}
+                                        • Lúc:{' '}
+                                        {apl.resolvedAt ? formatDateTimeVi(apl.resolvedAt) : '—'}
+                                      </div>
                                     </div>
                                   ))}
                                 </div>

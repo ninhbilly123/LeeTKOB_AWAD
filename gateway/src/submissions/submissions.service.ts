@@ -64,6 +64,7 @@ export interface GradeAppealView {
   status: GradeAppealStatus;
   taDecisionReason: string | null;
   resolvedBy: string | null;
+  resolvedByName: string | null;
   createdAt: string;
   resolvedAt: string | null;
 }
@@ -192,6 +193,7 @@ export class SubmissionsService {
     code: string,
     idempotencyKey: string,
     receivedAt: number = Date.now(),
+    traceId?: string,
   ): Promise<SubmissionResponse> {
     const payloadHash = createHash('sha256').update(JSON.stringify({ labId, code })).digest('hex');
     return this.store.createSubmissionAtomicAsync({
@@ -201,6 +203,7 @@ export class SubmissionsService {
       idempotencyKey,
       payloadHash,
       receivedAt,
+      traceId,
     });
   }
 
@@ -351,8 +354,20 @@ export class SubmissionsService {
         ? this.store.listPostPublishScoreAdjustmentsAsync(submission.id, lab.publishedAt)
         : Promise.resolve<StudentScoreAdjustmentItem[]>([]),
     ]);
-    const appeals = rawAppeals.map((appeal) =>
-      this.toGradeAppealView(lab, appeal, findingById.get(appeal.findingId)),
+    const resolverNameCache = new Map<string, string>();
+    const appeals = await Promise.all(
+      rawAppeals.map(async (appeal) => {
+        const resolvedByName = appeal.resolvedBy
+          ? await this.resolveUserDisplayName(appeal.resolvedBy, resolverNameCache)
+          : null;
+        return this.toGradeAppealView(
+          lab,
+          appeal,
+          findingById.get(appeal.findingId),
+          undefined,
+          resolvedByName,
+        );
+      }),
     );
 
     const hasManualScore = submission.manualScore !== null && submission.manualScore !== undefined;
@@ -664,8 +679,8 @@ export class SubmissionsService {
     });
     const findings = await this.store.getSubmissionFindingsAsync(submissionId);
     const finding = findings.find((f) => f.id === findingId);
-    const studentName = await this.resolveStudentDisplayName(userId);
-    return this.toGradeAppealView(lab, appeal, finding, studentName);
+    const studentName = await this.resolveUserDisplayName(userId);
+    return this.toGradeAppealView(lab, appeal, finding, studentName, null);
   }
 
   async listGradeAppealsForTa(
@@ -681,7 +696,7 @@ export class SubmissionsService {
       ? allAppeals.filter((a) => a.status === statusFilter)
       : allAppeals;
 
-    const studentNameCache = new Map<string, string>();
+    const userNameCache = new Map<string, string>();
     const findingsCache = new Map<string, ConstraintFindingRecord[]>();
 
     const appeals = await Promise.all(
@@ -695,11 +710,11 @@ export class SubmissionsService {
         const finding = findingsCache
           .get(appeal.submissionId)
           ?.find((f) => f.id === appeal.findingId);
-        const studentName = await this.resolveStudentDisplayName(
-          appeal.studentId,
-          studentNameCache,
-        );
-        return this.toGradeAppealView(lab, appeal, finding, studentName);
+        const studentName = await this.resolveUserDisplayName(appeal.studentId, userNameCache);
+        const resolvedByName = appeal.resolvedBy
+          ? await this.resolveUserDisplayName(appeal.resolvedBy, userNameCache)
+          : null;
+        return this.toGradeAppealView(lab, appeal, finding, studentName, resolvedByName);
       }),
     );
 
@@ -731,8 +746,13 @@ export class SubmissionsService {
     });
     const findings = await this.store.getSubmissionFindingsAsync(resolved.submissionId);
     const finding = findings.find((f) => f.id === resolved.findingId);
-    const studentName = await this.resolveStudentDisplayName(resolved.studentId);
-    return this.toGradeAppealView(lab, resolved, finding, studentName);
+    const [studentName, resolvedByName] = await Promise.all([
+      this.resolveUserDisplayName(resolved.studentId),
+      resolved.resolvedBy
+        ? this.resolveUserDisplayName(resolved.resolvedBy)
+        : Promise.resolve(null),
+    ]);
+    return this.toGradeAppealView(lab, resolved, finding, studentName, resolvedByName);
   }
 
   private toGradeAppealView(
@@ -740,6 +760,7 @@ export class SubmissionsService {
     appeal: GradeAppealRecord,
     finding?: ConstraintFindingRecord,
     studentName?: string,
+    resolvedByName?: string | null,
   ): GradeAppealView {
     const constraintCode = finding?.constraintCode ?? appeal.findingId;
     const constraintDef = (lab.constraints ?? []).find((c) => (c.code ?? c.id) === constraintCode);
@@ -767,12 +788,19 @@ export class SubmissionsService {
       status: appeal.status,
       taDecisionReason: appeal.taDecisionReason,
       resolvedBy: appeal.resolvedBy,
+      resolvedByName: appeal.resolvedBy ? (resolvedByName ?? appeal.resolvedBy) : null,
       createdAt: appeal.createdAt,
       resolvedAt: appeal.resolvedAt,
     };
   }
 
   private async requireLabAccess(labId: string, userId: string, role: UserRole): Promise<Lab> {
+    if (role === 'OBSERVER') {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Read-only OBSERVER accounts may only access system observability endpoints.',
+      );
+    }
     const lab = await this.labsStore.getLabAsync(labId);
     if (!lab) {
       throw problemException(
@@ -811,7 +839,7 @@ export class SubmissionsService {
     userId: string,
     role: UserRole,
   ): Promise<Lab> {
-    if (role === 'STUDENT') {
+    if (role !== 'TA' && role !== 'ADMIN') {
       throw problemException(
         HttpStatus.FORBIDDEN,
         'Only Teaching Assistants or Administrators may access lab review endpoints.',
@@ -820,18 +848,25 @@ export class SubmissionsService {
     return this.requireLabAccess(labId, userId, role);
   }
 
-  private async resolveStudentDisplayName(
-    studentId: string,
+  private async resolveUserDisplayName(
+    userId: string,
     cache?: Map<string, string>,
   ): Promise<string> {
-    const cached = cache?.get(studentId);
+    const cached = cache?.get(userId);
     if (cached) {
       return cached;
     }
-    const user = await this.authStore.findUserByIdAsync(studentId);
-    const displayName = user?.displayName ?? user?.username ?? studentId;
-    cache?.set(studentId, displayName);
+    const user = await this.authStore.findUserByIdAsync(userId);
+    const displayName = user?.displayName ?? user?.username ?? userId;
+    cache?.set(userId, displayName);
     return displayName;
+  }
+
+  private resolveStudentDisplayName(
+    studentId: string,
+    cache?: Map<string, string>,
+  ): Promise<string> {
+    return this.resolveUserDisplayName(studentId, cache);
   }
 
   private toTaReviewFindingView(

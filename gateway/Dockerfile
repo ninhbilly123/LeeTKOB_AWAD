@@ -25,6 +25,11 @@ RUN npm ci --omit=dev --workspace=gateway --include-workspace-root=false
 COPY --from=builder /app/gateway/dist ./gateway/dist
 COPY --from=builder /app/gateway/migrations ./gateway/migrations
 
+ARG APP_COMMIT_SHA=dev
+ARG APP_BUILD_TIME=
+ENV APP_COMMIT_SHA=${APP_COMMIT_SHA}
+ENV APP_BUILD_TIME=${APP_BUILD_TIME}
+
 RUN chown -R node:node /app
 USER node
 

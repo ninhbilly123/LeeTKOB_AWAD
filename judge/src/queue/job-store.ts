@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Client, Pool } from 'pg';
+import { sanitizeWorkerMetadata } from '../observability/structured-logger';
 import type {
   CheckerCompletionInput,
   JudgeCompletionInput,
@@ -8,6 +9,8 @@ import type {
   SubmissionJob,
   SubmissionJobStage,
   SubmissionTestResult,
+  WorkerObservabilityLogInput,
+  WorkerTraceSpanInput,
 } from '../types';
 
 export interface PgQueryResult<R = Record<string, unknown>> {
@@ -47,6 +50,8 @@ export interface WorkerJobStore {
   requeueStaleJobs(staleAfterSeconds: number): Promise<number>;
   countLabModelCalls(labId: string): Promise<number>;
   getLlmUsageSummary?(labId: string): Promise<LlmUsageSummary>;
+  recordTraceSpans?(spans: WorkerTraceSpanInput[]): Promise<void>;
+  recordObservabilityLogs?(logs: WorkerObservabilityLogInput[]): Promise<void>;
   ping?(): Promise<boolean>;
   startListening(onNotify: () => void): Promise<void>;
   close(): Promise<void>;
@@ -197,8 +202,14 @@ export class PostgresJobStore implements WorkerJobStore {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      const res = await client.query<{ id: string; payload: unknown }>(
-        `SELECT id, payload
+      const res = await client.query<{
+        id: string;
+        payload: unknown;
+        trace_id?: string | null;
+        created_at?: string | Date;
+        updated_at?: string | Date;
+      }>(
+        `SELECT id, payload, trace_id, created_at, updated_at
          FROM submission_jobs
          WHERE stage = $1 AND status = 'PENDING' AND available_at <= NOW()
          ORDER BY available_at ASC, created_at ASC
@@ -222,6 +233,18 @@ export class PostgresJobStore implements WorkerJobStore {
       );
 
       const job = parseJsonColumn<SubmissionJob>(row.payload, {} as SubmissionJob);
+      const traceId =
+        typeof row.trace_id === 'string' && row.trace_id.trim().length > 0
+          ? row.trace_id.trim()
+          : (job.traceId ?? null);
+      const toIso = (val: unknown, fallback: string): string => {
+        if (val instanceof Date) return val.toISOString();
+        if (typeof val === 'string' && val.trim().length > 0) return val;
+        return fallback;
+      };
+      const createdAt = toIso(row.created_at, job.createdAt);
+      const stageEnqueuedAt = stage === 'CHECK' ? toIso(row.updated_at, createdAt) : createdAt;
+
       if (stage === 'JUDGE' && job.submissionId) {
         await client.query(
           "UPDATE submissions SET pipeline_status = 'JUDGING' WHERE id = $1 AND pipeline_status = 'QUEUED'",
@@ -231,7 +254,15 @@ export class PostgresJobStore implements WorkerJobStore {
       }
 
       await client.query('COMMIT');
-      return { ...job, id: jobId, stage, status: 'PROCESSING' };
+      return {
+        ...job,
+        id: jobId,
+        traceId,
+        createdAt,
+        stageEnqueuedAt,
+        stage,
+        status: 'PROCESSING',
+      };
     } catch (err) {
       try {
         await client.query('ROLLBACK');
@@ -753,6 +784,63 @@ export class PostgresJobStore implements WorkerJobStore {
       totalCostMicros: Number(row?.total_cost_micros ?? 0),
     };
   }
+
+  async recordTraceSpans(spans: WorkerTraceSpanInput[]): Promise<void> {
+    if (spans.length === 0) {
+      return;
+    }
+    for (const span of spans) {
+      const safeMeta = sanitizeWorkerMetadata(span.metadata);
+      await this.pool.query(
+        `INSERT INTO submission_trace_spans (
+           id, submission_id, trace_id, service, span_name, status,
+           started_at, ended_at, duration_ms, metadata_json
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          span.id,
+          span.submissionId,
+          span.traceId,
+          span.service,
+          span.spanName,
+          span.status,
+          span.startedAt,
+          span.endedAt,
+          Math.max(0, Math.round(span.durationMs)),
+          JSON.stringify(safeMeta),
+        ],
+      );
+    }
+  }
+
+  async recordObservabilityLogs(logs: WorkerObservabilityLogInput[]): Promise<void> {
+    if (logs.length === 0) {
+      return;
+    }
+    for (const entry of logs) {
+      const safeMeta = sanitizeWorkerMetadata(entry.metadata);
+      await this.pool.query(
+        `INSERT INTO observability_logs (
+           id, ts, level, service, trace_id, request_id, submission_id,
+           lab_id, event, duration_ms, metadata_json
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          entry.id,
+          entry.ts,
+          entry.level,
+          entry.service,
+          entry.traceId,
+          entry.requestId,
+          entry.submissionId,
+          entry.labId,
+          entry.event,
+          entry.durationMs,
+          JSON.stringify(safeMeta),
+        ],
+      );
+    }
+  }
 }
 
 export interface InMemorySubmissionState {
@@ -781,6 +869,8 @@ export class InMemoryJobStore implements WorkerJobStore {
   readonly callLogs = new Map<string, Map<number, ModelCallLog>>();
   readonly jobLocks = new Map<string, string | null>();
   readonly leaseRenewals = new Map<string, number>();
+  readonly traceSpans: WorkerTraceSpanInput[] = [];
+  readonly observabilityLogs: WorkerObservabilityLogInput[] = [];
   private listeners: Array<() => void> = [];
 
   async ping(): Promise<boolean> {
@@ -917,6 +1007,7 @@ export class InMemoryJobStore implements WorkerJobStore {
         job.status = 'PENDING';
         job.attempts = 0;
         job.lastError = null;
+        job.stageEnqueuedAt = input.judgedAt;
         for (const notify of this.listeners) {
           notify();
         }
@@ -1055,6 +1146,24 @@ export class InMemoryJobStore implements WorkerJobStore {
       }
     }
     return { labCalls, labCostMicros, totalCostMicros };
+  }
+
+  async recordTraceSpans(spans: WorkerTraceSpanInput[]): Promise<void> {
+    for (const span of spans) {
+      this.traceSpans.push({
+        ...span,
+        metadata: sanitizeWorkerMetadata(span.metadata),
+      });
+    }
+  }
+
+  async recordObservabilityLogs(logs: WorkerObservabilityLogInput[]): Promise<void> {
+    for (const entry of logs) {
+      this.observabilityLogs.push({
+        ...entry,
+        metadata: sanitizeWorkerMetadata(entry.metadata),
+      });
+    }
   }
 
   async startListening(onNotify: () => void): Promise<void> {

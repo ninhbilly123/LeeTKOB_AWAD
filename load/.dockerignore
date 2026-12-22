@@ -1,0 +1,7 @@
+RESULT.md
+*.spec.mjs
+screenshots/
+.env
+.env.*
+*.log
+node_modules/

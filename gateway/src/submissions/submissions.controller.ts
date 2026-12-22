@@ -197,7 +197,9 @@ export class SubmissionsController {
       body.code,
       idempotencyKey,
       req.receivedAt,
+      req.requestId,
     );
+    req.submissionId = result.id;
 
     res.setHeader('Location', `/labs/${labId}/submissions/${result.id}`);
     res.setHeader('Idempotency-Key', idempotencyKey);
@@ -576,6 +578,12 @@ export class SubmissionLookupController {
     @Req() req: JwtAuthenticatedRequest,
     @Res() res: Response,
   ) {
+    if (req.user.role === 'OBSERVER') {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Read-only OBSERVER accounts may only access system observability endpoints.',
+      );
+    }
     const sub = await this.submissionsService.getSubmission(submissionId);
     if (!sub) {
       throw problemException(HttpStatus.NOT_FOUND, `Submission '${submissionId}' was not found.`);
@@ -599,6 +607,12 @@ export class SubmissionLookupController {
     @Param('submissionId') submissionId: string,
     @Req() req: JwtAuthenticatedRequest,
   ) {
+    if (req.user.role === 'OBSERVER') {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Read-only OBSERVER accounts may only access system observability endpoints.',
+      );
+    }
     const sub = await this.submissionsService.getSubmission(submissionId);
     if (!sub) {
       throw problemException(HttpStatus.NOT_FOUND, `Submission '${submissionId}' was not found.`);
@@ -613,6 +627,12 @@ export class SubmissionLookupController {
 
   @Get(':submissionId')
   async getById(@Param('submissionId') submissionId: string, @Req() req: JwtAuthenticatedRequest) {
+    if (req.user.role === 'OBSERVER') {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'Read-only OBSERVER accounts may only access system observability endpoints.',
+      );
+    }
     const sub = await this.submissionsService.getSubmission(submissionId);
     if (!sub) {
       throw problemException(HttpStatus.NOT_FOUND, `Submission '${submissionId}' was not found.`);

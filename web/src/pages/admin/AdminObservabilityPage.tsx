@@ -1,16 +1,35 @@
-import { useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { useApiClient } from '../../api/api-context';
 import { useAuth } from '../../auth/auth-context-core';
 import { ProblemBanner } from '../../components/ProblemBanner';
 import tableStyles from '../../components/ResponsiveTable.module.css';
 import { ForbiddenPanel, LoadingPanel } from '../../components/StatePanels';
 import { useRouter } from '../../router/router-core';
-import type { AdminObservabilitySnapshot, LabCapStatus } from '../../types/observability';
+import type {
+  AdminObservabilitySnapshot,
+  LabCapStatus,
+  ObservabilityLogEntry,
+  ObservabilityServiceName,
+  SloAlertsResponse,
+  SubmissionTraceSpan,
+  SubmissionTraceView,
+  UnsureReason,
+} from '../../types/observability';
 import { isApiError, type Rfc9457ProblemDetails } from '../../types/problem-details';
 import styles from './AdminObservabilityPage.module.css';
 
-function formatMs(val: number | null): string {
-  if (val === null) return '—';
+const UNSURE_REASONS: ReadonlyArray<UnsureReason> = [
+  'MODEL_UNSURE',
+  'SCHEMA_INVALID',
+  'EVIDENCE_MISMATCH',
+  'TIMEOUT',
+  'COST_CAP_EXCEEDED',
+  'MODEL_OFF',
+  'PROVIDER_ERROR',
+];
+
+function formatMs(val: number | null | undefined): string {
+  if (val === null || val === undefined) return '—';
   return `${val.toLocaleString('en-US')} ms`;
 }
 
@@ -24,17 +43,91 @@ function formatCapLabel(status: LabCapStatus): string {
   return 'Bình thường';
 }
 
+function formatTimestamp(iso: string): string {
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return iso;
+  return new Date(parsed).toLocaleString('vi-VN');
+}
+
+function serviceBadgeClass(service: ObservabilityServiceName): string {
+  if (service === 'gateway') return styles.serviceGateway;
+  if (service === 'judge-worker') return styles.serviceJudge;
+  return styles.serviceChecker;
+}
+
+function spanBarClass(span: SubmissionTraceSpan): string {
+  if (span.status === 'ERROR') return styles.barError;
+  if (span.service === 'gateway') return styles.barGateway;
+  if (span.service === 'judge-worker') return styles.barJudge;
+  return styles.barChecker;
+}
+
+function summarizeMetadata(metadata: Record<string, unknown>): string {
+  const entries = Object.entries(metadata).filter(([, v]) => v !== null && v !== undefined);
+  if (entries.length === 0) return '—';
+  return entries
+    .slice(0, 6)
+    .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
+    .join(' · ');
+}
+
+function formatSpanExtraDetails(span: SubmissionTraceSpan): string | null {
+  const m = span.metadata;
+  if (span.spanName === 'checker.llm_call') {
+    const parts: string[] = [];
+    if (m.model) parts.push(`Model: ${String(m.model)}`);
+    if (m.inputTokens !== undefined || m.outputTokens !== undefined) {
+      parts.push(`Tokens: ${String(m.inputTokens ?? 0)} in / ${String(m.outputTokens ?? 0)} out`);
+    }
+    if (typeof m.estimatedCostUsd === 'number') {
+      parts.push(`Chi phí: $${m.estimatedCostUsd.toFixed(6)}`);
+    }
+    if (m.callStatus) parts.push(`Trạng thái: ${String(m.callStatus)}`);
+    return parts.length > 0 ? parts.join(' · ') : null;
+  }
+  const summary = summarizeMetadata(m);
+  return summary === '—' ? null : summary;
+}
+
 export function AdminObservabilityPage() {
   const api = useApiClient();
   const { session, logout, setExpiredMessage } = useAuth();
   const { navigate } = useRouter();
 
+  const isObserver = session?.user.role === 'OBSERVER';
+
   const [snapshot, setSnapshot] = useState<AdminObservabilitySnapshot | null>(null);
+  const [alerts, setAlerts] = useState<SloAlertsResponse | null>(null);
+  const [logs, setLogs] = useState<ObservabilityLogEntry[]>([]);
+  const [trace, setTrace] = useState<SubmissionTraceView | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [evaluatingSlo, setEvaluatingSlo] = useState(false);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [traceLoading, setTraceLoading] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [statusAnnouncement, setStatusAnnouncement] = useState<string | null>(null);
   const [problem, setProblem] = useState<Rfc9457ProblemDetails | null>(null);
+
+  const [logSubmissionFilter, setLogSubmissionFilter] = useState('');
+  const [logTraceFilter, setLogTraceFilter] = useState('');
+  const [traceSubmissionInput, setTraceSubmissionInput] = useState('');
+
+  const handleApiError = useCallback(
+    (err: unknown) => {
+      if (isApiError(err)) {
+        if (err.status === 401) {
+          logout();
+          setExpiredMessage('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+          navigate('/login', { replace: true });
+          return;
+        }
+        setProblem(err.problem);
+      }
+    },
+    [logout, navigate, setExpiredMessage],
+  );
 
   const fetchMetrics = useCallback(
     async (isManualRefresh = false) => {
@@ -48,28 +141,110 @@ export function AdminObservabilityPage() {
       try {
         const data = await api.getAdminObservability(session.accessToken);
         setSnapshot(data);
+
+        const secondaryTasks: Promise<void>[] = [];
+        if (api.getObservabilityAlerts) {
+          secondaryTasks.push(
+            api
+              .getObservabilityAlerts(session.accessToken, 50)
+              .then((alertData) => setAlerts(alertData))
+              .catch(() => undefined),
+          );
+        }
+        if (api.getObservabilityLogs && !isManualRefresh) {
+          secondaryTasks.push(
+            api
+              .getObservabilityLogs(session.accessToken, { limit: 40 })
+              .then((logData) => setLogs(logData.items))
+              .catch(() => undefined),
+          );
+        }
+        await Promise.all(secondaryTasks);
+
         if (isManualRefresh) {
           setStatusAnnouncement(
             `Đã cập nhật số liệu lúc ${new Date(data.generatedAt).toLocaleTimeString('vi-VN')}.`,
           );
         }
       } catch (err) {
-        if (isApiError(err)) {
-          if (err.status === 401) {
-            logout();
-            setExpiredMessage('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
-            navigate('/login', { replace: true });
-            return;
-          }
-          setProblem(err.problem);
-        }
+        handleApiError(err);
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [api, logout, navigate, session, setExpiredMessage],
+    [api, handleApiError, session],
   );
+
+  const fetchFilteredLogs = useCallback(
+    async (submissionId?: string, traceId?: string) => {
+      if (!session || !api.getObservabilityLogs) return;
+      setLogsLoading(true);
+      try {
+        const res = await api.getObservabilityLogs(session.accessToken, {
+          submissionId: submissionId?.trim() || undefined,
+          traceId: traceId?.trim() || undefined,
+          limit: 100,
+        });
+        setLogs(res.items);
+      } catch (err) {
+        handleApiError(err);
+      } finally {
+        setLogsLoading(false);
+      }
+    },
+    [api, handleApiError, session],
+  );
+
+  const fetchTrace = useCallback(
+    async (submissionId: string) => {
+      const trimmed = submissionId.trim();
+      if (!session || !api.getSubmissionTrace || !trimmed) return;
+      setTraceLoading(true);
+      setTraceSubmissionInput(trimmed);
+      try {
+        const res = await api.getSubmissionTrace(session.accessToken, trimmed);
+        setTrace(res);
+      } catch (err) {
+        handleApiError(err);
+      } finally {
+        setTraceLoading(false);
+      }
+    },
+    [api, handleApiError, session],
+  );
+
+  const handleEvaluateSlosNow = async () => {
+    if (!session || isObserver || !api.triggerSloEvaluation) return;
+    setEvaluatingSlo(true);
+    try {
+      const updated = await api.triggerSloEvaluation(session.accessToken, 50);
+      setAlerts(updated);
+      setStatusAnnouncement(
+        `Đã chạy đánh giá SLO lúc ${new Date(updated.evaluatedAt).toLocaleTimeString('vi-VN')}.`,
+      );
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setEvaluatingSlo(false);
+    }
+  };
+
+  const handleLogSearchSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void fetchFilteredLogs(logSubmissionFilter, logTraceFilter);
+  };
+
+  const handleClearLogFilters = () => {
+    setLogSubmissionFilter('');
+    setLogTraceFilter('');
+    void fetchFilteredLogs('', '');
+  };
+
+  const handleTraceSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void fetchTrace(traceSubmissionInput);
+  };
 
   useEffect(() => {
     void fetchMetrics(false);
@@ -97,18 +272,36 @@ export function AdminObservabilityPage() {
         ? styles.budgetWarn
         : styles.budgetOk;
 
+  const http5m = snapshot?.http?.window5m;
+  const http1m = snapshot?.http?.window1m;
+  const http15m = snapshot?.http?.window15m;
+  const unsureMetrics = snapshot?.unsure;
+
+  const traceMinStartMs =
+    trace && trace.spans.length > 0
+      ? Math.min(...trace.spans.map((s) => Date.parse(s.startedAt)))
+      : 0;
+  const traceTotalSpanMs = Math.max(1, trace?.totalDurationMs ?? 0);
+
   return (
     <div className="container-page">
       <div className={styles.headerRow}>
         <div>
           <h1 id="main-content" tabIndex={-1} style={{ margin: 0 }}>
-            Giám sát hệ thống &amp; Chi phí LLM (Admin)
+            {isObserver
+              ? 'Giám sát hệ thống (Chỉ đọc — Observer)'
+              : 'Giám sát hệ thống & Chi phí LLM (Admin)'}
           </h1>
           <p style={{ margin: '0.25rem 0 0', color: 'var(--text-secondary)' }}>
-            Theo dõi đủ 5 chỉ số vận hành <code>I4</code> (độ sâu hàng đợi, thời gian chấm, độ trễ
-            mô hình, chi phí token, tỉ lệ TA bác) và hạn mức chi phí <code>E3</code> /{' '}
-            <code>I1</code>.
+            Theo dõi toàn diện 7 nhóm chỉ số vận hành (hàng đợi, thời gian chấm, độ trễ LLM, chi phí
+            token, tỉ lệ TA bác, lưu lượng/lỗi HTTP, tỉ lệ <code>unsure</code>), Log Explorer, Trace
+            Waterfall và cảnh báo SLO.
           </p>
+          {isObserver && (
+            <span className={styles.readOnlyBanner} data-testid="observer-readonly-badge">
+              Chế độ chỉ đọc (OBSERVER) · Không thể sửa lớp, bài Lab, điểm số hay kích hoạt ghi
+            </span>
+          )}
         </div>
 
         <div className={styles.controls}>
@@ -210,7 +403,7 @@ export function AdminObservabilityPage() {
             </p>
           </section>
 
-          <section className={styles.kpiGrid} aria-label="5 chỉ số vận hành cốt lõi I4">
+          <section className={styles.kpiGrid} aria-label="7 chỉ số vận hành hệ thống">
             <article className={styles.kpiCard}>
               <span className={styles.kpiLabel}>1. Độ sâu hàng đợi</span>
               <span className={`${styles.kpiValue} mono`}>{snapshot.queue.totalDepth}</span>
@@ -309,6 +502,43 @@ export function AdminObservabilityPage() {
                 </strong>
               </span>
             </article>
+
+            <article className={styles.kpiCard} data-testid="kpi-http-metrics">
+              <span className={styles.kpiLabel}>6. Lưu lượng HTTP &amp; Lỗi (5m)</span>
+              <span className={`${styles.kpiValue} mono`}>
+                {http5m ? `${http5m.reqPerMin} req/m` : '—'}
+              </span>
+              <span className={styles.kpiSub}>
+                4xx: <strong className="mono">{http5m?.error4xxRatePct ?? 0}%</strong> (
+                {http5m?.status4xx ?? 0}) &middot; 5xx:{' '}
+                <strong className="mono">{http5m?.error5xxRatePct ?? 0}%</strong> (
+                {http5m?.status5xx ?? 0})
+              </span>
+              <span className={styles.kpiSub}>
+                1m/5m/15m:{' '}
+                <strong className="mono">
+                  {http1m?.requestCount ?? 0}/{http5m?.requestCount ?? 0}/
+                  {http15m?.requestCount ?? 0}
+                </strong>{' '}
+                &middot; p95: <strong className="mono">{formatMs(http5m?.latencyP95Ms)}</strong>
+              </span>
+            </article>
+
+            <article className={styles.kpiCard} data-testid="kpi-unsure-metrics">
+              <span className={styles.kpiLabel}>7. Tỉ lệ kết quả Unsure (%)</span>
+              <span className={`${styles.kpiValue} mono`}>
+                {unsureMetrics ? `${unsureMetrics.unsureRatePct}%` : '0%'}
+              </span>
+              <span className={styles.kpiSub}>
+                Số finding unsure:{' '}
+                <strong className="mono">
+                  {unsureMetrics?.unsureCount ?? 0} / {unsureMetrics?.totalFindings ?? 0}
+                </strong>
+              </span>
+              <span className={styles.kpiSub}>
+                Chuyển vào hàng đợi TA duyệt (<code>FAQ-09</code>)
+              </span>
+            </article>
           </section>
 
           <div className={styles.twoCol}>
@@ -343,6 +573,20 @@ export function AdminObservabilityPage() {
                   <span key={st} className={styles.pill}>
                     <code>{st}</code>
                     <span className="mono">{snapshot.llm.statusBreakdown[st]}</span>
+                  </span>
+                ))}
+              </div>
+            </section>
+
+            <section className="card" aria-labelledby="unsure-reason-heading">
+              <h2 id="unsure-reason-heading" style={{ margin: 0, fontSize: '1.05rem' }}>
+                Phân rã lý do Unsure (FAQ-09)
+              </h2>
+              <div className={styles.pillRow}>
+                {UNSURE_REASONS.map((reason) => (
+                  <span key={reason} className={styles.pill}>
+                    <code>{reason}</code>
+                    <span className="mono">{unsureMetrics?.byReason[reason] ?? 0}</span>
                   </span>
                 ))}
               </div>
@@ -418,11 +662,353 @@ export function AdminObservabilityPage() {
 
             <p className="field-hint" style={{ margin: '0.75rem 0 0' }}>
               Cập nhật lần cuối:{' '}
-              <span className="mono">{new Date(snapshot.generatedAt).toLocaleString('vi-VN')}</span>{' '}
-              &middot; Kho lưu trữ: <code className="mono">{snapshot.persistenceMode}</code>{' '}
-              &middot; Prometheus metrics: <code className="mono">GET /api/admin/metrics</code>
+              <span className="mono">{formatTimestamp(snapshot.generatedAt)}</span> &middot; Kho lưu
+              trữ: <code className="mono">{snapshot.persistenceMode}</code> &middot; Prometheus
+              metrics: <code className="mono">GET /api/admin/metrics</code>
             </p>
           </section>
+
+          {alerts && (
+            <section
+              className={`card ${styles.sectionBlock}`}
+              aria-labelledby="slo-alerts-heading"
+              data-testid="slo-alerts-panel"
+            >
+              <div className={styles.sectionHeader}>
+                <div>
+                  <h2 id="slo-alerts-heading" style={{ margin: 0, fontSize: '1.1rem' }}>
+                    SLO &amp; Lịch sử Cảnh báo (Alert History)
+                  </h2>
+                  <p className="field-hint" style={{ margin: '0.2rem 0 0' }}>
+                    Webhook:{' '}
+                    <strong>
+                      {alerts.webhookConfigured ? 'Đã cấu hình' : 'Chưa cấu hình (lưu DB & log)'}
+                    </strong>{' '}
+                    &middot; Đánh giá gần nhất:{' '}
+                    <span className="mono">{formatTimestamp(alerts.evaluatedAt)}</span>
+                  </p>
+                </div>
+                {!isObserver && api.triggerSloEvaluation && (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={evaluatingSlo}
+                    onClick={() => void handleEvaluateSlosNow()}
+                  >
+                    {evaluatingSlo ? 'Đang đánh giá...' : 'Đánh giá SLO ngay'}
+                  </button>
+                )}
+              </div>
+
+              <div className={styles.sloGrid}>
+                {alerts.slos.map((slo) => (
+                  <article key={slo.key} className={styles.sloCard}>
+                    <div className={styles.sloCardHeader}>
+                      <strong style={{ fontSize: '0.9rem' }}>{slo.name}</strong>
+                      <span
+                        className={`${styles.statusBadge} ${
+                          slo.status === 'BREACHING' ? styles.statusExceeded : styles.statusOk
+                        }`}
+                      >
+                        {slo.status}
+                      </span>
+                    </div>
+                    <span className={styles.kpiSub}>{slo.objective}</span>
+                    <span className="mono" style={{ fontSize: '0.88rem', fontWeight: 700 }}>
+                      Đo được: {slo.measured ?? '—'} {slo.unit} (ngưỡng {slo.operator}{' '}
+                      {slo.threshold} {slo.unit})
+                    </span>
+                    <span className={styles.kpiSub}>{slo.summary}</span>
+                  </article>
+                ))}
+              </div>
+
+              <h3 style={{ margin: '0.25rem 0 0.5rem', fontSize: '0.95rem' }}>
+                Lịch sử kích hoạt &amp; hồi phục Alert ({alerts.history.length})
+              </h3>
+              {alerts.history.length === 0 ? (
+                <p className="field-hint" style={{ margin: 0 }}>
+                  Chưa ghi nhận chuyển trạng thái cảnh báo nào.
+                </p>
+              ) : (
+                <ol className={styles.eventList} aria-label="Lịch sử kích hoạt cảnh báo SLO">
+                  {alerts.history.map((evt) => (
+                    <li key={evt.id} className={styles.eventRow}>
+                      <span className="mono">{formatTimestamp(evt.triggeredAt)}</span>
+                      <span>
+                        <span
+                          className={`${styles.statusBadge} ${
+                            evt.state === 'FIRING' ? styles.statusExceeded : styles.statusOk
+                          }`}
+                        >
+                          {evt.state}
+                        </span>
+                      </span>
+                      <span className="mono">
+                        <code>{evt.sloKey}</code> ({evt.measuredValue}/{evt.thresholdValue})
+                      </span>
+                      <span>
+                        {evt.summary}{' '}
+                        <span className="field-hint">
+                          &middot; Webhook: {evt.webhookDelivered ? 'Đã gửi' : '—'}
+                        </span>
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </section>
+          )}
+
+          {api.getObservabilityLogs && (
+            <section
+              className={`card ${styles.sectionBlock}`}
+              aria-labelledby="log-explorer-heading"
+              data-testid="log-explorer-panel"
+            >
+              <div className={styles.sectionHeader}>
+                <div>
+                  <h2 id="log-explorer-heading" style={{ margin: 0, fontSize: '1.1rem' }}>
+                    Tra cứu Structured Logs (Log Explorer)
+                  </h2>
+                  <p className="field-hint" style={{ margin: '0.2rem 0 0' }}>
+                    Lọc theo <code>submissionId</code> hoặc <code>traceId</code> trên đủ 3 service (
+                    <code>gateway</code>, <code>judge-worker</code>, <code>checker</code>) · Chỉ
+                    hiển thị metadata đã lọc secret/PII.
+                  </p>
+                </div>
+              </div>
+
+              <form className={styles.filterForm} onSubmit={handleLogSearchSubmit}>
+                <div className={styles.filterField}>
+                  <label htmlFor="obs-log-submission-id">Submission ID</label>
+                  <input
+                    id="obs-log-submission-id"
+                    type="text"
+                    placeholder="Ví dụ: sub_demo_ac_01"
+                    value={logSubmissionFilter}
+                    onChange={(e) => setLogSubmissionFilter(e.target.value)}
+                  />
+                </div>
+                <div className={styles.filterField}>
+                  <label htmlFor="obs-log-trace-id">Trace ID</label>
+                  <input
+                    id="obs-log-trace-id"
+                    type="text"
+                    placeholder="Ví dụ: trc_sub_demo_ac_01"
+                    value={logTraceFilter}
+                    onChange={(e) => setLogTraceFilter(e.target.value)}
+                  />
+                </div>
+                <button type="submit" className="btn btn-primary" disabled={logsLoading}>
+                  {logsLoading ? 'Đang tìm...' : 'Tra cứu Log'}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={logsLoading}
+                  onClick={handleClearLogFilters}
+                >
+                  Xoá bộ lọc
+                </button>
+              </form>
+
+              <h3 style={{ margin: '0.25rem 0 0.5rem', fontSize: '0.95rem' }}>
+                Kết quả Structured Logs ({logs.length})
+              </h3>
+              {logs.length === 0 ? (
+                <p className="field-hint" style={{ margin: 0 }}>
+                  Không có dòng log nào khớp bộ lọc hiện tại.
+                </p>
+              ) : (
+                <ol className={styles.eventList} aria-label="Danh sách structured logs">
+                  {logs.map((entry) => (
+                    <li key={entry.id} className={styles.logRow}>
+                      <span className="mono">{formatTimestamp(entry.ts)}</span>
+                      <span>
+                        <span
+                          className={`${styles.statusBadge} ${
+                            entry.level === 'error'
+                              ? styles.statusExceeded
+                              : entry.level === 'warn'
+                                ? styles.statusWarning
+                                : styles.statusOk
+                          }`}
+                        >
+                          {entry.level}
+                        </span>
+                      </span>
+                      <span>
+                        <span
+                          className={`${styles.serviceBadge} ${serviceBadgeClass(entry.service)}`}
+                        >
+                          {entry.service}
+                        </span>
+                      </span>
+                      <code className="mono">{entry.event}</code>
+                      <span className="mono">
+                        {entry.submissionId ? (
+                          <button
+                            type="button"
+                            className={`${styles.linkBtn} mono`}
+                            data-testid="log-submission-trace-btn"
+                            onClick={() => void fetchTrace(entry.submissionId!)}
+                            title="Mở Trace Waterfall của bài nộp này"
+                          >
+                            {entry.submissionId}
+                          </button>
+                        ) : (
+                          '—'
+                        )}
+                      </span>
+                      <span className="mono">{formatMs(entry.durationMs)}</span>
+                      <span className={`${styles.metadataCell} mono`}>
+                        {summarizeMetadata(entry.metadata)}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </section>
+          )}
+
+          {api.getSubmissionTrace && (
+            <section
+              className={`card ${styles.sectionBlock}`}
+              aria-labelledby="trace-waterfall-heading"
+              data-testid="trace-waterfall-panel"
+            >
+              <div className={styles.sectionHeader}>
+                <div>
+                  <h2 id="trace-waterfall-heading" style={{ margin: 0, fontSize: '1.1rem' }}>
+                    Distributed Trace Waterfall (7 chặng xuyên hàng đợi)
+                  </h2>
+                  <p className="field-hint" style={{ margin: '0.2rem 0 0' }}>
+                    Theo dõi thời gian từng bước từ <code>http.submit</code> &rarr;{' '}
+                    <code>queue.wait_judge</code> &rarr; <code>judge.sandbox</code> &rarr;{' '}
+                    <code>queue.wait_check</code> &rarr; <code>checker.hard_rules</code> &rarr;{' '}
+                    <code>checker.llm_call</code> &rarr; <code>store.verdict</code>.
+                  </p>
+                </div>
+              </div>
+
+              <form className={styles.filterForm} onSubmit={handleTraceSubmit}>
+                <div className={styles.filterField}>
+                  <label htmlFor="obs-trace-submission-id">Submission ID cần xem Trace</label>
+                  <input
+                    id="obs-trace-submission-id"
+                    type="text"
+                    placeholder="Nhập submissionId hoặc bấm từ Log Explorer"
+                    value={traceSubmissionInput}
+                    onChange={(e) => setTraceSubmissionInput(e.target.value)}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={traceLoading || !traceSubmissionInput.trim()}
+                >
+                  {traceLoading ? 'Đang tải trace...' : 'Xem Trace Waterfall'}
+                </button>
+              </form>
+
+              {trace ? (
+                trace.spans.length === 0 ? (
+                  <p className="field-hint">
+                    Chưa tìm thấy span trace nào cho <code>{trace.submissionId}</code>.
+                  </p>
+                ) : (
+                  <>
+                    <div className={styles.waterfallSummary}>
+                      <span>
+                        Submission: <strong className="mono">{trace.submissionId}</strong>
+                      </span>
+                      <span>
+                        Trace ID: <strong className="mono">{trace.traceId ?? '—'}</strong>
+                      </span>
+                      <span>
+                        Tổng thời lượng:{' '}
+                        <strong className="mono">{formatMs(trace.totalDurationMs)}</strong>
+                      </span>
+                      <span>
+                        Số chặng: <strong className="mono">{trace.spans.length}</strong>
+                      </span>
+                    </div>
+
+                    <div className={styles.waterfallList}>
+                      {trace.spans.map((span) => {
+                        const startMs = Date.parse(span.startedAt);
+                        const offsetPct =
+                          Number.isFinite(startMs) && traceTotalSpanMs > 0
+                            ? Math.min(
+                                98,
+                                Math.max(0, ((startMs - traceMinStartMs) / traceTotalSpanMs) * 100),
+                              )
+                            : 0;
+                        const widthPct = Math.min(
+                          100 - offsetPct,
+                          Math.max(2, (span.durationMs / traceTotalSpanMs) * 100),
+                        );
+                        const extraDetail = formatSpanExtraDetails(span);
+
+                        return (
+                          <div key={span.id} className={styles.waterfallRow}>
+                            <div className={styles.waterfallMeta}>
+                              <code style={{ fontWeight: 700 }}>{span.spanName}</code>
+                              <div>
+                                <span
+                                  className={`${styles.serviceBadge} ${serviceBadgeClass(span.service)}`}
+                                >
+                                  {span.service}
+                                </span>{' '}
+                                <span
+                                  className={`${styles.statusBadge} ${
+                                    span.status === 'ERROR'
+                                      ? styles.statusExceeded
+                                      : span.status === 'SKIPPED'
+                                        ? styles.statusWarning
+                                        : styles.statusOk
+                                  }`}
+                                >
+                                  {span.status}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className={styles.waterfallTrack} aria-hidden="true">
+                              <div
+                                className={`${styles.waterfallBar} ${spanBarClass(span)}`}
+                                style={{
+                                  left: `${offsetPct.toFixed(2)}%`,
+                                  width: `${widthPct.toFixed(2)}%`,
+                                }}
+                                title={`${span.spanName}: ${span.durationMs} ms`}
+                              />
+                            </div>
+
+                            <span className="mono" style={{ fontWeight: 700, textAlign: 'right' }}>
+                              {formatMs(span.durationMs)}
+                            </span>
+
+                            {extraDetail && (
+                              <div className={`${styles.waterfallSpanDetail} mono`}>
+                                {extraDetail}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )
+              ) : (
+                <p className="field-hint">
+                  Nhập <code>submissionId</code> (hoặc bấm vào một dòng trong Log Explorer) để mở
+                  biểu đồ Trace Waterfall chi tiết.
+                </p>
+              )}
+            </section>
+          )}
         </>
       ) : null}
     </div>

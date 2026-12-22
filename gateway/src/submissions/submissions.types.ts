@@ -6,7 +6,7 @@ import { Request } from 'express';
  * docs/contract/checker-output.md, and docs/database-plan.md.
  */
 
-export type UserRole = 'STUDENT' | 'TA' | 'ADMIN';
+export type UserRole = 'STUDENT' | 'TA' | 'ADMIN' | 'OBSERVER';
 
 /** Pipeline execution status separated cleanly from judge verdicts (FAQ-02, FAQ-04, FAQ-05). */
 export type SubmissionStatus = 'QUEUED' | 'JUDGING' | 'COMPLETED' | 'JUDGE_ERROR';
@@ -52,6 +52,7 @@ export interface AuthenticatedRequest extends Request {
   user: AuthenticatedUser;
   receivedAt: number;
   requestId?: string;
+  submissionId?: string;
 }
 
 export interface LabTestCase {
@@ -154,6 +155,7 @@ export interface Submission {
   manualScoredBy?: string | null;
   manualScoredAt?: string | null;
   isCounting?: boolean;
+  traceId?: string | null;
   submittedAt: string; // ISO 8601 string
   judgedAt?: string | null;
   idempotencyKey: string;
@@ -186,6 +188,7 @@ export type SubmissionJobStatus = 'PENDING' | 'PROCESSING' | 'DONE' | 'FAILED';
 export interface SubmissionJob {
   id: string;
   submissionId: string;
+  traceId?: string | null;
   labId: string;
   studentId: string;
   /** Student identity strings passed to checker/src/sanitizer.py for prompt redaction (FAQ-06). */
