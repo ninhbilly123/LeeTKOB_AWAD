@@ -1,6 +1,6 @@
 # PA#5 Load Test Result — 80 Concurrent Submissions (`load/RESULT.md`)
 
-> **Status:** Both **Round 1** (baseline, commit `2019242db910`) and **Round 2** (post-optimization, PR #76 / commit `7041f290c629`) **completed live** on `https://leetkob.mangament.io.vn` on **2026-12-21** with Docker C++17 sandbox **ON**. Round 2 achieved **`80/80 AC`**, **`0` errors / `0` `5xx` / `0` duplicates**, **`80/80` LLM checks (`$0.744919`, `capStatus=OK`)**, **`+0 unsure`**, and **`267.62s` (`4m 28s`) full drain** (well under `15 min`).
+> **Status:** **Round 1** (baseline, commit `2019242db910`), **Round 2** (post-optimization, PR #76 / commit `7041f290c629`), and **Round 3** (post-PR #79 verification, commit `5709f8adf966`, with mid-burst dashboard screenshot) all **completed live** on `https://leetkob.mangament.io.vn` with Docker C++17 sandbox **ON**. Round 3 achieved **`80/80 AC`**, **`0` errors / `0` `5xx` / `0` duplicates**, **`80/80` LLM checks (`$0.745511`, `capStatus=OK`)**, **`+0 unsure`**, and **`268.64s` (`4m 29s`) full drain** (well under `15 min`).
 
 ---
 
@@ -177,4 +177,64 @@ Overall Verdict:                  PASS
 
 - Full 80-submission semantic checking on **`claude-haiku-4-5-20251001`** cost **`$0.744919`** (`565,124` input / `35,959` output tokens; `~$0.00931` per call), comfortably under `MAX_LLM_COST_USD_PER_LAB=2.0` (`37.2%` of per-lab cap) and total budget (`1.01%` of `$100.00`).
 - Zero submissions hit `COST_CAP_EXCEEDED` or failed in Round 2 (`+0 unsure`).
+
+---
+
+## 5. Round 3 — Post-PR #79 Verification Run (PASS: 80/80 in 4m 29s, 0 dup, 0 5xx)
+
+- **Date & Time (UTC+7):** `2026-12-22 15:54:10 – 15:58:44 UTC+7` (`2026-12-22T08:54:10.967Z` start, `273.56s` total elapsed)
+- **Target URL:** `https://leetkob.mangament.io.vn` (`/api`)
+- **Deployed Commit SHA (`/api/version`):** `5709f8adf966` (PR #79)
+- **Run ID / Lab ID:** `pa5load_1797929650967_fca5e7` / `lab_dc5c79e2-eab1-422b-a2f9-c4815d8869ca` (`class_pa5_cs101`)
+- **Active Configuration:** `SANDBOX_MODE=docker`, `WORKER_CONCURRENCY=4`, `MAX_LLM_CALLS_PER_LAB=200`, `MAX_LLM_COST_USD_PER_LAB=2`, `MAX_LLM_COST_USD_TOTAL=100`, `DB_POOL_MAX=15`, model `claude-haiku-4-5-20251001`
+
+### Script Output (Round 3 — Verbatim)
+
+```text
+[load] Run pa5load_1797929650967_fca5e7 targeting https://leetkob.mangament.io.vn/api (80 concurrent students)
+[load] Health OK · server commit=5709f8adf966
+[load] Authenticated OBSERVER/ADMIN read-only metrics account (role=OBSERVER).
+[load] Created fresh lab 'lab_dc5c79e2-eab1-422b-a2f9-c4815d8869ca' in class 'class_pa5_cs101' (inviteCode configured).
+[load] Prepared 80 distinct student accounts & enrolled in 4.40s.
+[load] Burst complete: 80/80 accepted in 1.71s (failed=0, 429 retries=0). Polling until queue drains...
+[load] All 80 accepted submissions reached final judge verdict in 107.00s.
+
+
+
+====================================================================
+LeeTKOB PA#5 Load Test Report (Criterion 4 — Concurrent Submissions)
+====================================================================
+Run Timestamp (UTC):      2026-12-22T08:54:10.967Z
+Target API URL:           https://leetkob.mangament.io.vn/api
+Server Commit:            5709f8adf966
+Run ID / Lab ID:          pa5load_1797929650967_fca5e7 / lab_dc5c79e2-eab1-422b-a2f9-c4815d8869ca
+Class ID:                 class_pa5_cs101
+--------------------------------------------------------------------
+1. Submissions accepted:          80 / 80
+2. Reached final judge result:    80 / 80 (AC=80)
+3. Failed submissions (by HTTP):  0 (none; 429 retries: 0)
+4. Duplicated submissions:        0 (server rows: 80, distinct students: 80)
+5. Submit -> judge latency:       p50 = 54.92s (54923 ms) | p95 = 100.77s (100769 ms)
+6. Queue drain time:              268.64s (268642 ms) (judge-only: 107.00s (107004 ms); timedOut=false)
+7. Reached LLM model:             80
+8. Total LLM cost (USD):          $0.745511 [capStatus=OK]
+9. Total send time (80 reqs):     1.71s (1709 ms) (target <= 10s)
+--------------------------------------------------------------------
+LLM tokens (this lab):            input=565276 | output=36047
+Unsure findings delta (run):      +0 (overall unsure rate: 10.59%)
+Gateway HTTP 5xx delta (metrics): +0
+Server 5xx responses (burst):     0
+Total container elapsed time:     273.56s (273559 ms)
+Overall Verdict:                  PASS
+====================================================================
+```
+
+### Observability Dashboard Screenshot (Round 3 — Taken Mid-Burst)
+
+- [`screenshots/round3-mid-burst-dashboard.png`](screenshots/round3-mid-burst-dashboard.png) *(captured during the active Round 3 burst on `https://leetkob.mangament.io.vn/admin/observability` using `marking_observer`)*
+
+### Cost Cap & `unsure` Notes (Round 3)
+
+- Full 80-submission semantic checking on **`claude-haiku-4-5-20251001`** cost **`$0.745511`** (`565,276` input / `36,047` output tokens), comfortably under `MAX_LLM_COST_USD_PER_LAB=2.0`.
+- Zero submissions hit `COST_CAP_EXCEEDED` or failed in Round 3 (`+0 unsure`; global unsure rate dropped from `15.61%` to **`10.59%`** as total findings grew).
 
