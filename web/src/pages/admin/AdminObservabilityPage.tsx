@@ -744,8 +744,11 @@ export function AdminObservabilityPage() {
                           {evt.state}
                         </span>
                       </span>
-                      <span className="mono">
-                        <code>{evt.sloKey}</code> ({evt.measuredValue}/{evt.thresholdValue})
+                      <span className={`mono ${styles.eventMetric}`}>
+                        <code>{evt.sloKey}</code>
+                        <span className="field-hint">
+                          ({evt.measuredValue}/{evt.thresholdValue})
+                        </span>
                       </span>
                       <span>
                         {evt.summary}{' '}

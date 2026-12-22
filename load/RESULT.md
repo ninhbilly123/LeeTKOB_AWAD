@@ -1,6 +1,6 @@
 # PA#5 Load Test Result — 80 Concurrent Submissions (`load/RESULT.md`)
 
-> **Status:** Both **Round 1** (baseline, commit `2019242db910`) and **Round 2** (post-optimization, PR #76 / commit `7041f290c629`) **completed live** on `https://leetkob.mangament.io.vn` on **2026-12-21** with Docker C++17 sandbox **ON**. Round 2 achieved **`80/80 AC`**, **`0` errors / `0` `5xx` / `0` duplicates**, **`80/80` LLM checks (`$0.744919`, `capStatus=OK`)**, **`+0 unsure`**, and **`267.62s` (`4m 28s`) full drain** (well under `15 min`).
+> **Status:** **Round 1** (baseline, commit `2019242db910`), **Round 2** (post-optimization, PR #76 / commit `7041f290c629`), and **Round 3** (post-detection-follow-ups, PR #79 / commit `5709f8adf966`, with live Discord `ALERT_WEBHOOK_URL` enabled and mid-burst dashboard screenshot captured at `queueDepth=45`) **all completed live** on `https://leetkob.mangament.io.vn` with Docker C++17 sandbox **ON**. Both post-fix runs achieved **`80/80 AC`**, **`0` errors / `0` `5xx` / `0` duplicates**, **`80/80` LLM checks (`$0.745`, `capStatus=OK`)**, **`+0 unsure`**, and **`~4m 28s` full drain** (well under `15 min`).
 
 ---
 
@@ -78,7 +78,7 @@ HTTP 5xx delta: +0 | burst 5xx: 0 | total elapsed: 219.00s
 
 ### Observability Dashboard Screenshot (Round 1)
 
-- _Round 1 dashboard was not captured live during the burst; see the full post-Round-2 dashboard screenshot in Section 4 (`screenshots/round2-dashboard.jpg`), which preserves all 3 Round 1 SLO alert events (`alt_281ca8c1...`, `alt_f9c61e15...`, `alt_3fa7e470...`) and the Round 1 lab row (`26` calls, `$0.238485`)._
+- _Round 1 dashboard was not captured live during the burst; see the **live mid-burst** screenshot from Round 3 in Section 5 (`screenshots/round3-mid-burst-dashboard.png`, captured at `queueDepth=45`, `oldestPendingAgeSec=136s`, `BREACHING` SLOs) and the post-Round-2 screenshot in Section 4 (`screenshots/round2-dashboard.jpg`), both of which preserve all 3 Round 1 SLO alert events (`alt_281ca8c1...`, `alt_f9c61e15...`, `alt_3fa7e470...`) and the Round 1 lab row (`26` calls, `$0.238485`)._
 
 ### What Saturated First (Bottleneck Analysis)
 
@@ -175,6 +175,47 @@ Overall Verdict:                  PASS
 
 ### Cost Cap & `unsure` Notes
 
-- Full 80-submission semantic checking on **`claude-haiku-4-5-20251001`** cost **`$0.744919`** (`565,124` input / `35,959` output tokens; `~$0.00931` per call), comfortably under `MAX_LLM_COST_USD_PER_LAB=2.0` (`37.2%` of per-lab cap) and total budget (`1.01%` of `$100.00`).
-- Zero submissions hit `COST_CAP_EXCEEDED` or failed in Round 2 (`+0 unsure`).
+- Full 80-submission semantic checking on **`claude-haiku-4-5-20251001`** cost **`$0.744919`** in Round 2 and **`$0.745511`** in Round 3 (`~$0.00931–$0.00932` per call), comfortably under `MAX_LLM_COST_USD_PER_LAB=2.0` (`~37.3%` of per-lab cap) and total budget (`1.77%` of `$100.00` cumulative across all runs).
+- Zero submissions hit `COST_CAP_EXCEEDED` or failed in either post-optimization run (`+0 unsure`).
+
+---
+
+## 5. Round 3 — Post-Follow-Up Verification (`5709f8adf966`, Live Mid-Burst Screenshot & Discord Webhook Delivery)
+
+- **Date & Time (UTC+7):** `2026-12-22 15:54:15 – 15:58:44 UTC+7` (`2026-12-22T08:54:15.869Z` first submit → `08:58:44.289Z` last `store.verdict`)
+- **Target URL:** `https://leetkob.mangament.io.vn` (`/api`)
+- **Deployed Commit SHA (`/api/version` & UI footer):** `5709f8adf966` ([PR #79](https://github.com/ninhbilly123/LeeTKOB_AWAD/pull/79): rolling `15m` SLOs, 5th SLO `unsure_rate`, anti-TOCTOU LLM call reservation) + production `ALERT_WEBHOOK_URL` enabled (Discord)
+- **Run ID / Lab ID:** `pa5load_1797929650967_fca5e7` / `lab_dc5c79e2-eab1-422b-a2f9-c4815d8869ca` (`class_pa5_cs101`)
+- **Active Configuration:** `SANDBOX_MODE=docker`, `WORKER_CONCURRENCY=4`, `MAX_LLM_CALLS_PER_LAB=200`, `MAX_LLM_COST_USD_PER_LAB=2`, `MAX_LLM_COST_USD_TOTAL=100`, `DB_POOL_MAX=15`, `SLO_WINDOW_SEC=900`, `SLO_UNSURE_MAX_PCT=20`, `ALERT_WEBHOOK_URL` configured (`webhookConfigured=true`), model `claude-haiku-4-5-20251001`
+
+### Live Mid-Burst Dashboard Screenshot (Captured During the Run at `15:56:32 UTC+7`)
+
+- Captured **during the active 80-submission run** from `https://leetkob.mangament.io.vn/admin/observability` as read-only `marking_observer`:
+  - [`screenshots/round3-mid-burst-dashboard.png`](screenshots/round3-mid-burst-dashboard.png) *(live mid-run snapshot showing **`queueDepth = 45`** [`CHECK: 41 pending / 4 processing`, `FAILED: 0`, **`oldestPendingAgeSec = 136s`**], **`84.4 req/m` with `0% 5xx` (`0/422`)**, `lab_dc5c79e2...` in progress at `35/200` calls / `$0.3278`, all **5 SLO cards** with `judge_latency_p95 (15m)` & `queue_oldest_pending_age` actively **`BREACHING`** and `unsure_rate (15m)` at `0% OK`, **`Webhook: Đã cấu hình`** with live **`Webhook: Đã gửi`** badges, live 3-service Log Explorer stream, and footer `Build: 5709f8adf966`)*
+
+### Round 3 Verified Metrics (Computed from All 80 Server Submissions, 80 Traces & `/admin/observability`)
+
+| Metric | Round 3 Value (`5709f8adf966`) |
+| --- | --- |
+| 1. Accepted / Server rows | **`80 / 80`** |
+| 2. Reached final judge verdict | **`80 / 80` (`AC=80`, `0` errors)** |
+| 3. Failed submissions / HTTP `5xx` | **`0`** (`0%` `5xx` across `310` 5m / `775` total requests) |
+| 4. Duplicated submissions | **`0`** (`80` rows, `80` distinct students) |
+| 5. Submit → judge latency (`80` traces) | **`p50 = 53.70s` (`53696 ms`) \| `p95 = 98.63s` (`98627 ms`)** (`recentWindow.endToEndP95Ms = 98465 ms`) |
+| 6. Queue drain time (`80` traces) | **`268.42s` (`4m 28s`, `< 15 min`)** (judge-only: `106.08s` / `106081 ms`) |
+| 7. Reached LLM model | **`80 / 80` (`OK=80`, `200/200` cumulative LLM calls `OK`, `0` errors/timeouts)** |
+| 8. Total LLM cost (USD) | **`$0.745511`** (`565,276` input / `36,047` output tokens, `capStatus=OK`; cumulative `$1.773211 / $100.00 = 1.77%`) |
+| 9. Burst send span (`80` reqs) | **`1.36s` (`1355 ms`, `<= 10s`)** |
+| Trace completeness (`80 / 80` subs) | **`80 / 80` traces carry all `7 / 7` ordered spans** (`http.submit` → `store.verdict`) |
+| Unsure delta (new findings) | **`+0`** (`0 / 160` findings in rolling `15m` window = `0%`; global unsure dropped to `10.59%`) |
+
+### Sample Round 3 Traces & Live Discord-Delivered SLO Alerts (`webhookDelivered=true`)
+
+- **Earliest submission (`sub_21271cfd-38cd-40dd-aeca-fee4c44fb88d`, trace `e50005cc-d31e-4d4b-9dc0-8c2fe2b62bc8`):** `http.submit=85ms`, `queue.wait_judge=105ms`, `judge.sandbox=5384ms`, `queue.wait_check=8623ms`, `checker.hard_rules=6ms`, `checker.llm_call=4395ms` (`$0.010197`, `msg_5054714c93114d6780ad726e3aa5a7c2`), `store.verdict=21ms` (`total=18652ms` = **`18.65s`**).
+- **Latest submission (`sub_e40ada8c-71a4-48b1-a910-e7ced5941ec3`, trace `e46e627e-cef8-4b72-a966-edd3723f424e`):** `http.submit=229ms`, `queue.wait_judge=101322ms`, `judge.sandbox=3174ms`, `queue.wait_check=149783ms`, `checker.hard_rules=5ms`, `checker.llm_call=12502ms` (`$0.008129`, `msg_998c37eed9a34164b04727a7dfa50b35`), `store.verdict=34ms` (`total=267065ms` = **`267.07s`**).
+- **Live SLO alerts delivered via Discord webhook (`webhookDelivered=true`, `0` webhook URL/token leakage in `/admin/alerts` or `/admin/logs`):**
+  - `alt_ae6a7fbf-9b5f-49bf-a198-fb7cb13fdb1f` — `judge_latency_p95` **`RESOLVED`** at `2026-12-22T08:41:27.727Z` (`15:41:27 UTC+7`, rolling `15m` auto-resolve right after PR #79 deploy; matching log `log_044e11bb-6839-4aec-b7e3-58a602dd3e46`).
+  - `alt_44200bfe-f72b-4e41-b957-771704a34a7c` — `judge_latency_p95` **`FIRING`** at `2026-12-22T08:55:27.723Z` (`15:55:27 UTC+7`, `67275ms > 60000ms`, `54 judged`; matching log `log_71577ed9-c0ee-4901-85a0-10c3f89d3fb8`).
+  - `alt_bc9bd66a-8a9e-4a9d-a003-21793c46f986` — `queue_oldest_pending_age` **`FIRING`** at `2026-12-22T08:55:28.204Z` (`15:55:28 UTC+7`, `71s > 45s`; matching log `log_4add9b3f-63ed-4e99-997f-f84512b71877`).
+  - `alt_cd5a8a6a-868c-4f9c-9791-66bde06652f5` — `queue_oldest_pending_age` **`RESOLVED`** at `2026-12-22T08:58:57.741Z` (`15:58:57 UTC+7`, `0s <= 45s`; matching log `log_d4a8dc4d-fd91-4eea-84c7-d78e004c20dc`).
 
