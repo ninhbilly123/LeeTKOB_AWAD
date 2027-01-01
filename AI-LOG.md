@@ -1540,3 +1540,30 @@ Team Members:
   - Rejected ever committing, logging, or echoing the raw Discord webhook URL/token or `ACCESS.md` credentials anywhere in the repository or docs.
 - **Validation**:
   - Verified `round3-mid-burst-dashboard.png` visually (`1.02 MB`, clean UI, `0` secrets/PII), verified `0` broken Markdown links across all updated docs, verified `0` secret/webhook-token hits in `git diff`, and verified `git ls-files ACCESS.md` remains empty.
+
+---
+
+## 2026-12-22 — Manual Production Secrets, VPS Operations, GitHub Ruleset & Walkthrough Recording (Huỳnh Đăng Khoa & Phạm An Ninh)
+
+- **Tool**: none (performed strictly by hand; no AI assistant used).
+- **Task**:
+  - **VPS production security, deployment & rollback operations (Huỳnh Đăng Khoa):** Configured the production Ubuntu VPS and Cloudflare Named Tunnel (`https://leetkob.mangament.io.vn`), authored and protected the production `.env` (`chmod 600` with live `JWT_SECRET`, `POSTGRES_PASSWORD`, `ANTHROPIC_API_KEY`, and Discord `ALERT_WEBHOOK_URL`), executed `DEPLOY_MODE=tunnel ./deploy/deploy.sh`, rehearsed live image rollback via `DEPLOY_MODE=tunnel ./deploy/rollback.sh` (`11.8s`, `buildTime` verified reverting `02:46:59Z → 02:35:26Z` and redeploying `02:53:38Z`), and ran `seed-grading.cli.js` on the VPS to provision the 6 random-password marking accounts for `ACCESS.md`.
+  - **GitHub access controls, secrets & walkthrough video (Phạm An Ninh):** Configured GitHub Ruleset `26341754` (*Protect main branch*, archived in `docs/evidence/main-ruleset.json`), configured GitHub Repository Secrets (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`) directly in the GitHub settings/CLI without logging values, and manually recorded and uploaded the continuous PA#5 browser walkthrough (`demo_pa5.mp4`, `590.4 MB`) to the public Google Drive folder.
+- **Why no assistant (`Tool: none`)**:
+  - Enforces [`AGENTS.md` §4.1 Tier 3](AGENTS.md#L63): live API keys, production database/JWT credentials, Discord webhook URLs, VPS SSH access, and marking passwords (`ACCESS.md`) must never enter an AI assistant's prompt context, tool logs, or generated files.
+  - Recording `demo_pa5.mp4` manually ensured genuine end-to-end human verification of the deployed web UI across all roles (after automated Playwright/ffmpeg lacked `libx264`).
+- **Validation**:
+  - Verified `git ls-files ACCESS.md .env marking.env` is empty, `GET https://leetkob.mangament.io.vn/api/version` serves `f440362341ab` (`pa5`), live Discord SLO notifications recorded `webhookDelivered=true` with `0` webhook URL/token leakage in logs or UI, and `demo_pa5.mp4` is publicly viewable in an incognito browser session.
+
+---
+
+## 2027-01-01 — Author PA#6 Self-Assessment Report (`SELF_ASSESSMENT_REPORT.md`) & PA#6 Team Task Plan (Phạm An Ninh)
+
+- **Tool**: Antigravity (Repository-wide git/CI/AI-LOG evidence audit, PA#6 self-assessment drafting, and PA#6 task breakdown).
+- **Asked for**: Audit `docs/rubric/PA6_rubric.md`, `PA6-SELF_ASSESSMENT_REPORT-template-cq2023-3.md`, git history (`root..52b7562`), `AGENTS.md`, `AI-LOG.md`, and CI runs; update `SELF_ASSESSMENT_REPORT.md` at repository root strictly following the PA#6 template with team-agreed `34 / 33 / 33` shares and PR #57 as the featured `W1` workflow change; record the team's genuine manual `Tool: none` work in `AI-LOG.md`; and create `docs/task/pa6-team-tasks.md` covering pre-oral enhancements (including per-lab LLM cost-cap configuration for `G4`), VPS redeploy, PDF export, and individual oral rehearsal.
+- **Kept**: Exact template headings and table structures from `PA6-SELF_ASSESSMENT_REPORT-template-cq2023-3.md`, all historical milestone reports (`PA2.md`–`PA5.md`) untouched, tag `pa5` (`f440362`) untouched, and zero edits to application source code, tests, or eval datasets.
+- **Changed**:
+  - Replaced root `SELF_ASSESSMENT_REPORT.md` with the PA#6 self-assessment (`100 / 100` claimed: `60` build + `40` LLM workflow, with projector-ready evidence links for every row `F1`–`F11` and `W1.1`–`W4.3`) and explicit Section 4 notes on current limits (env-level `MAX_LLM_CALLS_PER_LAB` pending per-lab UI/API task, C++17-only scope, Discord webhook alerting, and VPS redeploy pending final PA#6 commit).
+  - Created `docs/task/pa6-team-tasks.md` tracking remaining pre-oral tasks (`P1`–`P5`, including per-lab cost cap override for live `G4` demo, VPS redeploy matching `git log -1`, `SELF_ASSESSMENT_REPORT.pdf` export & verification before Jan 5 22:00, full cold-start demo rehearsal, and per-member oral prep).
+- **Rejected**: Fabricating unverified `Tool: none` entries, unilaterally guessing member contribution percentages before team confirmation, or claiming per-lab UI cost-cap configuration exists before implementing it in `docs/task/pa6-team-tasks.md`.
+- **Validation**: Verified every cited commit hash, PR number, GitHub Actions CI run URL, and `AI-LOG.md` / `AGENTS.md` line reference directly against `git log` and repository files, and checked `0` broken local Markdown links.
