@@ -37,7 +37,7 @@ Phân bổ theo yêu cầu nhóm, lấy **tổng khối lượng PA#5 = `100%` (
 
 ## 3. Danh sách Task chi tiết theo thành viên
 
-### Nguyễn Nhật Duy · `23120244` · **`70%` khối lượng (`14 SP` / `28 giờ`)**
+### Nguyễn Nhật Duy · `23120244` · **`70%` khối lượng (`14 SP` / `28 giờ` · Đã hoàn tất 100% `D1`–`D6`, `34` non-merge commits trong `pa4..pa5`)**
 
 - [x] **D1 · Version Endpoint, UI Footer Commit Hash, Rollback Script & Chặn commit `ACCESS.md` (`10%` · `2 SP` · Tiêu chí 1).**
   - _Nhánh:_ `feat/pa5-version-and-rollback`
@@ -139,7 +139,7 @@ Phân bổ theo yêu cầu nhóm, lấy **tổng khối lượng PA#5 = `100%` (
 
 ---
 
-### Huỳnh Đăng Khoa · `23120285` · **`15%` khối lượng (`3 SP` / `6 giờ`)**
+### Huỳnh Đăng Khoa · `23120285` · **`15%` khối lượng (`3 SP` / `6 giờ` · Đã hoàn tất `K1`–`K2` + vận hành VPS & gắn Discord webhook Follow-up #4, `6` non-merge commits trong `pa4..pa5`)**
 
 - [x] **K1 · Nâng Cấp `checker/` Cho Structured Logs, Trace Spans Chi Tiết & Bảo Đảm Không Lộ Secret/PII (`8%` · `1.5 SP` · Tiêu chí 3).**
   - _Nhánh:_ `feat/pa5-checker-trace-spans-and-logs` _(phối hợp schema nội bộ với Duy ở `D3`)_
@@ -150,7 +150,7 @@ Phân bổ theo yêu cầu nhóm, lấy **tổng khối lượng PA#5 = `100%` (
   - Đã bổ sung [`checker/tests/test_trace_and_redaction.py`](../../checker/tests/test_trace_and_redaction.py) chứng minh: (1) response `POST /check` chứa đầy đủ `hardRulesMs` + span timing cho từng lần gọi model, (2) capture toàn bộ `stdout`/`stderr` trong cả ca thành công lẫn ca lỗi/timeout/injection đều **không chứa** API key hay tên/MSSV sinh viên.
   - **Tiêu chuẩn hoàn thành (DoD):** `pytest` (74/74), `ruff`, `mypy` và `MODEL_OFF=1` offline pass 100%; khớp 100% schema `D3` trong [`docs/contract/queue-and-judge.md`](../contract/queue-and-judge.md).
 
-- [x] **K2 · Kiểm Chứng Tải & Chi Phí `checker/` Dưới 80 Bài Đồng Thời + Đóng Góp Follow-Up Post-Mortem (`7%` · `1.5 SP` · Tiêu chí 4, 5 & 6 — Đã hoàn tất deploy VPS, diễn tập `rollback.sh`, sinh 6 tài khoản `seed-grading.cli.js` và đo Round 2 thật `$0.744919`).**
+- [x] **K2 · Kiểm Chứng Tải & Chi Phí `checker/` Dưới 80 Bài Đồng Thời + Vận Hành VPS & Gắn Discord Webhook (`7%` · `1.5 SP` · Tiêu chí 4, 5 & 6 — Đã hoàn tất deploy VPS lên `pa5` `f440362341ab`, diễn tập `rollback.sh`, sinh 6 tài khoản `seed-grading.cli.js`, gắn `ALERT_WEBHOOK_URL` Discord hoàn tất Follow-up #4, và đo Round 2/3 thật `$0.7449`–`$0.7455`).**
   - _Nhánh:_ `fix/pa5-checker-load-hardening` _(phần code hardening & test đồng thời 80 bài đã chuẩn bị trên `feat/pa5-checker-trace-spans-and-logs`, phần đo thật trên VPS chờ `D5`/`D6`)_
   - Đã hoàn thành phần hardening offline: nâng `CheckerHttpServer.request_queue_size = 128`, `daemon_threads = True`, đóng stream `HTTPError` trong `finally` của `llm_client.py` tránh rò rỉ FD khi retry `429`/`5xx`, khóa ghi log đa luồng `_LOG_WRITE_LOCK`, và viết [`checker/tests/test_load_concurrency.py`](../../checker/tests/test_load_concurrency.py) kiểm chứng 80 request đồng thời (`ThreadPoolExecutor(80)`) + retry `429`/`503` + đối chiếu tổng `estimatedCostUsd` khớp 100% giữa response và JSON log.
   - Phối hợp cùng Duy (`D5`) chạy kiểm thử tải 80 bài đồng thời qua `checker` (với model thật `claude-haiku-4-5-20251001` trên `api.mwapi.dev` và `cost cap` hợp lý) sau khi `D5` dựng script `load/` và deploy lên VPS:
@@ -164,17 +164,16 @@ Phân bổ theo yêu cầu nhóm, lấy **tổng khối lượng PA#5 = `100%` (
 
 ---
 
-### Phạm An Ninh · `23120314` (Leader) · **`15%` khối lượng (`3 SP` / `6 giờ`)**
+### Phạm An Ninh · `23120314` (Leader) · **`15%` kế hoạch + Hoàn thiện Follow-ups #4–#6, Fix UI & Đóng gói `100/100` (`13` non-merge commits trong `pa4..pa5`)**
 
-- [ ] **N1 · Hoàn Thiện `ACCESS.md`, Dry-Run Walkthrough & Observability Live, Quay Video Walkthrough (`pa5`) & Giám Sát Từ Xa (`8%` · `1.5 SP` · Tiêu chí 1, 2 & Hand-in).**
-  - _Phối hợp với Khoa (người giữ SSH VPS):_ Khoa phụ trách chạy `./deploy/deploy.sh`, diễn tập `./deploy/rollback.sh`, chạy `seed-grading.cli.js` trên VPS và trông hạ tầng; Ninh kiểm chứng độc lập từ xa trên URL public `https://leetkob.mangament.io.vn/` và chốt đầu ra nộp bài:
-    - Nhận output 6 tài khoản từ `seed-grading.cli.js` của Khoa qua kênh riêng, hoàn thiện **`ACCESS.md`** (chỉ lưu local để đưa vào ZIP, tuyệt đối không commit; kiểm tra `git ls-files ACCESS.md` rỗng): gồm Admin, **Read-Only Observer** (truy cập dashboard/logs/traces/alerts), TA 1, TA 2, Student 1, Student 2, thông số `load/` (`CLASS_ID=class_pa5_cs101`, `INVITE_CODE=PA5-CS101`, `TA`, `OBSERVER`), kèm **ghi chú hướng dẫn giảng viên đặt `deadline` ngắn (ví dụ `+2 phút`) khi tạo lab ở Bước 1 Walkthrough** theo đúng `FAQ-12`. Kiểm thử đăng nhập thành công **6/6 tài khoản** (và xác nhận `marking_observer` read-only trả `403` cho thao tác ghi).
-    - Thu thập bằng chứng diễn tập `deploy/rollback.sh` từ Khoa và chạy dry-run [`scripts/e2e-pa5-walkthrough.mjs`](../../scripts/e2e-pa5-walkthrough.mjs) + kiểm tra Tiêu chí 3 (`OBSERVER`: log 3 service không lộ API key/PII/`sanitized_prompt`, Trace Waterfall xuyên queue, Dashboard 6 nhóm chỉ số, Alert History đã từng `FIRING`) trên URL public trước khi tag `pa5`.
-    - **Phương án 1 (URL video cố định trước khi tag `pa5`):** Tạo trước 1 thư mục Google Drive công khai (*Anyone with the link can view*) để điền sẵn vào `PA5.md` ở `N2` → sau khi push tag `pa5` và Khoa deploy xong đúng commit `pa5` (xác nhận `GET /api/version` & footer khớp `pa5`), quay **1 video màn hình liên tục `<= 10 phút`** trên `https://leetkob.mangament.io.vn/` thực hiện đủ **6 bước của Tiêu chí 2** (quay rõ SSE không reload trang, SV2 có 2 khoản trừ cho cả 1 khiếu nại bị bác theo `FAQ-14` lẫn 1 khiếu nại được chấp nhận đổi điểm, lướt nhanh `marking_observer`), rồi tải video vào đúng thư mục Google Drive đó (không phát sinh thêm commit sau tag `pa5`).
-    - Phối hợp Khoa theo dõi giữ VPS & HTTPS deployment sống liên tục xuyên suốt cửa sổ chấm bài (kiểm tra `/api/health` & `/api/version` trên 2 mốc độc lập cách nhau > 6 giờ; tuyệt đối không đổi commit khác `pa5` sau hạn nộp!).
-  - **Tiêu chuẩn hoàn thành (DoD):** URL HTTPS sống ổn định trên 2 lần kiểm tra độc lập cách nhau > 6 giờ; `GET /api/version` & Footer = commit `pa5`; 6/6 tài khoản trong `ACCESS.md` đăng nhập & phân quyền đúng; có bằng chứng `rollback.sh` từ Khoa; video walkthrough rõ nét ≤ 10 phút quay sau khi tag `pa5` mở được ở chế độ ẩn danh.
+- [x] **N1 · Hoàn Thiện `ACCESS.md`, Dry-Run Walkthrough & Observability Live, Xác minh Webhook + Round 3 Mid-Burst & Quay Video `pa5` (`8%` · `1.5 SP` · Tiêu chí 1, 2, 3, 4 & Hand-in — Đã hoàn tất 21–23/12, [AI-LOG.md#L1481](../../AI-LOG.md#L1481), [L1527](../../AI-LOG.md#L1527)).**
+  - _Phối hợp với Khoa (người giữ SSH VPS):_ Khoa phụ trách chạy `DEPLOY_MODE=tunnel ./deploy/deploy.sh`, diễn tập `rollback.sh`, chạy `seed-grading.cli.js`, gắn `ALERT_WEBHOOK_URL` Discord trên VPS và trông hạ tầng; Ninh kiểm chứng độc lập từ xa trên URL public `https://leetkob.mangament.io.vn/` và chốt đầu ra nộp bài:
+    - Hoàn thiện **`ACCESS.md`** local (gitignored, `git ls-files ACCESS.md` rỗng) với 6 tài khoản chấm điểm, kiểm thử đăng nhập **6/6 tài khoản** & xác nhận `marking_observer` read-only trả `403` cho mọi thao tác ghi/ngoài phạm vi.
+    - Xác minh bằng chứng diễn tập `deploy/rollback.sh` từ Khoa (`02:46:59Z → 02:35:26Z` trong `11.8s` → redeploy `02:53:38Z`), chạy thành công `scripts/e2e-pa5-walkthrough.mjs` (`6/6` bước, `EXPECT_REAL_MODEL=1`, SSE không reload) và kiểm toán zero-leak trên 3-service logs / 7-span trace / 5 SLO.
+    - Xác minh live Discord webhook (**Follow-up #4 `Done`**, `webhookConfigured=true`, 4–5 alert `webhookDelivered=true`, `0` rò rỉ URL) và chụp ảnh **Dashboard giữa đỉnh tải Round 3** (`load/screenshots/round3-mid-burst-dashboard.png`, `queueDepth=45`, `oldestPendingAgeSec=136s`, **PR #80**).
+    - Đã quay & đăng video walkthrough `demo_pa5.mp4` (`VideoDemo/PA5` trong thư mục Google Drive công khai `https://drive.google.com/drive/folders/1m_e5LRtb2HzhnMStqZdCeSrAet62Gglb`) và xác nhận VPS chạy đúng tag `pa5` (`f440362341ab`).
 
-- [x] **N2 · Hoàn Thiện `PA5.md`, `AI-LOG.md`, `SELF_ASSESSMENT_REPORT.md`, Push Tag `pa5` & Đóng Gói ZIP Nộp Bài (`7%` · `1.5 SP` · Tiêu chí 6 & Hand-in — Đã soạn xong `PA5.md`, `AI-LOG.md`, `SELF_ASSESSMENT_REPORT.md` trên nhánh `docs/pa5-submission-handover`, sẵn sàng merge, push tag `pa5` và đóng gói ZIP).**
+- [x] **N2 · Hoàn Thiện `PA5.md`, `AI-LOG.md`, `SELF_ASSESSMENT_REPORT.md` (`100/100`), Push Tag `pa5` & Đóng Gói ZIP Nộp Bài (`7%` · `1.5 SP` · Tiêu chí 6 & Hand-in — Đã hoàn tất PR #78 & PR #80, push annotated tag `pa5` `f440362341ab`, CI xanh và đóng gói `23120244-23120285-23120314_100.zip`).**
   - _Nhánh:_ `docs/pa5-submission-handover`
   - Tạo **`PA5.md`** ở thư mục gốc repo gồm đủ **7 nội dung rubric yêu cầu**:
     1. URL công khai (`https://leetkob.mangament.io.vn/`) và version endpoint (`/api/version` + footer).
@@ -187,7 +186,11 @@ Phân bổ theo yêu cầu nhóm, lấy **tổng khối lượng PA#5 = `100%` (
   - Rà soát & hoàn thiện **`AI-LOG.md`** (đủ 4 mảng: deployment, dashboards/alerts/traces, load script, post-mortem; có `Changed | Rejected` thật cùng lỗi AI + check/log phát hiện; ghi rõ **model production và chi phí 1 lab đo từ metrics**).
   - Cập nhật **`SELF_ASSESSMENT_REPORT.md`**: đủ 6 dòng tiêu chí PA#5 (`10 + 20 + 20 + 20 + 20 + 10 = 100`), mỗi dòng dẫn link bằng chứng cụ thể (file/commit/PR/CI/dashboard/dòng log), mục _What we did not manage_, chấm trung thực sát thực tế để độ lệch nằm gọn trong `±10` (tránh cả chấm vống lẫn tự chấm quá thấp từ `-21` trở xuống cũng bị trừ `-3` Honesty Adjustment).
   - Gắn annotated tag **`pa5`** trên commit cuối cùng của `main`, push tag lên GitHub công khai, đảm bảo CI xanh trên tag `pa5`.
-  - Đóng gói file **`23120244-23120285-23120314_<tổng>.zip`** (bao gồm `.git` + `ACCESS.md` + `SELF_ASSESSMENT_REPORT.md`; giải nén kiểm tra lại không lọt `.env`, `marking.env`, `node_modules`, và xác nhận `git ls-files ACCESS.md` rỗng) rồi nộp lên Classroom trước **22:00 thứ Tư, 16/12/2026**.
+  - Đóng gói file **`23120244-23120285-23120314_100.zip`** (bao gồm `.git` + `ACCESS.md` + `SELF_ASSESSMENT_REPORT.md`; giải nén kiểm tra lại không lọt `.env`, `marking.env`, `node_modules`, và xác nhận `git ls-files ACCESS.md` rỗng) để nộp lên Classroom.
+- [x] **Các hạng mục nâng cấp, CI & đóng trọn Post-Mortem Follow-ups #5–#6 Phạm An Ninh thực hiện thêm trong PA#5:**
+  - **PR #66 (`51297ef`) & PR #67 (`6937793`, `373b4c3`):** Path-aware CI + tag `pa5`; chuẩn hóa Anthropic `tool_use` & tách prompt từng ràng buộc trong `checker/`.
+  - **PR #79 (`f6e8ae4` / `5709f8a`, [AI-LOG.md#L1503](../../AI-LOG.md#L1503) — Follow-ups #5 & #6):** Triển khai cửa sổ trượt `15m` cho `judge_latency_p95` (tự chuyển `RESOLVED`), bổ sung SLO thứ 5 `unsure_rate` (`< 20%`, bắt `COST_CAP_EXCEEDED`), khóa per-lab `withLabBudgetLock` + `inFlightLlmCallsByLab` chống TOCTOU overshoot trong `judge/src/queue/worker.ts` cùng 4 regression tests (`gateway/` + `judge/`).
+  - **PR #80 (`e215439` / `f440362`, [AI-LOG.md#L1527](../../AI-LOG.md#L1527)):** Xác minh live Discord webhook (**Follow-up #4 `Done`**, đủ `6/6` follow-ups), bổ sung Round 3 + ảnh chụp giữa đỉnh tải `round3-mid-burst-dashboard.png` vào `load/RESULT.md`, sửa lỗi CSS Grid dính chữ ở bảng Lịch sử Alert (`AdminObservabilityPage.module.css` & `.tsx`), đồng bộ tự đánh giá `100/100`.
 
 ---
 
@@ -254,5 +257,5 @@ Mỗi PR và lần duyệt cuối phải kiểm tra trực tiếp từng điều
 - [x] **SLO Alert đã từng bắn thật:** Kiểm tra lịch sử alert hiển thị ít nhất 1 lần `FIRING` có timestamp khớp đúng với log tương ứng (không phải alert cấu hình xong chưa bao giờ kích hoạt).
 - [x] **Load test trung thực & Sandbox luôn BẬT (Tránh điểm 0–4 ở Tiêu chí 4):** Xác nhận script trong `load/` thực sự gửi **80 tài khoản SV khác nhau** trong **`<= 10 giây`** (không gửi tuần tự từng cái một!), chạy qua `docker run` **không mount volume**, giữ nguyên `SANDBOX_MODE=docker` (Brief §5), đạt **80/80**, `0` duplicate, `0` `5xx`, và `load/RESULT.md` chỉ rõ nút cổ chai + link commit sửa thật.
 - [x] **Post-mortem sự cố thật 100% (Tránh 0 điểm & trừ Honesty Adjustment):** Không có placeholder; mọi mốc Timeline khớp chính xác git history/log/alert thật (không `git rebase`/`amend` sau sự cố); có ≥ 1 follow-up đã xong + ≥ 1 follow-up cải thiện phát hiện.
-- [ ] **Deployment đúng commit `pa5` & `ACCESS.md` không lọt vào Git:** `GET /api/version` và footer trên `https://leetkob.mangament.io.vn/` khớp `git rev-parse pa5`; `git status` & `git log -- ACCESS.md` hoàn toàn sạch; `ACCESS.md` chỉ tồn tại trong file `.zip` nộp bài và mọi tài khoản (bao gồm Read-Only Observer và Student 2) đều đăng nhập chạy thử thành công.
-- [ ] **Video walkthrough quay SAU khi tag `pa5` & Hồ sơ nộp khớp:** Video liên tục ≤ 10 phút trên URL public quay sau khi deploy commit `pa5`; `AI-LOG.md` ghi rõ model production và **chi phí 1 lab đo từ metrics**; tên file `23120244-23120285-23120314_<tổng>.zip` khớp đúng tổng điểm tự đánh giá trong `SELF_ASSESSMENT_REPORT.md`.
+- [x] **Deployment đúng commit `pa5` & `ACCESS.md` không lọt vào Git:** `GET /api/version` và footer trên `https://leetkob.mangament.io.vn/` khớp `git rev-parse --short=12 pa5` (`f440362341ab`); `git ls-files ACCESS.md` & `git log --all -- ACCESS.md` hoàn toàn sạch; `ACCESS.md` chỉ tồn tại trong file `.zip` nộp bài và `6/6` tài khoản (bao gồm Read-Only Observer và Student 2) đều đăng nhập chạy thử thành công.
+- [x] **Video walkthrough quay SAU khi tag `pa5` & Hồ sơ nộp khớp:** Video `demo_pa5.mp4` (`VideoDemo/PA5` trên Google Drive công khai) quay trên URL public sau khi deploy commit `pa5`; `AI-LOG.md` ghi rõ model production (`claude-haiku-4-5-20251001`) và **chi phí 1 lab đo từ metrics (`$0.7449`–`$0.7455`)**; tên file `23120244-23120285-23120314_100.zip` khớp đúng tổng điểm tự đánh giá `100/100` trong `SELF_ASSESSMENT_REPORT.md`.
