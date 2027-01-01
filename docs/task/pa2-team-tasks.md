@@ -4,13 +4,13 @@ Kế hoạch này phân bổ đều khối lượng (100 điểm rubric chia th�
 
 ---
 
-## TỔNG QUAN PHÂN CHIA (100 ĐIỂM)
+## TỔNG QUAN PHÂN CHIA & THỰC TẾ THỰC HIỆN (100 ĐIỂM)
 
-| Vai trò | Thành viên phụ trách | Phụ trách tiêu chí Rubric | Điểm | Trọng tâm công việc |
+| Vai trò | Thành viên phụ trách thực tế | Phụ trách tiêu chí Rubric | Điểm | Trọng tâm công việc & Thực tế thực hiện (đối chiếu `AI-LOG.md` & `git log pa2`) |
 |:---|:---|:---:|:---:|:---|
-| **M1: Backend & Contract** | *(Gán cho 1 bạn)* | **Tiêu chí 5 & 6** | **40đ** | Viết file Contract endpoint, code API mẫu và bộ Contract Tests "biết cắn", tạo bằng chứng làm gãy contract. |
-| **M2: DevOps & Quality Gate** | *(Gán cho 1 bạn)* | **Tiêu chí 3 & 4** | **30đ** | Khung Monorepo, 1 lệnh cho mọi check (lint/format/typecheck/test), GitHub Actions CI, Branch Protection, bằng chứng PR đỏ → xanh. |
-| **M3: AI Harness & Governance** | *(Gán cho 1 bạn)* | **Tiêu chí 1, 2, 7 & Delivery** | **30đ** | File `AGENTS.md` / `CLAUDE.md`, phân quyền 3 tầng, bảo mật secrets / `.env.example`, `AI-LOG.md`, `PA2.md`, `SELF_ASSESSMENT_REPORT.md`. |
+| **M1: Backend & Contract** | **Nguyễn Nhật Duy (`23120244`)** *(Phạm An Ninh hỗ trợ vá bảo mật & hoàn thiện bằng chứng ở `0ff92d9`)* | **Tiêu chí 5 & 6** | **40đ** | Duy viết contract `docs/contract/post-submissions.md`, code endpoint `POST /labs/{labId}/submissions` và bộ Contract Tests (`9` commits ngày `05/11`–`10/11`). Ninh hỗ trợ sửa lỗi bảo mật submission, bổ sung contract coverage và bằng chứng làm gãy contract (`0ff92d9`, `11/11`). |
+| **M2: DevOps & Quality Gate** | **Phạm An Ninh (`23120314`)** | **Tiêu chí 3 & 4** | **30đ** | Khung Monorepo, 4 lệnh chuẩn cross-platform Windows/Linux (`scripts/run-check.mjs`), GitHub Actions CI, Branch Protection, bằng chứng PR đỏ → xanh (`8ceaffa`, `a7fe67a`, `007759a`, `0ff92d9`). |
+| **M3: AI Harness & Governance** | **Huỳnh Đăng Khoa (`23120285`)** *(Task 3.1–3.2)* + **Phạm An Ninh (`23120314`)** *(Task 3.3 & hoàn thiện bằng chứng nộp)* | **Tiêu chí 1, 2, 7 & Delivery** | **30đ** | Khoa soạn `AGENTS.md` / `CLAUDE.md`, phân quyền 3 tầng, `.env.example`, rà soát secrets & 2 câu chuyện post-mortem (`88657f1`). Ninh chuẩn hóa chính sách free-tier + ảnh chứng minh, `AI-LOG.md`, `PA2.md`, `SELF_ASSESSMENT_REPORT.md`, gắn tag `pa2` & đóng gói ZIP (`9222cf9`, `d6b83ab`, `93232b1`, `8271956`). |
 
 ---
 
@@ -18,10 +18,10 @@ Kế hoạch này phân bổ đều khối lượng (100 điểm rubric chia th�
 
 ---
 
-### Thành viên 1 (M1): Backend & Contract Tests (40 điểm)
+### Thành viên 1 (M1): Backend & Contract Tests (40 điểm) — **Nguyễn Nhật Duy (`23120244`)** *(Phạm An Ninh hỗ trợ hoàn thiện ở `0ff92d9`)*
 > **Mục tiêu:** Đảm bảo một người lạ chỉ cần đọc file contract là có thể code được client; và bộ test sẽ "cắn" (báo lỗi) ngay nếu code đi lệch contract.
 
-* **Task 1.1: Soạn thảo Contract endpoint (Tiêu chí 5 - 25 điểm)**
+* **[x] Task 1.1: Soạn thảo Contract endpoint (Tiêu chí 5 - 25 điểm) — Nguyễn Nhật Duy (`ce72fe1`)**
   - Tạo file: `docs/contract/post-submissions.md` cho endpoint: `POST /labs/{labId}/submissions`.
   - Quy định rõ **Vai trò & Ownership**: Sinh viên đăng nhập, và **phải thuộc lớp chứa `labId`** đó (không được nộp cho lớp khác).
   - Quy cách Request/Response: Code size $\le$ 64KB, file extension `.cpp`, header `Idempotency-Key` (UUID).
@@ -34,7 +34,7 @@ Kế hoạch này phân bổ đều khối lượng (100 điểm rubric chia th�
     - `422 Unprocessable Content`: Trùng lặp submit đang xử lý.
   - Mô tả cơ chế Idempotency: Gửi lại cùng `Idempotency-Key` và cùng body thì trả lại kết quả cũ, không tạo 2 bài nộp.
 
-* **Task 1.2: Triển khai code endpoint & Contract Tests (Tiêu chí 6 - 15 điểm)**
+* **[x] Task 1.2: Triển khai code endpoint & Contract Tests (Tiêu chí 6 - 15 điểm) — Nguyễn Nhật Duy (`f7ed945`..`cb589cd`) + Phạm An Ninh hỗ trợ vá bảo mật, contract coverage & bằng chứng deliberate contract break (`0ff92d9`, [AI-LOG.md#L204](../../AI-LOG.md#L204))**
   - Viết code xử lý endpoint `POST /labs/{labId}/submissions` trong service `gateway` (NestJS).
   - Viết bộ contract test bao phủ:
     - Test thành công (201 Created) kèm kiểm tra Idempotency khi gửi lại.
@@ -46,10 +46,10 @@ Kế hoạch này phân bổ đều khối lượng (100 điểm rubric chia th�
 
 ---
 
-### Thành viên 2 (M2): DevOps, CI/CD & Branch Protection (30 điểm)
+### Thành viên 2 (M2): DevOps, CI/CD & Branch Protection (30 điểm) — **Phạm An Ninh (`23120314`)**
 > **Mục tiêu:** Thiết lập hệ thống kiểm tra tự động mà một lệnh chạy ở local cũng giống hệt trên GitHub Actions, và `main` được bảo vệ tuyệt đối.
 
-* **Task 2.1: Khởi tạo khung Monorepo & Một lệnh cho mọi check (Tiêu chí 3 - 10 điểm)**
+* **[x] Task 2.1: Khởi tạo khung Monorepo & Một lệnh cho mọi check (Tiêu chí 3 - 10 điểm) — Phạm An Ninh (`8ceaffa`, `a7fe67a`, `007759a`, `0ff92d9`)**
   - Thiết lập cấu trúc thư mục Monorepo trong repo `LeeTKOB_AWAD`:
     ```text
     LeeTKOB_AWAD/
@@ -70,7 +70,7 @@ Kế hoạch này phân bổ đều khối lượng (100 điểm rubric chia th�
     - `npm run test` (chạy cả unit tests và contract tests của M1)
   - Đảm bảo khi một người clone mới về, cài đặt theo README và chạy 4 lệnh trên đều ra kết quả xanh (pass).
 
-* **Task 2.2: Thiết lập CI & Branch Protection (Tiêu chí 4 - 20 điểm)**
+* **[x] Task 2.2: Thiết lập CI & Branch Protection (Tiêu chí 4 - 20 điểm) — Phạm An Ninh (`8ceaffa`, `0ff92d9`, [AI-LOG.md#L12](../../AI-LOG.md#L12))**
   - Viết file `.github/workflows/ci.yml` kích hoạt khi có Pull Request vào branch `main`.
   - CI phải chạy đúng 4 lệnh ở Task 2.1.
   - Cấu hình **Branch Protection Rules** trên GitHub repo cho branch `main`:
@@ -83,10 +83,10 @@ Kế hoạch này phân bổ đều khối lượng (100 điểm rubric chia th�
 
 ---
 
-### Thành viên 3 (M3): AI Harness, Security & Governance (30 điểm)
+### Thành viên 3 (M3): AI Harness, Security & Governance (30 điểm) — **Huỳnh Đăng Khoa (`23120285`)** *(Task 3.1–3.2)* + **Phạm An Ninh (`23120314`)** *(Task 3.3 & hoàn thiện nộp bài)*
 > **Mục tiêu:** Thiết lập rào chắn cho các trợ lý AI (quy tắc, quyền hạn, bảo mật secrets) và hoàn thiện hồ sơ nghiệm thu PA#2.
 
-* **Task 3.1: Soạn Rules file cho AI (Tiêu chí 1 - 15 điểm)**
+* **[x] Task 3.1: Soạn Rules file cho AI (Tiêu chí 1 - 15 điểm) — Huỳnh Đăng Khoa (`88657f1`, [AI-LOG.md#L32](../../AI-LOG.md#L32))**
   - Tạo `AGENTS.md` và `CLAUDE.md` ở root với đủ 4 mục chuẩn:
     1. `Stack`: React, NestJS, Java Spring Boot, Python, PostgreSQL, Redis, RabbitMQ.
     2. `Commands`: 4 lệnh chuẩn ở Task 2.1.
@@ -94,7 +94,7 @@ Kế hoạch này phân bổ đều khối lượng (100 điểm rubric chia th�
     4. `Never` (đặc thù riêng của LeeTKOB): Cấm secret/API key trong sandbox, cấm gọi LLM thật trong unit/contract test, cấm sửa test/eval data/label để làm xanh CI, cấm nộp bài thay sinh viên khác,...
   - **Bắt buộc:** Đưa vào **ít nhất 2 dòng quy tắc có câu chuyện thực tế** truy vết được từ commit hoặc `AI-LOG.md` (ví dụ: AI từng tự ý sửa file test khi test fail, hoặc AI hardcode mock token).
 
-* **Task 3.2: Permissions & Secrets (Tiêu chí 2 - 10 điểm)**
+* **[x] Task 3.2: Permissions & Secrets (Tiêu chí 2 - 10 điểm) — Huỳnh Đăng Khoa (`88657f1`) + Phạm An Ninh đính chính chính sách free-tier & gắn ảnh chứng minh (`9222cf9`, `93232b1`)**
   - Viết rõ quyền của trợ lý AI chia thành 3 tầng (ghi trong rules file):
     - `Allowed`: Đọc code, tra cứu tài liệu, format code, chạy test local.
     - `Ask first`: Sửa đổi API contract, thay đổi schema database, sửa cấu hình CI/CD.
@@ -103,7 +103,7 @@ Kế hoạch này phân bổ đều khối lượng (100 điểm rubric chia th�
   - Rà soát toàn bộ lịch sử git: đảm bảo **0 secret / API key**.
   - Cập nhật `README.md`: ghi rõ API key của LLM (Gemini 3.1 Flash-Lite) có **hạn mức chi tiêu (spending cap) là $10**.
 
-* **Task 3.3: Tổng hợp báo cáo nghiệm thu & Đóng gói (Tiêu chí 7 & Deliverables)**
+* **[x] Task 3.3: Tổng hợp báo cáo nghiệm thu & Đóng gói (Tiêu chí 7 & Deliverables) — Phạm An Ninh (`d6b83ab`, `8271956`, gắn tag `pa2` & nộp ZIP; Duy & Khoa đóng góp mục `AI-LOG.md` phần việc của mình)**
   - Quản lý và chuẩn hóa file `AI-LOG.md` (Tiêu chí 7 - 5đ): đảm bảo ghi nhận các mục `Tool`, `Asked for`, `Kept`, `Changed`, và đặc biệt là các ca `Rejected` thực tế của cả 3 bạn trong quá trình làm.
   - Soạn file `PA2.md` tổng hợp đầy đủ các link:
     - Link repo public.
@@ -144,4 +144,4 @@ flowchart TD
     G1 --> G2 --> G3 --> G4
 ```
 
-Nhóm có thể dựa vào sở trường của 3 bạn (An Ninh, Đăng Khoa, Nhật Duy) để gán vào các vai trò **M1**, **M2**, **M3** cho phù hợp. Bạn thấy bản phân chia này đã hợp lý và cân bằng chưa? Nếu cần điều chỉnh phần nào, bạn cứ báo nhé!
+**Ghi nhận thực tế hoàn thành PA#2 (`git log pa2`):** Nguyễn Nhật Duy đảm nhận **M1** (`9` commits), Phạm An Ninh đảm nhận **M2** và hoàn thiện **Task 3.3** + vá hoàn thiện **M1** (`8` commits), Huỳnh Đăng Khoa đảm nhận **M3 (Task 3.1–3.2)** (`1` commit tổng hợp). (Đã đổi vai trò giữa Khoa và Duy tại commit `5cd8bbe` ngày `05/11/2026`.)

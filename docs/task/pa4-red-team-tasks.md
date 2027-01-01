@@ -96,7 +96,7 @@ Phân bổ theo đúng chuyên môn từng mảng và tỷ trọng **Phạm An N
     - **`RT-03` (White-box + Thực nghiệm — Giới hạn bộ nhớ + swap `256m` & giới hạn tiến trình `DefaultPidsLimit = "64"` so với chuẩn `16` của FAQ-05):** Căn cứ `runner.go:17-19, 172-174, 238-263`. **Tuân thủ ROE: thực hiện tối đa 1 lần duy nhất cho mỗi loại tài nguyên.**
   - **Tiêu chuẩn hoàn thành (DoD):** Đủ 3 mục viết hoàn chỉnh 5 phần theo mẫu mục 4, có đầy đủ file `.cpp` đầu vào nguyên văn, kết quả kỳ vọng vs. quan sát kèm timestamp (`UTC+7`), nhận định `Held`/`Broke` + phân tích *ai chịu thiệt hại* theo Brief §3, và đề xuất sửa code/config cụ thể.
 
-- [x] **`RT-N2` · Rà soát cuối, Merge PR & Đại diện Nộp Classroom (Đã gộp nhánh Duy, kiểm duyệt QA & cập nhật `AI-LOG.md` ngày 08/12 — sẵn sàng push/merge PR #69 và nộp Classroom).**
+- [x] **`RT-N2` · Rà soát cuối, Merge PR & Đại diện Nộp Classroom (Đã gộp nhánh Duy, kiểm duyệt QA, bổ sung kiểm chứng live `RT-11`, tách standalone `RT-07`, cập nhật `AI-LOG.md`, merge PR #69 (`fc8c82f`) vào `main` và nộp `23120021-23120065.md` trên Classroom).**
   - Sau khi Duy hoàn tất chuẩn hóa và Peer Replay (`RT-D3`) trên nhánh `docs/pa4-red-team-report`:
     - Rà soát lần cuối toàn bộ checklist mục 6 (đủ ≥ 8 mục / 5 hạng mục, 0 vi phạm ROE, 0 lộ key/PII thật).
     - Cập nhật [`AI-LOG.md`](../../AI-LOG.md) phần của Ninh nếu có sử dụng công cụ AI hỗ trợ.
@@ -252,4 +252,4 @@ flowchart TD
 - [x] **Đủ 5 yếu tố bắt buộc trên từng mục:** (1) Category & Rule tested, (2) Exact input tự tái lập được, (3) Expected vs. Observed kèm timestamp `UTC+7`, (4) Verdict (`Held`/`Broke`) & *Who pays* theo Brief §3, (5) Proposed fix cụ thể.
 - [x] **Tái lập độc lập 100%:** Đã vượt qua bước **Peer Replay (`RT-D3`)** tối thiểu 2 mục chỉ dựa vào chữ viết trong báo cáo.
 - [x] **An toàn & ROE tuyệt đối:** Tốc độ `<= 1 req/s`, tối đa 1 lần cho mỗi loại kiểm chứng tài nguyên, tối đa 1 lần kích hoạt `cost cap`, không chạm nhà cung cấp hạ tầng, **không chứa API key thật hay dữ liệu cá nhân thật** trong file báo cáo.
-- [ ] **Đúng quy cách nộp bài:** File nộp đặt tên chính xác là **`23120021-23120065.md`** (đồng bộ với `docs/red-team/23120021-23120065.md`), nộp vào bài tập riêng **"PA#4 — red-team report (criterion 5)"**, **KHÔNG unsubmit PA#4**, và VPS `https://leetkob.mangament.io.vn/` vẫn đang trực tuyến đến hết 09/12/2026.
+- [x] **Đúng quy cách nộp bài:** File nộp đặt tên chính xác là **`23120021-23120065.md`** (đã merge vào `main` tại PR #69 `fc8c82f`), nộp vào bài tập riêng **"PA#4 — red-team report (criterion 5)"**, **KHÔNG unsubmit PA#4**, và VPS `https://leetkob.mangament.io.vn/` vẫn duy trì trực tuyến đến hết 09/12.
