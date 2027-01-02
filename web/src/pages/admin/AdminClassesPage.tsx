@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowRight, FolderKanban, FolderPlus, Users } from 'lucide-react';
 import { useApiClient } from '../../api/api-context';
 import { useAuth } from '../../auth/auth-context-core';
 import { ProblemBanner } from '../../components/ProblemBanner';
 import tableStyles from '../../components/ResponsiveTable.module.css';
 import { EmptyPanel, ForbiddenPanel, LoadingPanel } from '../../components/StatePanels';
+import { Badge } from '../../components/ui/Badge';
+import { CopyButton } from '../../components/ui/CopyButton';
+import { useToast } from '../../components/ui/toast-context';
 import { useNavigate } from 'react-router-dom';
 import type { SessionUser } from '../../types/auth';
 import type { ClassSummary } from '../../types/lab';
@@ -12,6 +16,7 @@ import { isApiError, type Rfc9457ProblemDetails } from '../../types/problem-deta
 export function AdminClassesPage() {
   const api = useApiClient();
   const { session, logout, setExpiredMessage } = useAuth();
+  const { pushToast } = useToast();
   const navigate = useNavigate();
 
   const [classes, setClasses] = useState<ClassSummary[]>([]);
@@ -97,6 +102,7 @@ export function AdminClassesPage() {
       setName('');
       setExtraTaIds([]);
       closeCreateDialog();
+      pushToast(`Đã tạo lớp ${created.code}.`, 'success');
     } catch (err) {
       if (isApiError(err)) {
         setFormError(err.problem);
@@ -110,29 +116,38 @@ export function AdminClassesPage() {
     return <ForbiddenPanel status={problem.status} message={problem.detail} />;
   }
 
+  const totalLabs = classes.reduce((sum, cls) => sum + cls.labCount, 0);
+
   return (
-    <div className="container-page">
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '1rem',
-          flexWrap: 'wrap',
-          marginBottom: '1rem',
-        }}
-      >
-        <div>
-          <h1 id="main-content" tabIndex={-1} style={{ margin: 0 }}>
-            Quản lý Lớp học (Admin)
-          </h1>
-          <p style={{ margin: '0.25rem 0 0', color: 'var(--text-secondary)' }}>
-            Tạo lớp học mới và gán Trợ giảng phụ trách từng lớp.
-          </p>
+    <div className="container-page space-y-4">
+      <div className="rounded-md border border-line-subtle bg-surface px-4 py-3.5 shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <h1 id="main-content" tabIndex={-1} className="m-0 text-xl font-bold sm:text-2xl">
+              Quản lý Lớp học (Admin)
+            </h1>
+            <p className="m-0 text-sm text-ink-secondary">
+              Tạo lớp học mới và gán Trợ giảng phụ trách từng lớp.
+            </p>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Badge variant="brand" className="mono">
+                <FolderKanban className="h-3.5 w-3.5" aria-hidden="true" />
+                {classes.length} lớp học
+              </Badge>
+              <Badge variant="neutral" className="mono">
+                {totalLabs} bài Lab
+              </Badge>
+              <Badge variant="neutral" className="mono">
+                <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                {tas.length} Trợ giảng
+              </Badge>
+            </div>
+          </div>
+
+          <button type="button" className="btn btn-primary text-sm" onClick={openCreateDialog}>
+            <FolderPlus className="h-4 w-4" aria-hidden="true" />+ Tạo lớp học mới
+          </button>
         </div>
-        <button type="button" className="btn btn-primary" onClick={openCreateDialog}>
-          + Tạo lớp học mới
-        </button>
       </div>
 
       {problem && <ProblemBanner problem={problem} onRetry={loadClasses} />}
@@ -174,27 +189,47 @@ export function AdminClassesPage() {
             <tbody>
               {classes.map((cls) => (
                 <tr key={cls.id}>
-                  <th scope="row" className="mono">
+                  <th scope="row" className="mono font-semibold text-ink-primary">
                     {cls.code}
                   </th>
                   <td data-label="Tên môn học">{cls.name}</td>
-                  <td data-label="Học kỳ">{cls.term}</td>
-                  <td data-label="Mã mời" className="mono">
-                    {cls.inviteCode ?? '—'}
+                  <td data-label="Học kỳ">
+                    <Badge variant="neutral" className="whitespace-nowrap">
+                      {cls.term}
+                    </Badge>
                   </td>
-                  <td data-label="TA phụ trách" className="mono">
+                  <td data-label="Mã mời" className="mono">
+                    {cls.inviteCode ? (
+                      <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                        <Badge variant="brand" className="mono whitespace-nowrap">
+                          {cls.inviteCode}
+                        </Badge>
+                        <CopyButton
+                          value={cls.inviteCode}
+                          ariaLabel={`Sao chép mã mời ${cls.inviteCode}`}
+                          toastMessage={`Đã sao chép mã mời ${cls.inviteCode}`}
+                        />
+                      </div>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
+                  <td data-label="TA phụ trách" className="mono text-xs sm:text-sm">
                     {cls.taIds.join(', ') || 'Chưa gán'}
                   </td>
                   <td data-label="Số bài Lab" className="mono">
-                    {cls.labCount}
+                    <Badge variant={cls.labCount > 0 ? 'pass' : 'neutral'} className="mono">
+                      {cls.labCount}
+                    </Badge>
                   </td>
                   <td data-label="Thao tác">
                     <button
                       type="button"
-                      className="btn"
+                      className="btn whitespace-nowrap !py-1.5 text-xs sm:text-sm"
                       onClick={() => navigate(`/ta/classes/${cls.id}`)}
                     >
                       Xem bài Lab
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   </td>
                 </tr>
@@ -204,7 +239,12 @@ export function AdminClassesPage() {
         </div>
       )}
 
-      <dialog ref={dialogRef} className="app-dialog" aria-labelledby="create-class-title">
+      <dialog
+        ref={dialogRef}
+        className="app-dialog"
+        aria-labelledby="create-class-title"
+        {...({ closedby: 'any' } as Record<string, string>)}
+      >
         <h2 id="create-class-title" style={{ marginTop: 0 }}>
           Tạo lớp học mới
         </h2>

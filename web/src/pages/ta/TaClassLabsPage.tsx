@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ClipboardCheck, SlidersHorizontal, UserPlus, Users } from 'lucide-react';
 import { useApiClient } from '../../api/api-context';
 import { useAuth } from '../../auth/auth-context-core';
 import { ProblemBanner } from '../../components/ProblemBanner';
 import tableStyles from '../../components/ResponsiveTable.module.css';
 import { EmptyPanel, ForbiddenPanel, LoadingPanel } from '../../components/StatePanels';
 import { TaConstraintsModal } from '../../components/TaConstraintsModal';
+import { Badge } from '../../components/ui/Badge';
+import { CopyButton } from '../../components/ui/CopyButton';
 import { Link, useNavigate } from 'react-router-dom';
 import type { ClassSummary, LabSummary } from '../../types/lab';
 import { isApiError, type Rfc9457ProblemDetails } from '../../types/problem-details';
@@ -134,62 +137,73 @@ export function TaClassLabsPage({ classId }: TaClassLabsPageProps) {
   const activeClass = classes.find((c) => c.id === selectedClassId);
 
   return (
-    <div className="container-page">
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '1rem',
-          flexWrap: 'wrap',
-          marginBottom: '1rem',
-        }}
-      >
-        <div>
-          <h1 id="main-content" tabIndex={-1} style={{ margin: 0 }}>
-            Quản lý Bài Lab (Trợ giảng)
-          </h1>
-          <p style={{ margin: '0.25rem 0 0', color: 'var(--text-secondary)' }}>
-            {activeClass
-              ? `Lớp ${activeClass.code} — ${activeClass.name} (${activeClass.term})`
-              : 'Chọn lớp bạn phụ trách để tạo Lab hoặc mở Hàng chờ Soát Ràng buộc.'}
-          </p>
-          {activeClass && (
-            <div className="field-hint mono" style={{ marginTop: '0.25rem' }}>
-              Mã mời lớp (FAQ-01): <strong>{activeClass.inviteCode ?? 'Chưa có'}</strong> • Sĩ số:{' '}
-              <strong>{activeClass.studentCount}</strong> sinh viên
+    <div className="container-page space-y-4">
+      <div className="rounded-md border border-line-subtle bg-surface px-4 py-3.5 shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <h1 id="main-content" tabIndex={-1} className="m-0 text-xl font-bold sm:text-2xl">
+              Quản lý Bài Lab (Trợ giảng)
+            </h1>
+            <p className="m-0 text-sm text-ink-secondary">
+              {activeClass
+                ? `Lớp ${activeClass.code} — ${activeClass.name} (${activeClass.term})`
+                : 'Chọn lớp bạn phụ trách để tạo Lab hoặc mở Hàng chờ Soát Ràng buộc.'}
+            </p>
+            {activeClass && (
+              <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                <span className="inline-flex items-center gap-1.5 text-ink-muted">
+                  Mã mời lớp (FAQ-01):
+                  <Badge variant="brand" className="mono">
+                    {activeClass.inviteCode ?? 'Chưa có'}
+                  </Badge>
+                  {activeClass.inviteCode && (
+                    <CopyButton
+                      value={activeClass.inviteCode}
+                      ariaLabel={`Sao chép mã mời ${activeClass.inviteCode}`}
+                      toastMessage={`Đã sao chép mã mời ${activeClass.inviteCode}`}
+                    />
+                  )}
+                </span>
+                <Badge variant="neutral" className="mono">
+                  <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                  Sĩ số: {activeClass.studentCount} sinh viên
+                </Badge>
+              </div>
+            )}
+          </div>
+
+          {selectedClassId && (
+            <div className="flex flex-wrap items-center gap-2">
+              {api.enrollStudents && (
+                <button type="button" className="btn text-sm" onClick={openEnrollDialog}>
+                  <UserPlus className="h-4 w-4" aria-hidden="true" />+ Thêm sinh viên / CSV
+                </button>
+              )}
+              <Link
+                to={`/ta/classes/${selectedClassId}/labs/new`}
+                className="btn btn-primary text-sm no-underline hover:no-underline"
+              >
+                + Tạo bài Lab mới
+              </Link>
             </div>
           )}
         </div>
-
-        {selectedClassId && (
-          <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-            {api.enrollStudents && (
-              <button type="button" className="btn" onClick={openEnrollDialog}>
-                + Thêm sinh viên / CSV
-              </button>
-            )}
-            <Link to={`/ta/classes/${selectedClassId}/labs/new`} className="btn btn-primary">
-              + Tạo bài Lab mới
-            </Link>
-          </div>
-        )}
       </div>
 
       {enrollNotice && (
-        <div className="notice-box" role="status" style={{ marginBottom: '0.85rem' }}>
+        <div className="notice-box" role="status">
           {enrollNotice}
         </div>
       )}
 
       {classes.length > 1 && (
-        <div className="tablist" role="tablist" aria-label="Chọn lớp phụ trách">
+        <div className="tablist !mb-0" role="tablist" aria-label="Chọn lớp phụ trách">
           {classes.map((cls) => (
             <button
               key={cls.id}
               type="button"
               role="tab"
-              className="tab-btn"
+              className="tab-btn text-sm"
               aria-selected={cls.id === selectedClassId}
               onClick={() => navigate(`/ta/classes/${cls.id}`)}
             >
@@ -242,29 +256,45 @@ export function TaClassLabsPage({ classId }: TaClassLabsPageProps) {
               {labs.map((lab) => (
                 <tr key={lab.id}>
                   <th scope="row">
-                    <div>{lab.title}</div>
-                    <div className="field-hint mono">{lab.id}</div>
+                    <div className="font-semibold text-ink-primary">{lab.title}</div>
+                    <div className="field-hint mono text-xs">{lab.id}</div>
                   </th>
-                  <td data-label="Hạn nộp" className="mono">
+                  <td data-label="Hạn nộp" className="mono whitespace-nowrap text-xs sm:text-sm">
                     {formatDateTimeVi(lab.deadline)}
                   </td>
-                  <td data-label="Bài nộp / Chờ soát AC" className="mono">
-                    {lab.submissionCount} bài ({lab.pendingReviewCount} AC)
+                  <td data-label="Bài nộp / Chờ soát AC" className="mono whitespace-nowrap">
+                    <Badge
+                      variant={lab.pendingReviewCount > 0 ? 'info' : 'neutral'}
+                      className="mono"
+                    >
+                      {lab.submissionCount} bài ({lab.pendingReviewCount} AC)
+                    </Badge>
                   </td>
-                  <td data-label="Trạng thái công bố">
-                    {lab.publishedAt ? 'Đã công bố' : 'Nháp — Chờ TA duyệt'}
+                  <td data-label="Trạng thái công bố" className="whitespace-nowrap">
+                    <Badge variant={lab.publishedAt ? 'pass' : 'warn'}>
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${lab.publishedAt ? 'bg-status-pass-border' : 'bg-status-warn-border'}`}
+                        aria-hidden="true"
+                      />
+                      {lab.publishedAt ? 'Đã công bố' : 'Nháp — Chờ TA duyệt'}
+                    </Badge>
                   </td>
                   <td data-label="Thao tác">
-                    <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-                      <Link to={`/ta/labs/${lab.id}/review`} className="btn btn-primary">
+                    <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
+                      <Link
+                        to={`/ta/labs/${lab.id}/review`}
+                        className="btn btn-primary whitespace-nowrap !px-3 !py-1.5 text-xs no-underline hover:no-underline"
+                      >
+                        <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
                         Mở Hàng chờ Review
                       </Link>
                       {api.updateLabConstraints && (
                         <button
                           type="button"
-                          className="btn"
+                          className="btn whitespace-nowrap !px-3 !py-1.5 text-xs"
                           onClick={() => setEditingConstraintsLabId(lab.id)}
                         >
+                          <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
                           Sửa ràng buộc
                         </button>
                       )}
@@ -277,7 +307,12 @@ export function TaClassLabsPage({ classId }: TaClassLabsPageProps) {
         </div>
       )}
 
-      <dialog ref={enrollDialogRef} className="app-dialog" aria-labelledby="enroll-students-title">
+      <dialog
+        ref={enrollDialogRef}
+        className="app-dialog"
+        aria-labelledby="enroll-students-title"
+        {...({ closedby: 'any' } as Record<string, string>)}
+      >
         <h2 id="enroll-students-title" style={{ marginTop: 0 }}>
           Thêm sinh viên vào lớp {activeClass?.code ?? selectedClassId}
         </h2>
