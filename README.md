@@ -20,7 +20,7 @@ The repository is structured as a multi-service monorepo:
 
 - `gateway/`: Gateway and Core API built with Node.js / NestJS (Authentication, Labs, Submissions, Review Queue).
 - `checker/`: Constraint-checking service in Python (Tree-sitter C++ AST parser for hard rules & LLM semantic checker).
-- `web/`: Frontend user interface built with React + Vite + TypeScript (TA review dashboard & Student submission portal).
+- `web/`: Frontend user interface built with React + Vite + TypeScript + React Router DOM + Tailwind CSS (TA review dashboard & Student submission portal).
 - `judge/`: Multi-threaded grading worker with isolated Docker sandbox.
 - `docs/contract/`: API contract documentation complying with RFC 9457 (Problem Details for HTTP APIs).
 

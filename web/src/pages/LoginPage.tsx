@@ -3,7 +3,7 @@ import { useApiClient } from '../api/api-context';
 import { DEMO_ACCOUNTS } from '../api/mock-seed';
 import { defaultHomePathForRole, useAuth } from '../auth/auth-context-core';
 import { ProblemBanner } from '../components/ProblemBanner';
-import { useRouter } from '../router/router-core';
+import { useNavigate } from 'react-router-dom';
 import type { UserRole } from '../types/auth';
 import { isApiError, type Rfc9457ProblemDetails } from '../types/problem-details';
 
@@ -85,7 +85,7 @@ function validateRegisterPassword(value: string): string | null {
 export function LoginPage() {
   const api = useApiClient();
   const { login, register, expiredMessage } = useAuth();
-  const { navigate } = useRouter();
+  const navigate = useNavigate();
 
   const showDemoAccounts =
     api.mode === 'mock' || import.meta.env.VITE_SHOW_DEMO_ACCOUNTS === 'true';

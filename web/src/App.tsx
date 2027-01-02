@@ -1,3 +1,4 @@
+import { BrowserRouter, MemoryRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
 import type { LeeTkobApiClient } from './api/client.interface';
 import { ApiClientProvider } from './api/client-context';
 import { defaultHomePathForRole, useAuth } from './auth/auth-context-core';
@@ -13,86 +14,136 @@ import { StudentLabSolvePage } from './pages/student/StudentLabSolvePage';
 import { TaClassLabsPage } from './pages/ta/TaClassLabsPage';
 import { TaCreateLabPage } from './pages/ta/TaCreateLabPage';
 import { TaReviewQueuePage } from './pages/ta/TaReviewQueuePage';
-import { RouterProvider } from './router/router';
-import { matchPath, useRouter } from './router/router-core';
 import type { AuthSession, UserRole } from './types/auth';
 
-function AppRoutes() {
-  const { pathname, navigate } = useRouter();
+function HomeRoute() {
   const { session } = useAuth();
-
-  if (pathname === '/' || pathname === '') {
-    if (!session) {
-      return <LoginPage />;
-    }
-    const target = defaultHomePathForRole(session.user.role);
-    if (pathname !== target) {
-      queueMicrotask(() => navigate(target, { replace: true }));
-    }
-    return null;
-  }
-
-  if (pathname === '/login') {
-    return <LoginPage />;
-  }
-
   if (!session) {
     return <LoginPage />;
   }
+  return <Navigate to={defaultHomePathForRole(session.user.role)} replace />;
+}
 
-  const requireRoles = (allowed: UserRole[], element: JSX.Element): JSX.Element => {
-    if (!allowed.includes(session.user.role)) {
-      return (
-        <ForbiddenPanel
-          status={403}
-          message={`Vai trò hiện tại (${session.user.role}) không có quyền truy cập trang này.`}
-        />
-      );
-    }
-    return element;
-  };
-
-  if (matchPath('/admin/classes', pathname)) {
-    return requireRoles(['ADMIN'], <AdminClassesPage />);
+function RequireRoles({ allowed, children }: { allowed: UserRole[]; children: JSX.Element }) {
+  const { session } = useAuth();
+  if (!session) {
+    return <LoginPage />;
   }
-
-  if (matchPath('/admin/observability', pathname)) {
-    return requireRoles(['ADMIN', 'OBSERVER'], <AdminObservabilityPage />);
+  if (!allowed.includes(session.user.role)) {
+    return (
+      <ForbiddenPanel
+        status={403}
+        message={`Vai trò hiện tại (${session.user.role}) không có quyền truy cập trang này.`}
+      />
+    );
   }
+  return children;
+}
 
-  if (matchPath('/ta/classes', pathname)) {
-    return requireRoles(['TA', 'ADMIN'], <TaClassLabsPage />);
+function TaClassLabsRoute() {
+  const { classId } = useParams<{ classId?: string }>();
+  return <TaClassLabsPage classId={classId} />;
+}
+
+function TaCreateLabRoute() {
+  const { classId = '' } = useParams<{ classId: string }>();
+  return <TaCreateLabPage classId={classId} />;
+}
+
+function TaReviewQueueRoute() {
+  const { labId = '' } = useParams<{ labId: string }>();
+  return <TaReviewQueuePage labId={labId} />;
+}
+
+function StudentLabSolveRoute() {
+  const { labId = '' } = useParams<{ labId: string }>();
+  return <StudentLabSolvePage labId={labId} />;
+}
+
+function NotFoundRoute() {
+  const { session } = useAuth();
+  if (!session) {
+    return <LoginPage />;
   }
-
-  const taClassMatch = matchPath('/ta/classes/:classId', pathname);
-  if (taClassMatch) {
-    return requireRoles(['TA', 'ADMIN'], <TaClassLabsPage classId={taClassMatch.classId} />);
-  }
-
-  const taNewLabMatch = matchPath('/ta/classes/:classId/labs/new', pathname);
-  if (taNewLabMatch) {
-    return requireRoles(['TA', 'ADMIN'], <TaCreateLabPage classId={taNewLabMatch.classId} />);
-  }
-
-  const taReviewMatch = matchPath('/ta/labs/:labId/review', pathname);
-  if (taReviewMatch) {
-    return requireRoles(['TA', 'ADMIN'], <TaReviewQueuePage labId={taReviewMatch.labId} />);
-  }
-
-  if (matchPath('/student/labs', pathname)) {
-    return requireRoles(['STUDENT'], <StudentLabsPage />);
-  }
-
-  const studentLabMatch = matchPath('/student/labs/:labId', pathname);
-  if (studentLabMatch) {
-    return requireRoles(['STUDENT'], <StudentLabSolvePage labId={studentLabMatch.labId} />);
-  }
-
   return (
     <ForbiddenPanel
       status={404}
       message="Đường dẫn bạn truy cập không tồn tại hoặc không thuộc quyền tài khoản hiện tại."
     />
+  );
+}
+
+function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/" element={<HomeRoute />} />
+      <Route path="/login" element={<LoginPage />} />
+      <Route
+        path="/admin/classes"
+        element={
+          <RequireRoles allowed={['ADMIN']}>
+            <AdminClassesPage />
+          </RequireRoles>
+        }
+      />
+      <Route
+        path="/admin/observability"
+        element={
+          <RequireRoles allowed={['ADMIN', 'OBSERVER']}>
+            <AdminObservabilityPage />
+          </RequireRoles>
+        }
+      />
+      <Route
+        path="/ta/classes"
+        element={
+          <RequireRoles allowed={['TA', 'ADMIN']}>
+            <TaClassLabsRoute />
+          </RequireRoles>
+        }
+      />
+      <Route
+        path="/ta/classes/:classId"
+        element={
+          <RequireRoles allowed={['TA', 'ADMIN']}>
+            <TaClassLabsRoute />
+          </RequireRoles>
+        }
+      />
+      <Route
+        path="/ta/classes/:classId/labs/new"
+        element={
+          <RequireRoles allowed={['TA', 'ADMIN']}>
+            <TaCreateLabRoute />
+          </RequireRoles>
+        }
+      />
+      <Route
+        path="/ta/labs/:labId/review"
+        element={
+          <RequireRoles allowed={['TA', 'ADMIN']}>
+            <TaReviewQueueRoute />
+          </RequireRoles>
+        }
+      />
+      <Route
+        path="/student/labs"
+        element={
+          <RequireRoles allowed={['STUDENT']}>
+            <StudentLabsPage />
+          </RequireRoles>
+        }
+      />
+      <Route
+        path="/student/labs/:labId"
+        element={
+          <RequireRoles allowed={['STUDENT']}>
+            <StudentLabSolveRoute />
+          </RequireRoles>
+        }
+      />
+      <Route path="*" element={<NotFoundRoute />} />
+    </Routes>
   );
 }
 
@@ -103,18 +154,24 @@ export interface AppProps {
 }
 
 export function App({ apiClient, initialPath, initialSession }: AppProps) {
+  const appShell = (
+    <div className="app-shell">
+      <AppHeader />
+      <main id="main-content" className="app-main">
+        <AppRoutes />
+      </main>
+      <AppFooter />
+    </div>
+  );
+
   return (
     <ApiClientProvider client={apiClient}>
       <AuthProvider initialSession={initialSession}>
-        <RouterProvider initialPath={initialPath}>
-          <div className="app-shell">
-            <AppHeader />
-            <main id="main-content" className="app-main">
-              <AppRoutes />
-            </main>
-            <AppFooter />
-          </div>
-        </RouterProvider>
+        {initialPath !== undefined ? (
+          <MemoryRouter initialEntries={[initialPath]}>{appShell}</MemoryRouter>
+        ) : (
+          <BrowserRouter>{appShell}</BrowserRouter>
+        )}
       </AuthProvider>
     </ApiClientProvider>
   );

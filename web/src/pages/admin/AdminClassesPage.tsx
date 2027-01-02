@@ -4,7 +4,7 @@ import { useAuth } from '../../auth/auth-context-core';
 import { ProblemBanner } from '../../components/ProblemBanner';
 import tableStyles from '../../components/ResponsiveTable.module.css';
 import { EmptyPanel, ForbiddenPanel, LoadingPanel } from '../../components/StatePanels';
-import { useRouter } from '../../router/router-core';
+import { useNavigate } from 'react-router-dom';
 import type { SessionUser } from '../../types/auth';
 import type { ClassSummary } from '../../types/lab';
 import { isApiError, type Rfc9457ProblemDetails } from '../../types/problem-details';
@@ -12,7 +12,7 @@ import { isApiError, type Rfc9457ProblemDetails } from '../../types/problem-deta
 export function AdminClassesPage() {
   const api = useApiClient();
   const { session, logout, setExpiredMessage } = useAuth();
-  const { navigate } = useRouter();
+  const navigate = useNavigate();
 
   const [classes, setClasses] = useState<ClassSummary[]>([]);
   const [tas, setTas] = useState<SessionUser[]>([]);

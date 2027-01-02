@@ -3,8 +3,7 @@ import { useApiClient } from '../../api/api-context';
 import { useAuth } from '../../auth/auth-context-core';
 import { ProblemBanner } from '../../components/ProblemBanner';
 import { ForbiddenPanel, LoadingPanel } from '../../components/StatePanels';
-import { Link } from '../../router/router';
-import { useRouter } from '../../router/router-core';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   DEFAULT_CPU_LIMIT_SEC,
   DEFAULT_MEMORY_LIMIT_MB,
@@ -85,7 +84,7 @@ function truncatePreviewText(value: string, maxLen = 64): string {
 export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
   const api = useApiClient();
   const { session, logout, setExpiredMessage } = useAuth();
-  const { navigate } = useRouter();
+  const navigate = useNavigate();
 
   const [checkingAccess, setCheckingAccess] = useState(true);
   const [accessError, setAccessError] = useState<Rfc9457ProblemDetails | null>(null);

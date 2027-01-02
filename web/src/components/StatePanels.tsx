@@ -1,11 +1,11 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { defaultHomePathForRole, useAuth } from '../auth/auth-context-core';
-import { Link } from '../router/router';
 
 export function LoadingPanel({ message = 'Đang tải dữ liệu...' }: { message?: string }) {
   return (
     <div className="card" role="status" aria-live="polite" aria-busy="true">
-      <p style={{ margin: 0, color: 'var(--text-secondary)', fontWeight: 500 }}>{message}</p>
+      <p className="m-0 font-medium text-ink-secondary">{message}</p>
     </div>
   );
 }
@@ -18,11 +18,9 @@ interface EmptyPanelProps {
 
 export function EmptyPanel({ title, description, action }: EmptyPanelProps) {
   return (
-    <div className="card" style={{ textAlign: 'center', padding: '2rem 1.25rem' }}>
-      <h2 style={{ marginTop: 0, fontSize: '1.1rem' }}>{title}</h2>
-      <p style={{ color: 'var(--text-secondary)', marginBottom: action ? '1.25rem' : 0 }}>
-        {description}
-      </p>
+    <div className="card px-5 py-8 text-center">
+      <h2 className="mt-0 text-[1.1rem]">{title}</h2>
+      <p className={`text-ink-secondary ${action ? 'mb-5' : 'mb-0'}`}>{description}</p>
       {action}
     </div>
   );
@@ -46,26 +44,12 @@ export function ForbiddenPanel({
 
   return (
     <section className="container-page" aria-labelledby="forbidden-heading">
-      <div
-        className="card"
-        role="alert"
-        style={{
-          borderColor: 'var(--status-fail-border)',
-          maxWidth: '640px',
-          marginInline: 'auto',
-          marginTop: '2rem',
-        }}
-      >
-        <p
-          className="mono"
-          style={{ margin: 0, color: 'var(--status-fail-text)', fontWeight: 700 }}
-        >
-          HTTP {status}
-        </p>
-        <h1 id="forbidden-heading" style={{ margin: '0.35rem 0 0.75rem', fontSize: '1.35rem' }}>
+      <div className="card mx-auto mt-8 max-w-[640px] border-status-fail-border" role="alert">
+        <p className="mono m-0 font-bold text-status-fail-text">HTTP {status}</p>
+        <h1 id="forbidden-heading" className="mb-3 mt-1.5 text-[1.35rem]">
           {status === 404 ? 'Không tìm thấy hoặc không có quyền truy cập' : 'Truy cập bị từ chối'}
         </h1>
-        <p style={{ color: 'var(--text-secondary)', marginBottom: '1.25rem' }}>{message}</p>
+        <p className="mb-5 text-ink-secondary">{message}</p>
         <Link to={home} className="btn btn-primary">
           Quay về trang chính
         </Link>

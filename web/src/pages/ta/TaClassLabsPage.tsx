@@ -5,8 +5,7 @@ import { ProblemBanner } from '../../components/ProblemBanner';
 import tableStyles from '../../components/ResponsiveTable.module.css';
 import { EmptyPanel, ForbiddenPanel, LoadingPanel } from '../../components/StatePanels';
 import { TaConstraintsModal } from '../../components/TaConstraintsModal';
-import { Link } from '../../router/router';
-import { useRouter } from '../../router/router-core';
+import { Link, useNavigate } from 'react-router-dom';
 import type { ClassSummary, LabSummary } from '../../types/lab';
 import { isApiError, type Rfc9457ProblemDetails } from '../../types/problem-details';
 import { formatDateTimeVi } from '../../utils/utf8';
@@ -30,7 +29,7 @@ function parseIdentifiersInput(raw: string): string[] {
 export function TaClassLabsPage({ classId }: TaClassLabsPageProps) {
   const api = useApiClient();
   const { session, logout, setExpiredMessage } = useAuth();
-  const { navigate } = useRouter();
+  const navigate = useNavigate();
 
   const [classes, setClasses] = useState<ClassSummary[]>([]);
   const [selectedClassId, setSelectedClassId] = useState<string | null>(classId ?? null);

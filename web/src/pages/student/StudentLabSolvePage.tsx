@@ -6,8 +6,7 @@ import { ProblemBanner } from '../../components/ProblemBanner';
 import tableStyles from '../../components/ResponsiveTable.module.css';
 import { EmptyPanel, ForbiddenPanel, LoadingPanel } from '../../components/StatePanels';
 import { JudgeVerdictBadge, PipelineStatusBadge } from '../../components/VerdictBadge';
-import { Link } from '../../router/router';
-import { useRouter } from '../../router/router-core';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   MAX_CPP_CODE_BYTES,
   type ConstraintRevisionItem,
@@ -29,7 +28,7 @@ type LeftTab = 'statement' | 'constraints' | 'history';
 export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
   const api = useApiClient();
   const { session, logout, setExpiredMessage } = useAuth();
-  const { navigate } = useRouter();
+  const navigate = useNavigate();
 
   const [lab, setLab] = useState<StudentLabDetail | null>(null);
   const [constraintRevisions, setConstraintRevisions] = useState<ConstraintRevisionItem[]>([]);

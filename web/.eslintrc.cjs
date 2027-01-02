@@ -15,7 +15,7 @@ module.exports = {
     browser: true,
     es2020: true,
   },
-  ignorePatterns: ['.eslintrc.cjs', 'dist/'],
+  ignorePatterns: ['.eslintrc.cjs', 'postcss.config.cjs', 'tailwind.config.cjs', 'dist/'],
   rules: {
     'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
     'react-hooks/rules-of-hooks': 'error',
