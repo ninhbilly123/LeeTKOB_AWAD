@@ -28,7 +28,7 @@
 
 .decisionFields {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 108px;
+  grid-template-columns: minmax(0, 1fr) 96px;
   gap: 0.5rem;
 }
 
@@ -121,6 +121,24 @@
 .codeFrameBody :global(div[role='region']) {
   border: none;
   border-radius: 0;
+}
+
+@media (min-width: 1181px) {
+  .stickyQueuePane {
+    position: sticky;
+    top: 4.5rem;
+    max-height: calc(100vh - 5.5rem);
+    overflow-y: auto;
+  }
+
+  .stickyCodePane {
+    position: sticky;
+    top: 4.5rem;
+  }
+
+  .stickyCodePane .codeFrameBody :global(div[role='region']) {
+    max-height: calc(100vh - 11rem);
+  }
 }
 
 .constraintGroup {

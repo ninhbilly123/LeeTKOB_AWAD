@@ -199,11 +199,17 @@ describe('Proposal / FAQ / PA#2 UI Alignment (AC6)', () => {
     // Jump to Step 3 (Constraints)
     fireEvent.click(screen.getByRole('tab', { name: /3\. Ràng buộc & Mức trừ/i }));
 
+    // Manual ban-pattern input is removed; AST symbols are auto-parsed from backticks in description
+    expect(screen.queryByLabelText(/Danh sách từ khóa \/ header cấm/i)).toBeNull();
+    expect(screen.getByText(/AST tự động chặn \(4\):/i)).toBeTruthy();
+    expect(screen.getByText('std::sort')).toBeTruthy();
+
     // Insert C7 preset for banning loops
     fireEvent.click(screen.getByRole('button', { name: /\+ Mẫu: Cấm vòng lặp for/i }));
     expect(
       screen.getByDisplayValue(/Do not use loop statements: `for`, `while`, `do`\./i),
     ).toBeTruthy();
+    expect(screen.getByText(/AST tự động chặn \(3\):/i)).toBeTruthy();
 
     // Corrupt C1 description (remove Do not call & backticks) -> clicking Next blocks with clear format error
     const c1Desc = document.querySelector('#con-desc-0') as HTMLInputElement;

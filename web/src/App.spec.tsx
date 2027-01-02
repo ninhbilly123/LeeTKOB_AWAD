@@ -14,12 +14,14 @@ async function loginAs(client: MockApiClient, email: string) {
 }
 
 describe('LeeTKOB Frontend PA#3 Flows', () => {
-  it('renders login page with 5 PA#3 demo accounts in mock mode', () => {
+  it('renders login page with 5 PA#3 demo accounts in mock mode popup', () => {
     const client = new MockApiClient({ judgeStepDelayMs: 0 });
     render(<App apiClient={client} initialPath="/login" initialSession={null} />);
 
     expect(screen.getByRole('heading', { name: /Đăng nhập LeeTKOB/i })).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: /Vào ngay/i })).toHaveLength(5);
+    const openBtn = screen.getByRole('button', { name: /Chọn tài khoản mẫu \(5\)/i });
+    fireEvent.click(openBtn);
+    expect(screen.getAllByRole('button', { name: /Vào ngay/i, hidden: true })).toHaveLength(5);
   });
 
   it('blocks cross-class TA access and student access to TA review queue with 403', async () => {

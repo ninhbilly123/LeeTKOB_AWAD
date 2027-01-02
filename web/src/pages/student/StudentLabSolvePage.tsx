@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Cpu,
   FileCode2,
   HardDrive,
+  Lock,
   Send,
   ShieldCheck,
   Upload,
@@ -76,6 +79,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
   const [appealNotice, setAppealNotice] = useState<string | null>(null);
   const [streamFallbackSubId, setStreamFallbackSubId] = useState<string | null>(null);
   const [liveStreamActive, setLiveStreamActive] = useState(false);
+  const [showAllAdjustments, setShowAllAdjustments] = useState(false);
 
   const codeDialogRef = useRef<HTMLDialogElement | null>(null);
   const sourceRequestSeqRef = useRef(0);
@@ -308,6 +312,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
       setActiveSub(detail);
       setSourceProblem(null);
       setActiveCodeLine(null);
+      setShowAllAdjustments(false);
     } catch (err) {
       if (isApiError(err)) {
         if (handleAuthError(err.status)) return;
@@ -496,6 +501,672 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
     );
   }
 
+  const showResultsFirst = isDeadlinePassed && Boolean(activeSub);
+
+  const submissionFormSection = (
+    <section className="card space-y-3.5" aria-labelledby="submit-cpp-heading">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2
+          id="submit-cpp-heading"
+          className="m-0 flex items-center gap-2 text-base font-bold text-ink-primary"
+        >
+          <FileCode2 className="h-4 w-4 text-brand-600" aria-hidden="true" />
+          Nộp mã nguồn C++17
+        </h2>
+        <label
+          className={`btn !py-1.5 text-xs ${
+            submitting || isNotYetOpen || isDeadlinePassed
+              ? 'pointer-events-none opacity-55'
+              : 'cursor-pointer'
+          }`}
+          aria-disabled={submitting || isNotYetOpen || isDeadlinePassed}
+        >
+          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+          Tải file .cpp
+          <input
+            type="file"
+            accept=".cpp,.cc,.cxx,.h,.hpp,text/plain"
+            disabled={submitting || isNotYetOpen || isDeadlinePassed}
+            onChange={handleFileUpload}
+            className="sr-only"
+          />
+        </label>
+      </div>
+
+      <div className="rounded-md border border-line-subtle border-l-4 border-l-brand-600 bg-subtle/60 px-3.5 py-3 text-xs leading-relaxed text-ink-secondary sm:text-[13px]">
+        <div className="flex items-center gap-2 text-sm font-bold text-ink-primary">
+          <ShieldCheck className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
+          <span>Thông báo minh bạch kiểm tra:</span>
+        </div>
+        <ul className="mb-0 mt-1.5 list-disc space-y-1.5 pl-5 marker:text-brand-600">
+          <li>
+            Bài nộp đạt <strong className="text-ink-primary">AC</strong> được kiểm tra ràng buộc
+            bằng <strong className="text-ink-primary">quy tắc cứng (AST)</strong> và{' '}
+            <strong className="text-ink-primary">mô hình ngôn ngữ (LLM)</strong>.
+          </li>
+          <li>
+            Mô hình chỉ nhận{' '}
+            <strong className="text-ink-primary">đề bài, danh sách ràng buộc và mã nguồn</strong> đã
+            lược bỏ toàn bộ comment, tên sinh viên và MSSV.
+          </li>
+          <li>
+            Mô hình <strong className="text-ink-primary">không quyết định điểm số</strong> — mọi
+            khoản trừ điểm đều do <strong className="text-ink-primary">Trợ giảng (TA)</strong> trực
+            tiếp xem xét và xác nhận trước khi công bố (Publish).
+          </li>
+        </ul>
+      </div>
+
+      {submitProblem && (
+        <ProblemBanner
+          problem={submitProblem}
+          onRetry={pendingKey ? () => void submitWithKey(pendingKey) : undefined}
+          retryLabel="Thử gửi lại (giữ nguyên Idempotency-Key)"
+        />
+      )}
+
+      <form onSubmit={handleSubmitForm} noValidate className="space-y-3">
+        <div>
+          <CodeEditor
+            id="cpp-source-input"
+            label="Mã nguồn C++17 (g++ -std=c++17 -O2)"
+            value={code}
+            onChange={handleCodeChange}
+            onBlur={() => setCodeTouched(true)}
+            onShortcutSubmit={() => {
+              if (!submitting && !isOverLimit && !isNotYetOpen && !isDeadlinePassed) {
+                void submitWithKey(pendingKey);
+              }
+            }}
+            byteCount={byteCount}
+            maxBytes={maxBytes}
+            isOverLimit={isOverLimit}
+            invalid={Boolean(clientCodeError)}
+            sizeHintId="cpp-size-hint"
+            describedBy="cpp-size-hint cpp-source-error"
+            placeholder="#include <iostream>&#10;int main() {&#10;  return 0;&#10;}"
+            disabled={submitting || isNotYetOpen || isDeadlinePassed}
+          />
+          {clientCodeError && (
+            <span id="cpp-source-error" className="field-error mt-1.5 block">
+              {clientCodeError}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={submitting || isOverLimit || isNotYetOpen || isDeadlinePassed}
+            aria-busy={submitting}
+          >
+            {isNotYetOpen || isDeadlinePassed ? (
+              <Lock className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Send className="h-4 w-4" aria-hidden="true" />
+            )}
+            {submitting
+              ? 'Đang gửi bài...'
+              : isNotYetOpen
+                ? 'Chưa tới giờ mở bài'
+                : isDeadlinePassed
+                  ? 'Đã hết hạn nộp'
+                  : 'Nộp bài C++17'}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+
+  const resultSection = (
+    <section className="card space-y-3" aria-labelledby="latest-result-heading">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="latest-result-heading" className="m-0 text-base font-bold text-ink-primary">
+          {isActiveSubInProgress || !activeSub ? 'Theo dõi kết quả chấm test' : 'Kết quả bài nộp'}
+        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          {isActiveSubInProgress && (
+            <Badge variant="info">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-current" aria-hidden="true" />
+              {liveStreamActive
+                ? 'Đang nhận trạng thái & verdict trực tiếp qua SSE...'
+                : 'Đang tự động cập nhật trạng thái chấm bài...'}
+            </Badge>
+          )}
+          {canViewSubmittedCode && (
+            <button
+              type="button"
+              className="btn !py-1.5 text-xs"
+              onClick={() => void openSubmittedCodeModal(null)}
+            >
+              <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Xem lại mã nguồn đã nộp
+            </button>
+          )}
+        </div>
+      </div>
+
+      {!activeSub ? (
+        <p className="field-hint m-0">
+          Bạn chưa có bài nộp nào cho bài Lab này. Sau khi nộp, kết quả từng test sẽ tự động cập
+          nhật tại đây.
+        </p>
+      ) : (
+        <div role="status" aria-live="polite" className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-line-subtle bg-subtle/50 px-3.5 py-2.5">
+            <div className="space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <strong className="mono text-sm text-ink-primary">{activeSub.id}</strong>
+                <CopyButton
+                  value={activeSub.id}
+                  ariaLabel={`Sao chép mã bài nộp ${activeSub.id}`}
+                  toastMessage={`Đã sao chép ${activeSub.id}`}
+                />
+                {activeSub.isCountedForGrade && <Badge variant="brand">★ Bài đang tính điểm</Badge>}
+              </div>
+              <div className="field-hint mono text-xs">
+                Nộp lúc: {formatDateTimeVi(activeSub.submittedAt)}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <PipelineStatusBadge status={activeSub.status} />
+              {activeSub.overallVerdict && (
+                <JudgeVerdictBadge
+                  verdict={activeSub.overallVerdict}
+                  labelSuffix={`(${activeSub.passedTests}/${activeSub.totalTests})`}
+                />
+              )}
+            </div>
+          </div>
+
+          {activeSub.status === 'COMPLETED' && (
+            <>
+              {activeSub.maxTimeMs !== null && activeSub.maxMemoryKb !== null && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <Badge variant="neutral" className="mono">
+                    Thời gian tối đa: {activeSub.maxTimeMs} ms
+                  </Badge>
+                  <Badge variant="neutral" className="mono">
+                    Bộ nhớ tối đa: {(activeSub.maxMemoryKb / 1024).toFixed(2)} MB
+                  </Badge>
+                </div>
+              )}
+
+              {activeSub.compileOutput && (
+                <pre className="mono m-0 overflow-x-auto rounded-sm border border-status-compile-border bg-status-compile-bg p-3 text-xs text-status-compile-text">
+                  {activeSub.compileOutput}
+                </pre>
+              )}
+
+              {activeSub.testVerdicts.length > 0 && (
+                <div className={styles.testChips} aria-label="Kết quả từng test case">
+                  {activeSub.testVerdicts.map((tv) => (
+                    <JudgeVerdictBadge
+                      key={tv.ordinal}
+                      verdict={tv.verdict}
+                      labelSuffix={`T${tv.ordinal}${tv.timeMs !== undefined ? ` (${tv.timeMs}ms)` : ''}`}
+                    />
+                  ))}
+                </div>
+              )}
+
+              <p className="field-hint m-0 text-xs">
+                Chi tiết dữ liệu vào/ra của từng test được ẩn theo quy định.
+              </p>
+
+              {!activeSub.publishedGrade ? (
+                <div className="notice-box text-xs sm:text-sm">
+                  Kết quả soát ràng buộc kỹ thuật và điểm chính thức sẽ chỉ hiển thị sau khi Trợ
+                  giảng xem xét và công bố bảng điểm.
+                </div>
+              ) : (
+                <div
+                  className="grid gap-2.5 rounded-md border border-line-subtle bg-subtle/60 p-4"
+                  aria-label="Kết quả điểm chính thức sau công bố"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong className="text-sm text-ink-primary">
+                      Điểm chính thức (Đã công bố)
+                    </strong>
+                    <span className="mono rounded-md border border-brand-600/30 bg-brand-soft px-2.5 py-1 text-base font-bold text-brand-700">
+                      {activeSub.publishedGrade.finalScore} / 10 điểm
+                    </span>
+                  </div>
+                  <div className="field-hint mono text-xs">
+                    Điểm gốc: {activeSub.publishedGrade.rawScore}đ • Tổng trừ: -
+                    {activeSub.publishedGrade.totalDeductions}đ
+                    {activeSub.publishedGrade.manualScore !== null &&
+                    activeSub.publishedGrade.manualScore !== undefined
+                      ? ' • Áp dụng điểm chỉnh tay của TA'
+                      : ''}{' '}
+                    • Công bố lúc: {formatDateTimeVi(activeSub.publishedGrade.publishedAt)}
+                  </div>
+                  {activeSub.publishedGrade.manualScore !== null &&
+                    activeSub.publishedGrade.manualScore !== undefined && (
+                      <div
+                        className="notice-box"
+                        style={{ fontSize: '0.86rem', display: 'grid', gap: '0.2rem' }}
+                        aria-label="Thông tin điểm chỉnh tay của Trợ giảng"
+                      >
+                        <strong>
+                          Điểm chỉnh tay của Trợ giảng:{' '}
+                          <span className="mono">
+                            {activeSub.publishedGrade.manualScore} / 10 điểm
+                          </span>
+                        </strong>
+                        {activeSub.publishedGrade.manualScoreReason && (
+                          <div>
+                            <strong>Lý do của TA:</strong>{' '}
+                            {activeSub.publishedGrade.manualScoreReason}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  {(() => {
+                    const appealDeadlineMs =
+                      Date.parse(activeSub.publishedGrade.publishedAt) + 7 * 24 * 60 * 60 * 1000;
+                    const isAppealWindowOpen = Date.now() <= appealDeadlineMs;
+                    const allAppeals = activeSub.publishedGrade.appeals ?? [];
+                    const appealByFindingId = new Map(allAppeals.map((a) => [a.findingId, a]));
+                    const acceptedAppeals = allAppeals.filter((a) => a.status === 'ACCEPTED');
+                    const hasManualScoreOverride =
+                      activeSub.publishedGrade.manualScore !== null &&
+                      activeSub.publishedGrade.manualScore !== undefined;
+                    const scoreAdjustments = activeSub.publishedGrade.scoreAdjustments ?? [];
+                    const visibleAdjustments = showAllAdjustments
+                      ? scoreAdjustments
+                      : scoreAdjustments.slice(0, 2);
+                    const hiddenAdjustmentsCount =
+                      scoreAdjustments.length - visibleAdjustments.length;
+                    const canAppealSubmission = Boolean(
+                      activeSub.isCountedForGrade &&
+                      activeSub.overallVerdict === 'AC' &&
+                      !hasManualScoreOverride &&
+                      api.submitGradeAppeal,
+                    );
+
+                    return (
+                      <>
+                        <div className="field-hint">
+                          Hạn khiếu nại khoản trừ (7 ngày):{' '}
+                          <span className="mono">
+                            {formatDateTimeVi(new Date(appealDeadlineMs).toISOString())}
+                          </span>
+                          {isAppealWindowOpen ? '' : ' (Đã hết hạn khiếu nại)'}
+                        </div>
+
+                        {appealProblem && <ProblemBanner problem={appealProblem} />}
+                        {appealNotice && (
+                          <div className="notice-box" role="status">
+                            {appealNotice}
+                          </div>
+                        )}
+
+                        {activeSub.publishedGrade.confirmedDeductions.length === 0 ? (
+                          <div style={{ fontSize: '0.88rem' }}>
+                            Không có khoản trừ ràng buộc nào được áp dụng cho bài nộp này.
+                          </div>
+                        ) : (
+                          <ul
+                            style={{
+                              listStyle: 'none',
+                              padding: 0,
+                              margin: 0,
+                              display: 'grid',
+                              gap: '0.6rem',
+                            }}
+                          >
+                            {activeSub.publishedGrade.confirmedDeductions.map((ded) => {
+                              const findingId = ded.findingId;
+                              const existingAppeal = findingId
+                                ? appealByFindingId.get(findingId)
+                                : undefined;
+                              const isFormOpen =
+                                Boolean(findingId) && openAppealFindingId === findingId;
+                              const draftValue = findingId ? (appealDrafts[findingId] ?? '') : '';
+                              const isInvalid = Boolean(
+                                findingId &&
+                                appealTouched[findingId] &&
+                                draftValue.trim().length === 0,
+                              );
+                              const hintId = `appeal-hint-${ded.constraintCode}`;
+                              const errId = `appeal-err-${ded.constraintCode}`;
+
+                              return (
+                                <li
+                                  key={findingId ?? ded.constraintCode}
+                                  style={{
+                                    border: '1px solid var(--status-warn-border)',
+                                    background: 'var(--status-warn-bg)',
+                                    color: 'var(--status-warn-text)',
+                                    borderRadius: 'var(--radius-sm)',
+                                    padding: '0.6rem 0.75rem',
+                                    fontSize: '0.86rem',
+                                    display: 'grid',
+                                    gap: '0.35rem',
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      display: 'flex',
+                                      justifyContent: 'space-between',
+                                      gap: '0.5rem',
+                                      flexWrap: 'wrap',
+                                    }}
+                                  >
+                                    <strong className="mono">{ded.constraintCode}</strong>
+                                    <strong className="mono">-{ded.deduction} điểm</strong>
+                                  </div>
+                                  <div>{ded.description}</div>
+                                  {ded.evidence && ded.evidence.length > 0 ? (
+                                    <div
+                                      style={{
+                                        display: 'flex',
+                                        flexWrap: 'wrap',
+                                        gap: '0.35rem',
+                                        alignItems: 'center',
+                                      }}
+                                    >
+                                      <span className="mono" style={{ fontSize: '0.8rem' }}>
+                                        Bằng chứng:
+                                      </span>
+                                      {ded.evidence.map((ev, evIdx) => (
+                                        <button
+                                          key={`${ded.constraintCode}-${ev.line}-${evIdx}`}
+                                          type="button"
+                                          className="btn mono"
+                                          style={{
+                                            padding: '0.15rem 0.45rem',
+                                            fontSize: '0.78rem',
+                                          }}
+                                          onClick={() => void openSubmittedCodeModal(ev.line)}
+                                        >
+                                          Dòng {ev.line}: {ev.text}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  ) : ded.evidenceLines.length > 0 ? (
+                                    <div className="mono" style={{ fontSize: '0.8rem' }}>
+                                      Dòng bằng chứng: {ded.evidenceLines.join(', ')}
+                                    </div>
+                                  ) : null}
+                                  {ded.taNote && (
+                                    <div>
+                                      <strong>Ghi chú TA:</strong> {ded.taNote}
+                                    </div>
+                                  )}
+
+                                  {existingAppeal ? (
+                                    <div
+                                      style={{
+                                        marginTop: '0.25rem',
+                                        padding: '0.5rem 0.65rem',
+                                        borderRadius: 'var(--radius-sm)',
+                                        background: 'var(--bg-surface)',
+                                        color: 'var(--text-primary)',
+                                        border: '1px solid var(--border-subtle)',
+                                        display: 'grid',
+                                        gap: '0.25rem',
+                                      }}
+                                    >
+                                      <div>
+                                        <strong>Trạng thái khiếu nại:</strong>{' '}
+                                        {existingAppeal.status === 'PENDING'
+                                          ? 'Đang chờ TA xem xét'
+                                          : existingAppeal.status === 'REJECTED'
+                                            ? 'Bị bác (không thể mở lại)'
+                                            : 'Đã chấp nhận'}
+                                      </div>
+                                      <div>
+                                        <strong>Giải trình của bạn:</strong>{' '}
+                                        {existingAppeal.studentReason}
+                                      </div>
+                                      {existingAppeal.taDecisionReason && (
+                                        <div>
+                                          <strong>Phản hồi của TA:</strong>{' '}
+                                          {existingAppeal.taDecisionReason}
+                                        </div>
+                                      )}
+                                      {existingAppeal.status !== 'PENDING' && (
+                                        <div className="field-hint">
+                                          Người quyết định:{' '}
+                                          <strong>
+                                            {existingAppeal.resolvedByName ??
+                                              existingAppeal.resolvedBy ??
+                                              'TA'}
+                                          </strong>{' '}
+                                          • Lúc:{' '}
+                                          {existingAppeal.resolvedAt
+                                            ? formatDateTimeVi(existingAppeal.resolvedAt)
+                                            : '—'}
+                                        </div>
+                                      )}
+                                    </div>
+                                  ) : canAppealSubmission && findingId ? (
+                                    isAppealWindowOpen ? (
+                                      <div style={{ marginTop: '0.25rem' }}>
+                                        {!isFormOpen ? (
+                                          <button
+                                            type="button"
+                                            className="btn"
+                                            onClick={() => {
+                                              setOpenAppealFindingId(findingId);
+                                              setAppealProblem(null);
+                                            }}
+                                          >
+                                            Khiếu nại khoản trừ {ded.constraintCode}
+                                          </button>
+                                        ) : (
+                                          <form
+                                            onSubmit={(e) =>
+                                              void handleAppealSubmit(
+                                                e,
+                                                findingId,
+                                                ded.constraintCode,
+                                              )
+                                            }
+                                            noValidate
+                                            style={{
+                                              padding: '0.6rem 0.7rem',
+                                              borderRadius: 'var(--radius-sm)',
+                                              background: 'var(--bg-surface)',
+                                              color: 'var(--text-primary)',
+                                              border: '1px solid var(--border-subtle)',
+                                              display: 'grid',
+                                              gap: '0.45rem',
+                                            }}
+                                          >
+                                            <div className="field" style={{ marginBottom: 0 }}>
+                                              <label htmlFor={`appeal-reason-${findingId}`}>
+                                                Giải trình khiếu nại {ded.constraintCode}
+                                              </label>
+                                              <span id={hintId} className="field-hint">
+                                                Nhập ít nhất một câu giải thích vì sao bài làm không
+                                                vi phạm ràng buộc này (mỗi khoản trừ chỉ được khiếu
+                                                nại 1 lần).
+                                              </span>
+                                              <textarea
+                                                ref={(el) => {
+                                                  appealInputRefs.current[findingId] = el;
+                                                }}
+                                                id={`appeal-reason-${findingId}`}
+                                                rows={3}
+                                                required
+                                                aria-invalid={isInvalid ? 'true' : 'false'}
+                                                aria-describedby={
+                                                  isInvalid ? `${hintId} ${errId}` : hintId
+                                                }
+                                                value={draftValue}
+                                                onChange={(e) =>
+                                                  setAppealDrafts((prev) => ({
+                                                    ...prev,
+                                                    [findingId]: e.target.value,
+                                                  }))
+                                                }
+                                                onBlur={() =>
+                                                  setAppealTouched((prev) => ({
+                                                    ...prev,
+                                                    [findingId]: true,
+                                                  }))
+                                                }
+                                                placeholder="Ví dụ: Em tự cài hàm mergeSort đệ quy từ dòng 12 đến dòng 28..."
+                                              />
+                                              {isInvalid && (
+                                                <span id={errId} className="field-error">
+                                                  Vui lòng nhập ít nhất một câu giải thích lý do
+                                                  khiếu nại.
+                                                </span>
+                                              )}
+                                            </div>
+                                            <div
+                                              style={{
+                                                display: 'flex',
+                                                gap: '0.5rem',
+                                                flexWrap: 'wrap',
+                                              }}
+                                            >
+                                              <button
+                                                type="submit"
+                                                className="btn btn-primary"
+                                                disabled={appealSubmittingId === findingId}
+                                                aria-busy={appealSubmittingId === findingId}
+                                              >
+                                                {appealSubmittingId === findingId
+                                                  ? 'Đang gửi...'
+                                                  : 'Gửi khiếu nại'}
+                                              </button>
+                                              <button
+                                                type="button"
+                                                className="btn"
+                                                onClick={() => setOpenAppealFindingId(null)}
+                                              >
+                                                Hủy
+                                              </button>
+                                            </div>
+                                          </form>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <div className="field-hint">
+                                        Đã hết thời hạn khiếu nại 7 ngày.
+                                      </div>
+                                    )
+                                  ) : null}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+
+                        {acceptedAppeals.length > 0 && (
+                          <div
+                            style={{
+                              marginTop: '0.25rem',
+                              padding: '0.6rem 0.75rem',
+                              borderRadius: 'var(--radius-sm)',
+                              border: '1px solid var(--status-pass-border)',
+                              background: 'var(--status-pass-bg)',
+                              color: 'var(--status-pass-text)',
+                              fontSize: '0.86rem',
+                              display: 'grid',
+                              gap: '0.35rem',
+                            }}
+                            aria-label="Khiếu nại đã được chấp nhận"
+                          >
+                            <strong>Khiếu nại đã được TA chấp nhận — đã gỡ khoản trừ</strong>
+                            {acceptedAppeals.map((apl) => (
+                              <div key={apl.id} style={{ display: 'grid', gap: '0.15rem' }}>
+                                <div>
+                                  <strong className="mono">{apl.constraintCode}</strong> (gỡ -
+                                  {apl.deduction} điểm): <strong>Phản hồi TA:</strong>{' '}
+                                  {apl.taDecisionReason}
+                                </div>
+                                <div style={{ fontSize: '0.82rem', opacity: 0.92 }}>
+                                  Người quyết định:{' '}
+                                  <strong>{apl.resolvedByName ?? apl.resolvedBy ?? 'TA'}</strong> •
+                                  Lúc: {apl.resolvedAt ? formatDateTimeVi(apl.resolvedAt) : '—'}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {scoreAdjustments.length > 0 && (
+                          <div
+                            className="mt-1 grid gap-2 rounded-sm border border-line-subtle bg-surface px-3 py-2.5 text-xs sm:text-[13px]"
+                            aria-label="Lịch sử điều chỉnh điểm sau công bố"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <strong className="text-ink-primary">
+                                Lịch sử điều chỉnh điểm sau công bố ({scoreAdjustments.length})
+                              </strong>
+                              {scoreAdjustments.length > 2 && (
+                                <button
+                                  type="button"
+                                  className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-semibold text-brand-700 hover:bg-brand-soft"
+                                  onClick={() => setShowAllAdjustments((prev) => !prev)}
+                                  aria-expanded={showAllAdjustments}
+                                >
+                                  {showAllAdjustments ? (
+                                    <>
+                                      <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                                      Thu gọn
+                                    </>
+                                  ) : (
+                                    <>
+                                      <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                                      Xem thêm {hiddenAdjustmentsCount} lần trước
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                            </div>
+                            <ul
+                              className={`m-0 grid list-none gap-2 p-0 ${
+                                showAllAdjustments ? 'max-h-72 overflow-y-auto pr-1' : ''
+                              }`}
+                            >
+                              {visibleAdjustments.map((adj) => (
+                                <li
+                                  key={adj.id}
+                                  className="border-t border-dashed border-line-subtle pt-2"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                    <strong className="text-ink-primary">
+                                      {adj.type === 'MANUAL_SCORE'
+                                        ? `Chỉnh điểm tay: ${adj.previousScore ?? '—'} → ${adj.newScore ?? '—'} điểm`
+                                        : `Cập nhật ${adj.constraintCode ?? 'ràng buộc'}: ${
+                                            adj.decision === 'PASS'
+                                              ? 'Gỡ vi phạm · Đạt (0đ)'
+                                              : `Xác nhận vi phạm (-${adj.deduction ?? 0}đ)`
+                                          }`}
+                                    </strong>
+                                    <span className="field-hint mono text-xs">
+                                      {formatDateTimeVi(adj.adjustedAt)}
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 text-ink-secondary">
+                                    <strong className="text-ink-primary">Lý do TA:</strong>{' '}
+                                    {adj.reason}
+                                  </div>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
+
   return (
     <div className="container-wide space-y-3.5">
       {/* Compact Lab IDE Header (Draft 03) */}
@@ -603,7 +1274,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
               {lab.sampleTests.length > 0 && (
                 <div className="space-y-3 border-t border-line-subtle pt-4">
                   <h3 className="m-0 text-sm font-bold uppercase tracking-wide text-ink-secondary">
-                    Ví dụ minh họa (Sample thuộc đề bài)
+                    Ví dụ minh họa
                   </h3>
                   <div className="grid gap-3">
                     {lab.sampleTests.map((st) => (
@@ -618,20 +1289,20 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                           <CopyButton
                             value={st.input}
                             label="Chép Input"
-                            ariaLabel={`Sao chép Sample #${st.ordinal} Input`}
+                            ariaLabel={`Sao chép Input test mẫu #${st.ordinal}`}
                             toastMessage={`Đã sao chép Input mẫu #${st.ordinal}`}
                           />
                         </div>
                         <div className={styles.sampleGrid}>
                           <div className={styles.sampleBox}>
                             <strong className="text-xs font-semibold text-ink-secondary">
-                              Sample #{st.ordinal} — Input
+                              Đầu vào (Input)
                             </strong>
                             <pre className={`${styles.samplePre} mono`}>{st.input}</pre>
                           </div>
                           <div className={styles.sampleBox}>
                             <strong className="text-xs font-semibold text-ink-secondary">
-                              Sample #{st.ordinal} — Output
+                              Đầu ra (Output)
                             </strong>
                             <pre className={`${styles.samplePre} mono`}>{st.expectedOutput}</pre>
                           </div>
@@ -803,668 +1474,19 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
           )}
         </section>
 
-        {/* Right Pane: C++17 IDE CodeEditor + Live Verdict Tracker */}
+        {/* Right Pane: C++17 IDE CodeEditor + Live Verdict Tracker (results first once expired with a submission) */}
         <div className={`${styles.pane} grid gap-4`}>
-          <section className="card space-y-3.5" aria-labelledby="submit-cpp-heading">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2
-                id="submit-cpp-heading"
-                className="m-0 flex items-center gap-2 text-base font-bold text-ink-primary"
-              >
-                <FileCode2 className="h-4 w-4 text-brand-600" aria-hidden="true" />
-                Nộp mã nguồn C++17
-              </h2>
-              <label className="btn cursor-pointer !py-1.5 text-xs">
-                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                Tải file .cpp
-                <input
-                  type="file"
-                  accept=".cpp,.cc,.cxx,.h,.hpp,text/plain"
-                  onChange={handleFileUpload}
-                  className="sr-only"
-                />
-              </label>
-            </div>
-
-            <div className="notice-box flex items-start gap-2.5 text-xs sm:text-sm">
-              <ShieldCheck
-                className="mt-0.5 h-4 w-4 shrink-0 text-status-info-text"
-                aria-hidden="true"
-              />
-              <div>
-                <strong>Thông báo minh bạch kiểm tra:</strong>
-                <ul className="mb-0 mt-1 space-y-0.5 pl-4">
-                  <li>
-                    Bài nộp đạt <code>AC</code> được kiểm tra ràng buộc bằng{' '}
-                    <strong>quy tắc cứng (AST)</strong> và <strong>mô hình ngôn ngữ (LLM)</strong>.
-                  </li>
-                  <li>
-                    Mô hình chỉ nhận <strong>đề bài, danh sách ràng buộc và mã nguồn</strong> đã
-                    lược bỏ toàn bộ comment, tên sinh viên và MSSV.
-                  </li>
-                  <li>
-                    Mô hình <strong>không quyết định điểm số</strong> — mọi khoản trừ điểm đều do{' '}
-                    <strong>Trợ giảng (TA)</strong> trực tiếp xem xét và xác nhận trước khi công bố
-                    (Publish).
-                  </li>
-                </ul>
-              </div>
-            </div>
-
-            {submitProblem && (
-              <ProblemBanner
-                problem={submitProblem}
-                onRetry={pendingKey ? () => void submitWithKey(pendingKey) : undefined}
-                retryLabel="Thử gửi lại (giữ nguyên Idempotency-Key)"
-              />
-            )}
-
-            <form onSubmit={handleSubmitForm} noValidate className="space-y-3">
-              <div>
-                <CodeEditor
-                  id="cpp-source-input"
-                  label="Mã nguồn C++17 (g++ -std=c++17 -O2)"
-                  value={code}
-                  onChange={handleCodeChange}
-                  onBlur={() => setCodeTouched(true)}
-                  onShortcutSubmit={() => {
-                    if (!submitting && !isOverLimit && !isNotYetOpen && !isDeadlinePassed) {
-                      void submitWithKey(pendingKey);
-                    }
-                  }}
-                  byteCount={byteCount}
-                  maxBytes={maxBytes}
-                  isOverLimit={isOverLimit}
-                  invalid={Boolean(clientCodeError)}
-                  sizeHintId="cpp-size-hint"
-                  describedBy="cpp-size-hint cpp-source-error"
-                  placeholder="#include <iostream>&#10;int main() {&#10;  return 0;&#10;}"
-                  disabled={submitting}
-                />
-                {clientCodeError && (
-                  <span id="cpp-source-error" className="field-error mt-1.5 block">
-                    {clientCodeError}
-                  </span>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={submitting || isOverLimit || isNotYetOpen || isDeadlinePassed}
-                  aria-busy={submitting}
-                >
-                  <Send className="h-4 w-4" aria-hidden="true" />
-                  {submitting
-                    ? 'Đang gửi bài...'
-                    : isNotYetOpen
-                      ? 'Chưa tới giờ mở bài'
-                      : 'Nộp bài C++17'}
-                </button>
-                <span className="text-xs text-ink-muted">
-                  Tự động bảo vệ chống nộp trùng (Idempotency-Key)
-                </span>
-              </div>
-            </form>
-          </section>
-
-          <section className="card space-y-3" aria-labelledby="latest-result-heading">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 id="latest-result-heading" className="m-0 text-base font-bold text-ink-primary">
-                Theo dõi kết quả chấm test
-              </h2>
-              {isActiveSubInProgress && (
-                <Badge variant="info">
-                  <span
-                    className="h-2 w-2 animate-pulse rounded-full bg-current"
-                    aria-hidden="true"
-                  />
-                  {liveStreamActive
-                    ? 'Đang nhận trạng thái & verdict trực tiếp qua SSE...'
-                    : 'Đang tự động cập nhật trạng thái chấm bài...'}
-                </Badge>
-              )}
-            </div>
-
-            {!activeSub ? (
-              <p className="field-hint m-0">
-                Bạn chưa có bài nộp nào cho bài Lab này. Sau khi nộp, kết quả từng test sẽ tự động
-                cập nhật tại đây.
-              </p>
-            ) : (
-              <div role="status" aria-live="polite" className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-line-subtle bg-subtle/50 px-3.5 py-2.5">
-                  <div className="space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <strong className="mono text-sm text-ink-primary">{activeSub.id}</strong>
-                      <CopyButton
-                        value={activeSub.id}
-                        ariaLabel={`Sao chép mã bài nộp ${activeSub.id}`}
-                        toastMessage={`Đã sao chép ${activeSub.id}`}
-                      />
-                      {activeSub.isCountedForGrade && (
-                        <Badge variant="brand">★ Bài đang tính điểm</Badge>
-                      )}
-                    </div>
-                    <div className="field-hint mono text-xs">
-                      Nộp lúc: {formatDateTimeVi(activeSub.submittedAt)}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <PipelineStatusBadge status={activeSub.status} />
-                    {activeSub.overallVerdict && (
-                      <JudgeVerdictBadge
-                        verdict={activeSub.overallVerdict}
-                        labelSuffix={`(${activeSub.passedTests}/${activeSub.totalTests})`}
-                      />
-                    )}
-                  </div>
-                </div>
-
-                {activeSub.status === 'COMPLETED' && (
-                  <>
-                    {activeSub.maxTimeMs !== null && activeSub.maxMemoryKb !== null && (
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <Badge variant="neutral" className="mono">
-                          Thời gian tối đa: {activeSub.maxTimeMs} ms
-                        </Badge>
-                        <Badge variant="neutral" className="mono">
-                          Bộ nhớ tối đa: {(activeSub.maxMemoryKb / 1024).toFixed(2)} MB
-                        </Badge>
-                      </div>
-                    )}
-
-                    {activeSub.compileOutput && (
-                      <pre className="mono m-0 overflow-x-auto rounded-sm border border-status-compile-border bg-status-compile-bg p-3 text-xs text-status-compile-text">
-                        {activeSub.compileOutput}
-                      </pre>
-                    )}
-
-                    {activeSub.testVerdicts.length > 0 && (
-                      <div className={styles.testChips} aria-label="Kết quả từng test case">
-                        {activeSub.testVerdicts.map((tv) => (
-                          <JudgeVerdictBadge
-                            key={tv.ordinal}
-                            verdict={tv.verdict}
-                            labelSuffix={`T${tv.ordinal}${tv.timeMs !== undefined ? ` (${tv.timeMs}ms)` : ''}`}
-                          />
-                        ))}
-                      </div>
-                    )}
-
-                    <p className="field-hint m-0 text-xs">
-                      Chi tiết dữ liệu vào/ra của từng test được ẩn theo quy định.
-                    </p>
-
-                    {!activeSub.publishedGrade ? (
-                      <div className="notice-box text-xs sm:text-sm">
-                        Kết quả soát ràng buộc kỹ thuật và điểm chính thức sẽ chỉ hiển thị sau khi
-                        Trợ giảng xem xét và công bố bảng điểm.
-                      </div>
-                    ) : (
-                      <div
-                        className="grid gap-2.5 rounded-md border border-line-subtle bg-subtle/60 p-4"
-                        aria-label="Kết quả điểm chính thức sau công bố"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <strong className="text-sm text-ink-primary">
-                            Điểm chính thức (Đã công bố)
-                          </strong>
-                          <span className="mono rounded-md border border-brand-600/30 bg-brand-soft px-2.5 py-1 text-base font-bold text-brand-700">
-                            {activeSub.publishedGrade.finalScore} / 10 điểm
-                          </span>
-                        </div>
-                        <div className="field-hint mono text-xs">
-                          Điểm gốc: {activeSub.publishedGrade.rawScore} • Tổng trừ: -
-                          {activeSub.publishedGrade.totalDeductions}
-                          {activeSub.publishedGrade.manualScore !== null &&
-                          activeSub.publishedGrade.manualScore !== undefined
-                            ? ' • Áp dụng điểm chỉnh tay của TA'
-                            : ''}{' '}
-                          • Công bố lúc: {formatDateTimeVi(activeSub.publishedGrade.publishedAt)}
-                        </div>
-                        {activeSub.publishedGrade.manualScore !== null &&
-                          activeSub.publishedGrade.manualScore !== undefined && (
-                            <div
-                              className="notice-box"
-                              style={{ fontSize: '0.86rem', display: 'grid', gap: '0.2rem' }}
-                              aria-label="Thông tin điểm chỉnh tay của Trợ giảng"
-                            >
-                              <strong>
-                                Điểm chỉnh tay của Trợ giảng:{' '}
-                                <span className="mono">
-                                  {activeSub.publishedGrade.manualScore} / 10 điểm
-                                </span>
-                              </strong>
-                              {activeSub.publishedGrade.manualScoreReason && (
-                                <div>
-                                  <strong>Lý do của TA:</strong>{' '}
-                                  {activeSub.publishedGrade.manualScoreReason}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        {(() => {
-                          const appealDeadlineMs =
-                            Date.parse(activeSub.publishedGrade.publishedAt) +
-                            7 * 24 * 60 * 60 * 1000;
-                          const isAppealWindowOpen = Date.now() <= appealDeadlineMs;
-                          const allAppeals = activeSub.publishedGrade.appeals ?? [];
-                          const appealByFindingId = new Map(
-                            allAppeals.map((a) => [a.findingId, a]),
-                          );
-                          const acceptedAppeals = allAppeals.filter((a) => a.status === 'ACCEPTED');
-                          const hasManualScoreOverride =
-                            activeSub.publishedGrade.manualScore !== null &&
-                            activeSub.publishedGrade.manualScore !== undefined;
-                          const scoreAdjustments = activeSub.publishedGrade.scoreAdjustments ?? [];
-                          const canAppealSubmission = Boolean(
-                            activeSub.isCountedForGrade &&
-                            activeSub.overallVerdict === 'AC' &&
-                            !hasManualScoreOverride &&
-                            api.submitGradeAppeal,
-                          );
-
-                          return (
-                            <>
-                              <div className="field-hint">
-                                Hạn khiếu nại khoản trừ (7 ngày):{' '}
-                                <span className="mono">
-                                  {formatDateTimeVi(new Date(appealDeadlineMs).toISOString())}
-                                </span>
-                                {isAppealWindowOpen ? '' : ' (Đã hết hạn khiếu nại)'}
-                              </div>
-
-                              {appealProblem && <ProblemBanner problem={appealProblem} />}
-                              {appealNotice && (
-                                <div className="notice-box" role="status">
-                                  {appealNotice}
-                                </div>
-                              )}
-
-                              {activeSub.publishedGrade.confirmedDeductions.length === 0 ? (
-                                <div style={{ fontSize: '0.88rem' }}>
-                                  Không có khoản trừ ràng buộc nào được áp dụng cho bài nộp này.
-                                </div>
-                              ) : (
-                                <ul
-                                  style={{
-                                    listStyle: 'none',
-                                    padding: 0,
-                                    margin: 0,
-                                    display: 'grid',
-                                    gap: '0.6rem',
-                                  }}
-                                >
-                                  {activeSub.publishedGrade.confirmedDeductions.map((ded) => {
-                                    const findingId = ded.findingId;
-                                    const existingAppeal = findingId
-                                      ? appealByFindingId.get(findingId)
-                                      : undefined;
-                                    const isFormOpen =
-                                      Boolean(findingId) && openAppealFindingId === findingId;
-                                    const draftValue = findingId
-                                      ? (appealDrafts[findingId] ?? '')
-                                      : '';
-                                    const isInvalid = Boolean(
-                                      findingId &&
-                                      appealTouched[findingId] &&
-                                      draftValue.trim().length === 0,
-                                    );
-                                    const hintId = `appeal-hint-${ded.constraintCode}`;
-                                    const errId = `appeal-err-${ded.constraintCode}`;
-
-                                    return (
-                                      <li
-                                        key={findingId ?? ded.constraintCode}
-                                        style={{
-                                          border: '1px solid var(--status-warn-border)',
-                                          background: 'var(--status-warn-bg)',
-                                          color: 'var(--status-warn-text)',
-                                          borderRadius: 'var(--radius-sm)',
-                                          padding: '0.6rem 0.75rem',
-                                          fontSize: '0.86rem',
-                                          display: 'grid',
-                                          gap: '0.35rem',
-                                        }}
-                                      >
-                                        <div
-                                          style={{
-                                            display: 'flex',
-                                            justifyContent: 'space-between',
-                                            gap: '0.5rem',
-                                            flexWrap: 'wrap',
-                                          }}
-                                        >
-                                          <strong className="mono">{ded.constraintCode}</strong>
-                                          <strong className="mono">-{ded.deduction} điểm</strong>
-                                        </div>
-                                        <div>{ded.description}</div>
-                                        {ded.evidence && ded.evidence.length > 0 ? (
-                                          <div
-                                            style={{
-                                              display: 'flex',
-                                              flexWrap: 'wrap',
-                                              gap: '0.35rem',
-                                              alignItems: 'center',
-                                            }}
-                                          >
-                                            <span className="mono" style={{ fontSize: '0.8rem' }}>
-                                              Bằng chứng:
-                                            </span>
-                                            {ded.evidence.map((ev, evIdx) => (
-                                              <button
-                                                key={`${ded.constraintCode}-${ev.line}-${evIdx}`}
-                                                type="button"
-                                                className="btn mono"
-                                                style={{
-                                                  padding: '0.15rem 0.45rem',
-                                                  fontSize: '0.78rem',
-                                                }}
-                                                onClick={() => void openSubmittedCodeModal(ev.line)}
-                                              >
-                                                Dòng {ev.line}: {ev.text}
-                                              </button>
-                                            ))}
-                                          </div>
-                                        ) : ded.evidenceLines.length > 0 ? (
-                                          <div className="mono" style={{ fontSize: '0.8rem' }}>
-                                            Dòng bằng chứng: {ded.evidenceLines.join(', ')}
-                                          </div>
-                                        ) : null}
-                                        {ded.taNote && (
-                                          <div>
-                                            <strong>Ghi chú TA:</strong> {ded.taNote}
-                                          </div>
-                                        )}
-
-                                        {existingAppeal ? (
-                                          <div
-                                            style={{
-                                              marginTop: '0.25rem',
-                                              padding: '0.5rem 0.65rem',
-                                              borderRadius: 'var(--radius-sm)',
-                                              background: 'var(--bg-surface)',
-                                              color: 'var(--text-primary)',
-                                              border: '1px solid var(--border-subtle)',
-                                              display: 'grid',
-                                              gap: '0.25rem',
-                                            }}
-                                          >
-                                            <div>
-                                              <strong>Trạng thái khiếu nại:</strong>{' '}
-                                              {existingAppeal.status === 'PENDING'
-                                                ? 'Đang chờ TA xem xét'
-                                                : existingAppeal.status === 'REJECTED'
-                                                  ? 'Bị bác (không thể mở lại)'
-                                                  : 'Đã chấp nhận'}
-                                            </div>
-                                            <div>
-                                              <strong>Giải trình của bạn:</strong>{' '}
-                                              {existingAppeal.studentReason}
-                                            </div>
-                                            {existingAppeal.taDecisionReason && (
-                                              <div>
-                                                <strong>Phản hồi của TA:</strong>{' '}
-                                                {existingAppeal.taDecisionReason}
-                                              </div>
-                                            )}
-                                            {existingAppeal.status !== 'PENDING' && (
-                                              <div className="field-hint">
-                                                Người quyết định:{' '}
-                                                <strong>
-                                                  {existingAppeal.resolvedByName ??
-                                                    existingAppeal.resolvedBy ??
-                                                    'TA'}
-                                                </strong>{' '}
-                                                • Lúc:{' '}
-                                                {existingAppeal.resolvedAt
-                                                  ? formatDateTimeVi(existingAppeal.resolvedAt)
-                                                  : '—'}
-                                              </div>
-                                            )}
-                                          </div>
-                                        ) : canAppealSubmission && findingId ? (
-                                          isAppealWindowOpen ? (
-                                            <div style={{ marginTop: '0.25rem' }}>
-                                              {!isFormOpen ? (
-                                                <button
-                                                  type="button"
-                                                  className="btn"
-                                                  onClick={() => {
-                                                    setOpenAppealFindingId(findingId);
-                                                    setAppealProblem(null);
-                                                  }}
-                                                >
-                                                  Khiếu nại khoản trừ {ded.constraintCode}
-                                                </button>
-                                              ) : (
-                                                <form
-                                                  onSubmit={(e) =>
-                                                    void handleAppealSubmit(
-                                                      e,
-                                                      findingId,
-                                                      ded.constraintCode,
-                                                    )
-                                                  }
-                                                  noValidate
-                                                  style={{
-                                                    padding: '0.6rem 0.7rem',
-                                                    borderRadius: 'var(--radius-sm)',
-                                                    background: 'var(--bg-surface)',
-                                                    color: 'var(--text-primary)',
-                                                    border: '1px solid var(--border-subtle)',
-                                                    display: 'grid',
-                                                    gap: '0.45rem',
-                                                  }}
-                                                >
-                                                  <div
-                                                    className="field"
-                                                    style={{ marginBottom: 0 }}
-                                                  >
-                                                    <label htmlFor={`appeal-reason-${findingId}`}>
-                                                      Giải trình khiếu nại {ded.constraintCode}
-                                                    </label>
-                                                    <span id={hintId} className="field-hint">
-                                                      Nhập ít nhất một câu giải thích vì sao bài làm
-                                                      không vi phạm ràng buộc này (mỗi khoản trừ chỉ
-                                                      được khiếu nại 1 lần).
-                                                    </span>
-                                                    <textarea
-                                                      ref={(el) => {
-                                                        appealInputRefs.current[findingId] = el;
-                                                      }}
-                                                      id={`appeal-reason-${findingId}`}
-                                                      rows={3}
-                                                      required
-                                                      aria-invalid={isInvalid ? 'true' : 'false'}
-                                                      aria-describedby={
-                                                        isInvalid ? `${hintId} ${errId}` : hintId
-                                                      }
-                                                      value={draftValue}
-                                                      onChange={(e) =>
-                                                        setAppealDrafts((prev) => ({
-                                                          ...prev,
-                                                          [findingId]: e.target.value,
-                                                        }))
-                                                      }
-                                                      onBlur={() =>
-                                                        setAppealTouched((prev) => ({
-                                                          ...prev,
-                                                          [findingId]: true,
-                                                        }))
-                                                      }
-                                                      placeholder="Ví dụ: Em tự cài hàm mergeSort đệ quy từ dòng 12 đến dòng 28..."
-                                                    />
-                                                    {isInvalid && (
-                                                      <span id={errId} className="field-error">
-                                                        Vui lòng nhập ít nhất một câu giải thích lý
-                                                        do khiếu nại.
-                                                      </span>
-                                                    )}
-                                                  </div>
-                                                  <div
-                                                    style={{
-                                                      display: 'flex',
-                                                      gap: '0.5rem',
-                                                      flexWrap: 'wrap',
-                                                    }}
-                                                  >
-                                                    <button
-                                                      type="submit"
-                                                      className="btn btn-primary"
-                                                      disabled={appealSubmittingId === findingId}
-                                                      aria-busy={appealSubmittingId === findingId}
-                                                    >
-                                                      {appealSubmittingId === findingId
-                                                        ? 'Đang gửi...'
-                                                        : 'Gửi khiếu nại'}
-                                                    </button>
-                                                    <button
-                                                      type="button"
-                                                      className="btn"
-                                                      onClick={() => setOpenAppealFindingId(null)}
-                                                    >
-                                                      Hủy
-                                                    </button>
-                                                  </div>
-                                                </form>
-                                              )}
-                                            </div>
-                                          ) : (
-                                            <div className="field-hint">
-                                              Đã hết thời hạn khiếu nại 7 ngày.
-                                            </div>
-                                          )
-                                        ) : null}
-                                      </li>
-                                    );
-                                  })}
-                                </ul>
-                              )}
-
-                              {acceptedAppeals.length > 0 && (
-                                <div
-                                  style={{
-                                    marginTop: '0.25rem',
-                                    padding: '0.6rem 0.75rem',
-                                    borderRadius: 'var(--radius-sm)',
-                                    border: '1px solid var(--status-pass-border)',
-                                    background: 'var(--status-pass-bg)',
-                                    color: 'var(--status-pass-text)',
-                                    fontSize: '0.86rem',
-                                    display: 'grid',
-                                    gap: '0.35rem',
-                                  }}
-                                  aria-label="Khiếu nại đã được chấp nhận"
-                                >
-                                  <strong>Khiếu nại đã được TA chấp nhận — đã gỡ khoản trừ</strong>
-                                  {acceptedAppeals.map((apl) => (
-                                    <div key={apl.id} style={{ display: 'grid', gap: '0.15rem' }}>
-                                      <div>
-                                        <strong className="mono">{apl.constraintCode}</strong> (gỡ -
-                                        {apl.deduction} điểm): <strong>Phản hồi TA:</strong>{' '}
-                                        {apl.taDecisionReason}
-                                      </div>
-                                      <div style={{ fontSize: '0.82rem', opacity: 0.92 }}>
-                                        Người quyết định:{' '}
-                                        <strong>
-                                          {apl.resolvedByName ?? apl.resolvedBy ?? 'TA'}
-                                        </strong>{' '}
-                                        • Lúc:{' '}
-                                        {apl.resolvedAt ? formatDateTimeVi(apl.resolvedAt) : '—'}
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-
-                              {scoreAdjustments.length > 0 && (
-                                <div
-                                  style={{
-                                    marginTop: '0.25rem',
-                                    padding: '0.6rem 0.75rem',
-                                    borderRadius: 'var(--radius-sm)',
-                                    border: '1px solid var(--border-subtle)',
-                                    background: 'var(--bg-surface)',
-                                    fontSize: '0.85rem',
-                                    display: 'grid',
-                                    gap: '0.4rem',
-                                  }}
-                                  aria-label="Lịch sử điều chỉnh điểm sau công bố"
-                                >
-                                  <strong>
-                                    Lịch sử điều chỉnh điểm sau công bố ({scoreAdjustments.length})
-                                  </strong>
-                                  <ul
-                                    style={{
-                                      listStyle: 'none',
-                                      padding: 0,
-                                      margin: 0,
-                                      display: 'grid',
-                                      gap: '0.4rem',
-                                    }}
-                                  >
-                                    {scoreAdjustments.map((adj) => (
-                                      <li
-                                        key={adj.id}
-                                        style={{
-                                          borderTop: '1px dashed var(--border-subtle)',
-                                          paddingTop: '0.35rem',
-                                        }}
-                                      >
-                                        <div
-                                          style={{
-                                            display: 'flex',
-                                            justifyContent: 'space-between',
-                                            gap: '0.4rem',
-                                            flexWrap: 'wrap',
-                                          }}
-                                        >
-                                          <strong className="mono">
-                                            {adj.type === 'MANUAL_SCORE'
-                                              ? `Chỉnh điểm tay: ${adj.previousScore ?? '—'} → ${adj.newScore ?? '—'} điểm`
-                                              : `Cập nhật ${adj.constraintCode ?? 'ràng buộc'}: ${
-                                                  adj.decision === 'PASS'
-                                                    ? 'Gỡ vi phạm (PASS, 0đ)'
-                                                    : `VIOLATION (-${adj.deduction ?? 0}đ)`
-                                                }`}
-                                          </strong>
-                                          <span className="field-hint mono">
-                                            {formatDateTimeVi(adj.adjustedAt)}
-                                          </span>
-                                        </div>
-                                        <div>
-                                          <strong>Lý do TA:</strong> {adj.reason}
-                                        </div>
-                                      </li>
-                                    ))}
-                                  </ul>
-                                </div>
-                              )}
-                            </>
-                          );
-                        })()}
-                      </div>
-                    )}
-                  </>
-                )}
-
-                {canViewSubmittedCode && (
-                  <div style={{ marginTop: '0.75rem' }}>
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => void openSubmittedCodeModal(null)}
-                    >
-                      Xem lại mã nguồn đã nộp
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-          </section>
+          {showResultsFirst ? (
+            <>
+              {resultSection}
+              {submissionFormSection}
+            </>
+          ) : (
+            <>
+              {submissionFormSection}
+              {resultSection}
+            </>
+          )}
         </div>
       </div>
 

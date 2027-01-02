@@ -105,5 +105,23 @@ describe('UI/UX Wave 2: CodeEditor, CopyButton & Workspaces', () => {
     // sub_pa3_02 has C1 (HARD_RULE violation -> quick V/P shown) and C2 (unreviewed unsure -> quick V/P withheld per FAQ-09)
     expect(screen.getAllByRole('button', { name: /Xác nhận Vi phạm \(V\)/i })).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: /Bác \/ Đạt \(P\)/i })).toHaveLength(1);
+
+    // Quick P then quick V on C1 must collapse detail form after decision AND keep deduction synced (never stale 0)
+    fireEvent.click(screen.getByRole('button', { name: /Bác \/ Đạt \(P\)/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Chỉnh sửa chi tiết C1/i })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận Vi phạm \(V\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/đã lưu quyết định đơn lẻ cho C1 \(VIOLATION -10đ\)/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Chỉnh sửa chi tiết C1/i }));
+    const c1DeductionInput = document.querySelector(
+      '#ta-deduction-fnd_sub_pa3_02_C1',
+    ) as HTMLInputElement | null;
+    expect(c1DeductionInput).not.toBeNull();
+    expect(c1DeductionInput?.value).toBe('10');
   });
 });

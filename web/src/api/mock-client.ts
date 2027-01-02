@@ -64,6 +64,7 @@ import type {
 } from '../types/submission';
 import { isValidUuidV4 } from '../utils/idempotency';
 import { parseTestCasesZipBytes } from '../utils/test-cases-zip';
+import { parseBanListFromConstraintText } from '../utils/constraints';
 import { utf8ByteLength } from '../utils/utf8';
 import type { LeeTkobApiClient } from './client.interface';
 import { createInitialSeed, type MockInternalSubmission, type MockUserRecord } from './mock-seed';
@@ -125,7 +126,11 @@ function evaluateMockConstraints(
 ): { bucket: ReviewQueueBucket; verdicts: ConstraintVerdictDetail[] } {
   const verdicts: ConstraintVerdictDetail[] = lab.constraints.map((constraint) => {
     if (constraint.type === 'BAN_LIST') {
-      const evidence = findMatchingLines(code, constraint.patterns);
+      const effectivePatterns =
+        constraint.patterns.length > 0
+          ? constraint.patterns
+          : parseBanListFromConstraintText(constraint.description);
+      const evidence = findMatchingLines(code, effectivePatterns);
       const isViolation = evidence.length > 0;
       return {
         constraintId: constraint.id,
