@@ -160,10 +160,18 @@ describe('FAQ-07 Constraint Editing & Revision History (C4 / E6 Contract)', () =
       ],
     });
 
-    // 1. Cross-class TA and STUDENT are rejected with 403
+    // 1. Cross-class TA, STUDENT, and ADMIN are rejected with 403 on PATCH /constraints (Proposal §1.1 & FAQ-07)
+    const adminBearer = bearerFor('usr_admin_01', 'ADMIN');
     await request(app.getHttpServer())
       .patch(`/labs/${labId}/constraints`)
       .set('Authorization', studentBearer)
+      .set('Content-Type', 'application/json')
+      .send({ constraints: [] })
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .patch(`/labs/${labId}/constraints`)
+      .set('Authorization', adminBearer)
       .set('Content-Type', 'application/json')
       .send({ constraints: [] })
       .expect(403);
@@ -174,6 +182,11 @@ describe('FAQ-07 Constraint Editing & Revision History (C4 / E6 Contract)', () =
       .set('Content-Type', 'application/json')
       .send({ constraints: [] })
       .expect(403);
+
+    await request(app.getHttpServer())
+      .get(`/labs/${labId}/constraints/revisions`)
+      .set('Authorization', adminBearer)
+      .expect(200);
 
     await request(app.getHttpServer())
       .get(`/labs/${labId}/constraints/revisions`)

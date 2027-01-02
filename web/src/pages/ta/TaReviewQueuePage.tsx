@@ -61,15 +61,15 @@ const BUCKET_OPTIONS: Array<{ value: ReviewQueueBucket | 'ALL'; label: string }>
 ];
 
 const UNSURE_LABELS: Record<UnsureReason, string> = {
-  MODEL_UNSURE: 'MODEL_UNSURE — Mô hình tự đánh dấu không chắc chắn, cần TA xem code (FAQ-09)',
-  SCHEMA_INVALID: 'SCHEMA_INVALID — Đầu ra mô hình sai schema JSON (FAQ-09)',
-  EVIDENCE_MISMATCH: 'EVIDENCE_MISMATCH — Dòng bằng chứng mô hình nêu không khớp code gốc (FAQ-09)',
-  TIMEOUT: 'TIMEOUT — Hết thời gian chờ phản hồi mô hình (FAQ-09)',
-  COST_CAP_EXCEEDED: 'COST_CAP_EXCEEDED — Lab đã vượt hạn mức chi phí / số lần gọi (FAQ-09)',
+  MODEL_UNSURE: 'MODEL_UNSURE — Mô hình tự đánh dấu không chắc chắn, cần TA xem code',
+  SCHEMA_INVALID: 'SCHEMA_INVALID — Đầu ra mô hình sai schema JSON',
+  EVIDENCE_MISMATCH: 'EVIDENCE_MISMATCH — Dòng bằng chứng mô hình nêu không khớp code gốc',
+  TIMEOUT: 'TIMEOUT — Hết thời gian chờ phản hồi mô hình',
+  COST_CAP_EXCEEDED: 'COST_CAP_EXCEEDED — Lab đã vượt hạn mức chi phí / số lần gọi',
   MODEL_OFF: 'MODEL_OFF — Đang chạy ở chế độ tắt mô hình (MODEL_OFF=1)',
-  PROVIDER_ERROR: 'PROVIDER_ERROR — Lỗi kết nối / nhà cung cấp mô hình (FAQ-09)',
+  PROVIDER_ERROR: 'PROVIDER_ERROR — Lỗi kết nối / nhà cung cấp mô hình',
   PARSE_FAILURE: 'PARSE_FAILURE — Không thể phân tích cấu trúc đầu ra mô hình',
-  BUDGET_EXCEEDED: 'BUDGET_EXCEEDED — Đạt giới hạn quota miễn phí (FAQ-09)',
+  BUDGET_EXCEEDED: 'BUDGET_EXCEEDED — Đạt giới hạn quota miễn phí',
   LOW_CONFIDENCE: 'LOW_CONFIDENCE — Mô hình không đủ độ tin cậy, cần TA tự xem code',
 };
 
@@ -470,7 +470,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
         title: 'Bad Request',
         status: 400,
         detail:
-          'Ràng buộc đang ở trạng thái Unsure chưa có lựa chọn mặc định — vui lòng chọn PASS hoặc VIOLATION (FAQ-09).',
+          'Ràng buộc đang ở trạng thái Unsure chưa có lựa chọn mặc định — vui lòng chọn PASS hoặc VIOLATION.',
         instance: `/labs/${detail.labId}/submissions/${detail.submissionId}/findings/${key}`,
       });
       return;
@@ -488,7 +488,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
         title: 'Bad Request',
         status: 400,
         detail:
-          'Thay đổi mức trừ khác với mức cấu hình của bài Lab bắt buộc phải có lý do ghi chú (FAQ-11).',
+          'Thay đổi mức trừ khác với mức cấu hình của bài Lab bắt buộc phải có lý do ghi chú.',
         instance: `/labs/${detail.labId}/submissions/${detail.submissionId}/findings/${key}`,
       });
       return;
@@ -642,7 +642,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
 
       if (effectivePublishedAt && !draft.reason.trim()) {
         setReviewActionNotice(
-          `Bài Lab đã công bố (FAQ-12): vui lòng nhập lý do cho ${cv.code} trước khi đổi quyết định.`,
+          `Bài Lab đã công bố: vui lòng nhập lý do cho ${cv.code} trước khi đổi quyết định.`,
         );
         document.getElementById(`ta-reason-${key}`)?.focus();
         return;
@@ -659,7 +659,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
         if (evidence.length === 0) {
           updateDraft(key, { decision: 'VIOLATION' });
           setReviewActionNotice(
-            `Ràng buộc ${cv.code} chưa có dòng bằng chứng (FAQ-09) — hãy nhập số dòng bằng chứng trước khi xác nhận vi phạm.`,
+            `Ràng buộc ${cv.code} chưa có dòng bằng chứng — hãy nhập số dòng bằng chứng trước khi xác nhận vi phạm.`,
           );
           window.setTimeout(() => document.getElementById(`ta-evidence-${key}`)?.focus(), 0);
           return;
@@ -940,7 +940,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
               <Badge variant={effectivePublishedAt ? 'pass' : 'warn'}>
                 {effectivePublishedAt
                   ? `Đã công bố (${formatDateTimeVi(effectivePublishedAt)})`
-                  : 'NHÁP — Chưa công bố cho sinh viên (Syllabus Rule / FAQ-08)'}
+                  : 'NHÁP — Chưa công bố cho sinh viên'}
               </Badge>
               {hasPendingPipeline && (
                 <Badge variant="info" role="status" aria-live="polite">
@@ -977,7 +977,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                 onClick={() => setConstraintsModalOpen(true)}
               >
                 <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-                Sửa ràng buộc (FAQ-07)
+                Sửa ràng buộc
               </button>
             )}
 
@@ -1049,13 +1049,13 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                 onChange={(e) => setScope(e.target.value as ReviewScope)}
               >
                 <option value="all">Mọi bài nộp AC (đối chiếu nhiều lần nộp)</option>
-                <option value="counted">Chỉ bài tính điểm mới nhất mỗi SV (FAQ-04)</option>
+                <option value="counted">Chỉ bài tính điểm mới nhất mỗi SV</option>
               </select>
             </div>
 
             <div className="field !mb-0 min-w-[205px]">
               <label htmlFor="review-bucket" className="!text-xs text-ink-muted">
-                Nhóm ưu tiên (FAQ-10)
+                Nhóm ưu tiên
               </label>
               <select
                 id="review-bucket"
@@ -1150,9 +1150,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
             }}
           >
             <div>
-              <h2 style={{ margin: 0, fontSize: '1.1rem' }}>
-                Khiếu nại khoản trừ của sinh viên (FAQ-13, FAQ-14)
-              </h2>
+              <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Khiếu nại khoản trừ của sinh viên</h2>
               <p className="field-hint" style={{ margin: '0.2rem 0 0' }}>
                 Cả chấp nhận (gỡ khoản trừ, cập nhật điểm ngay) lẫn bác khiếu nại đều bắt buộc ghi
                 lý do. Sinh viên không thể mở lại khiếu nại đã bị bác.
@@ -1303,8 +1301,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                       <div style={{ display: 'grid', gap: '0.5rem' }}>
                         <div className="field" style={{ marginBottom: 0 }}>
                           <label htmlFor={`ta-appeal-reason-${appeal.id}`}>
-                            Lý do phản hồi của TA (bắt buộc cho cả Chấp nhận và Bác — FAQ-13,
-                            FAQ-14)
+                            Lý do phản hồi của TA (bắt buộc cho cả Chấp nhận và Bác)
                           </label>
                           <span id={hintId} className="field-hint">
                             Giải thích rõ vì sao chấp nhận gỡ khoản trừ hoặc vì sao giữ nguyên khoản
@@ -1367,8 +1364,8 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                           Người quyết định:{' '}
                           <strong>{appeal.resolvedByName ?? appeal.resolvedBy ?? 'TA'}</strong> • Đã
                           chốt lúc: {appeal.resolvedAt ? formatDateTimeVi(appeal.resolvedAt) : '—'}{' '}
-                          • Sinh viên không thể mở lại (<code>FAQ-14</code>); TA vẫn có thể chỉnh
-                          tay từng bài trong hàng chờ nếu cần (<code>FAQ-12</code>).
+                          • Sinh viên không thể mở lại; TA vẫn có thể chỉnh tay từng bài trong hàng
+                          chờ nếu cần.
                         </div>
                       </div>
                     )}
@@ -1691,7 +1688,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                     <div className="notice-box" role="status">
                       Bài nộp không đạt <code>AC</code> (
                       <code>{detail.overallVerdict ?? 'N/A'}</code>), nên không chạy soát ràng buộc
-                      theo <code>FAQ-04</code> (mặc định 0 điểm).
+                      (mặc định 0 điểm).
                     </div>
                   ) : detail.checkerStatus === 'PENDING' ? (
                     <div className="notice-box" role="status">
@@ -1789,8 +1786,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
 
                             {cv.verdict === 'unsure' && cv.unsureReason && (
                               <div className="rounded-sm border border-status-warn-border bg-status-warn-bg px-3 py-2 text-xs text-status-warn-text">
-                                <strong>Lý do Unsure (FAQ-09):</strong>{' '}
-                                {UNSURE_LABELS[cv.unsureReason]}
+                                <strong>Lý do Unsure:</strong> {UNSURE_LABELS[cv.unsureReason]}
                               </div>
                             )}
 
@@ -1886,7 +1882,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                                     >
                                       {draft.decision === '' && (
                                         <option value="">
-                                          -- Chọn quyết định (bắt buộc với Unsure — FAQ-09) --
+                                          -- Chọn quyết định (bắt buộc với Unsure) --
                                         </option>
                                       )}
                                       <option value="PASS">PASS — Đạt / Bác đề xuất (0đ)</option>
@@ -1922,7 +1918,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                                 {draft.decision === 'VIOLATION' && (
                                   <div className="field !mb-0">
                                     <label htmlFor={`ta-evidence-${draftKey}`} className="!text-xs">
-                                      Số dòng bằng chứng (bắt buộc theo FAQ-09, cách nhau dấu phẩy)
+                                      Số dòng bằng chứng (bắt buộc, cách nhau dấu phẩy)
                                     </label>
                                     <input
                                       id={`ta-evidence-${draftKey}`}
@@ -1941,10 +1937,10 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                                   <label htmlFor={`ta-reason-${draftKey}`} className="!text-xs">
                                     Ghi chú / Lý do TA
                                     {effectivePublishedAt
-                                      ? ' (bắt buộc sau Publish — FAQ-12)'
+                                      ? ' (bắt buộc sau Publish)'
                                       : draft.decision === 'VIOLATION' &&
                                           Number(draft.deduction) !== cv.taConfiguredDeduction
-                                        ? ' (bắt buộc khi đổi mức trừ — FAQ-11)'
+                                        ? ' (bắt buộc khi đổi mức trừ)'
                                         : ''}
                                   </label>
                                   <input
@@ -1987,7 +1983,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                         className="m-0 flex items-center gap-1.5 text-sm font-bold text-ink-primary"
                       >
                         <Scale className="h-4 w-4 text-brand-600" aria-hidden="true" />
-                        Chỉnh điểm tay từng bài (FAQ-04 / FAQ-12)
+                        Chỉnh điểm tay từng bài
                       </h3>
 
                       <div
@@ -2039,8 +2035,8 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                         <div className="field" style={{ marginBottom: 0 }}>
                           <label htmlFor="ta-manual-score-input">Điểm chỉnh tay (0–10)</label>
                           <span id="ta-manual-score-hint" className="field-hint">
-                            Áp dụng cho cả bài không đạt AC (chấm bán phần FAQ-04) lẫn sửa điểm sau
-                            Publish (FAQ-12).
+                            Áp dụng cho cả bài không đạt AC (chấm bán phần) lẫn sửa điểm sau
+                            Publish.
                           </span>
                           <input
                             ref={manualScoreInputRef}

@@ -1358,7 +1358,7 @@ export class MockApiClient implements LeeTkobApiClient {
   ): Promise<ReviewQueuePageResult> {
     const instance = `/labs/${labId}/review-queue`;
     const user = this.authenticate(token, instance);
-    if (user.role !== 'TA' && user.role !== 'ADMIN') {
+    if (user.role !== 'TA') {
       throw problemError(
         403,
         'forbidden',
@@ -1507,12 +1507,12 @@ export class MockApiClient implements LeeTkobApiClient {
   ): Promise<TaSubmissionReviewView> {
     const instance = `/submissions/${submissionId}`;
     const user = this.authenticate(token, instance);
-    if (user.role !== 'TA' && user.role !== 'ADMIN') {
+    if (user.role !== 'TA') {
       throw problemError(
         403,
         'forbidden',
         'Forbidden',
-        'Sinh viên không có quyền xem kết quả soát ràng buộc và bằng chứng trước khi công bố (FAQ-08).',
+        'Chỉ Trợ giảng của lớp mới có quyền xem hàng chờ duyệt và bằng chứng soát ràng buộc (FAQ-08).',
         instance,
       );
     }
@@ -1569,7 +1569,7 @@ export class MockApiClient implements LeeTkobApiClient {
   ): Promise<ConstraintVerdictDetail> {
     const instance = `/labs/${labId}/submissions/${submissionId}/findings/${findingId}`;
     const user = this.authenticate(token, instance);
-    if (user.role !== 'TA' && user.role !== 'ADMIN') {
+    if (user.role !== 'TA') {
       throw problemError(
         403,
         'forbidden',
@@ -1673,12 +1673,12 @@ export class MockApiClient implements LeeTkobApiClient {
   ): Promise<SetManualScoreResult> {
     const instance = `/labs/${labId}/submissions/${submissionId}/manual-score`;
     const user = this.authenticate(token, instance);
-    if (user.role !== 'TA' && user.role !== 'ADMIN') {
+    if (user.role !== 'TA') {
       throw problemError(
         403,
         'forbidden',
         'Forbidden',
-        'Chỉ Trợ giảng hoặc Admin mới có quyền chỉnh điểm tay từng bài.',
+        'Chỉ Trợ giảng phụ trách lớp mới có quyền chỉnh điểm tay từng bài.',
         instance,
       );
     }
@@ -1772,12 +1772,12 @@ export class MockApiClient implements LeeTkobApiClient {
   ): Promise<BulkApproveHardRuleResult> {
     const instance = `/labs/${labId}/review-queue/bulk-approve-hard-rule`;
     const user = this.authenticate(token, instance);
-    if (user.role !== 'TA' && user.role !== 'ADMIN') {
+    if (user.role !== 'TA') {
       throw problemError(
         403,
         'forbidden',
         'Forbidden',
-        'Chỉ Trợ giảng hoặc Admin mới có quyền duyệt nhóm vi phạm quy tắc cứng.',
+        'Chỉ Trợ giảng phụ trách lớp mới có quyền duyệt nhóm vi phạm quy tắc cứng.',
         instance,
       );
     }
@@ -1829,7 +1829,7 @@ export class MockApiClient implements LeeTkobApiClient {
   async publishLab(token: string, labId: string): Promise<PublishLabResult> {
     const instance = `/labs/${labId}/publish`;
     const user = this.authenticate(token, instance);
-    if (user.role !== 'TA' && user.role !== 'ADMIN') {
+    if (user.role !== 'TA') {
       throw problemError(
         403,
         'forbidden',
@@ -2030,12 +2030,12 @@ export class MockApiClient implements LeeTkobApiClient {
   ): Promise<LabAppealsResponse> {
     const instance = `/labs/${labId}/appeals`;
     const user = this.authenticate(token, instance);
-    if (user.role === 'STUDENT') {
+    if (user.role !== 'TA') {
       throw problemError(
         403,
         'forbidden',
         'Forbidden',
-        'Sinh viên không có quyền xem hàng chờ khiếu nại của lớp.',
+        'Chỉ Trợ giảng phụ trách lớp mới có quyền xem hàng chờ khiếu nại của lớp.',
         instance,
       );
     }
@@ -2071,12 +2071,12 @@ export class MockApiClient implements LeeTkobApiClient {
   ): Promise<GradeAppealItem> {
     const instance = `/labs/${labId}/appeals/${appealId}`;
     const user = this.authenticate(token, instance);
-    if (user.role === 'STUDENT') {
+    if (user.role !== 'TA') {
       throw problemError(
         403,
         'forbidden',
         'Forbidden',
-        'Sinh viên không có quyền xử lý khiếu nại.',
+        'Chỉ Trợ giảng phụ trách lớp mới có quyền xử lý khiếu nại.',
         instance,
       );
     }
@@ -2163,12 +2163,12 @@ export class MockApiClient implements LeeTkobApiClient {
   ): Promise<UpdateLabConstraintsResult> {
     const instance = `/labs/${labId}/constraints`;
     const user = this.authenticate(token, instance);
-    if (user.role === 'STUDENT') {
+    if (user.role !== 'TA') {
       throw problemError(
         403,
         'forbidden',
         'Forbidden',
-        'Chỉ Trợ giảng phụ trách lớp hoặc Admin mới được sửa ràng buộc (FAQ-07).',
+        'Chỉ Trợ giảng phụ trách lớp mới được sửa ràng buộc (FAQ-07).',
         instance,
       );
     }

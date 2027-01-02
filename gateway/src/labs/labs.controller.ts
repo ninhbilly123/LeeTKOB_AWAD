@@ -318,10 +318,10 @@ export class LabsController {
     @Headers('content-type') contentType: string | undefined,
     @Req() req: JwtAuthenticatedRequest,
   ) {
-    if (req.user.role !== 'TA' && req.user.role !== 'ADMIN') {
+    if (req.user.role !== 'TA') {
       throw problemException(
         HttpStatus.FORBIDDEN,
-        'Only assigned TAs or admins may modify lab constraints (FAQ-07).',
+        'Only assigned TAs may modify lab constraints (FAQ-07).',
       );
     }
     assertJsonContentType(contentType);

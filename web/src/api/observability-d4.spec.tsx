@@ -72,7 +72,7 @@ describe('PA#5 Task D4: Web Observability Dashboard (HTTP & Unsure KPIs, Log Exp
     expect(screen.getByTestId('kpi-unsure-metrics').textContent).toMatch(
       /7\. Tỉ lệ kết quả Unsure \(%\)/i,
     );
-    expect(screen.getByText(/Phân rã lý do Unsure \(FAQ-09\)/i)).toBeTruthy();
+    expect(screen.getByText(/Phân rã lý do Unsure/i)).toBeTruthy();
     expect(screen.getByText('COST_CAP_EXCEEDED')).toBeTruthy();
 
     // SLO & Alert History panel + ADMIN-only trigger button

@@ -39,7 +39,7 @@ describe('Proposal / FAQ / PA#2 UI Alignment (AC6)', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Thông báo minh bạch kiểm tra \(FAQ-06\)/i)).toBeTruthy();
+      expect(screen.getByText(/Thông báo minh bạch kiểm tra/i)).toBeTruthy();
     });
 
     // Switch left pane away from statement tab -> FAQ-06 notice MUST remain visible in submit box
@@ -129,7 +129,7 @@ describe('Proposal / FAQ / PA#2 UI Alignment (AC6)', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: /Lưu quyết định C2/i }));
     await waitFor(() => {
-      expect(screen.getByRole('alert').textContent).toContain('FAQ-11');
+      expect(screen.getByRole('alert').textContent).toContain('lý do ghi chú');
     });
   });
 

@@ -101,7 +101,7 @@ describe('UI/UX Wave 3: Admin Observability, Data Tables & Create Lab Wizard', (
     });
   });
 
-  it('hides Create Lab button for ADMIN on TaClassLabsPage and blocks ADMIN from /ta/classes/:id/labs/new with 403', async () => {
+  it('hides TA-only Lab actions for ADMIN on TaClassLabsPage and blocks ADMIN from Create Lab & Review Queue routes with 403', async () => {
     const client = new MockApiClient({ judgeStepDelayMs: 0 });
     const admin = await client.login({ email: 'admin@leetkob.edu.vn', password: 'demo-password' });
 
@@ -111,14 +111,32 @@ describe('UI/UX Wave 3: Admin Observability, Data Tables & Create Lab Wizard', (
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /Quản lý Bài Lab/i })).toBeTruthy();
+      expect(screen.getByRole('table')).toBeTruthy();
     });
+    expect(screen.getByRole('link', { name: /Quay lại Quản lý Lớp học/i })).toBeTruthy();
+    expect(screen.queryByRole('tablist', { name: /Chọn lớp phụ trách/i })).toBeNull();
+    expect(screen.queryByLabelText(/Chuyển lớp phụ trách/i)).toBeNull();
     expect(screen.queryByRole('link', { name: /Tạo bài Lab mới/i })).toBeNull();
     expect(screen.queryByRole('link', { name: /Tạo bài Lab đầu tiên/i })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Mở Hàng chờ Review/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Sửa ràng buộc/i })).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: /^Thao tác$/i })).toBeNull();
     unmount();
 
-    render(
+    const { unmount: unmountNew } = render(
       <App apiClient={client} initialPath="/ta/classes/cls_1/labs/new" initialSession={admin} />,
     );
     expect(screen.getByText(/HTTP 403/i)).toBeTruthy();
+    unmountNew();
+
+    render(<App apiClient={client} initialPath="/ta/labs/lab_1/review" initialSession={admin} />);
+    expect(screen.getByText(/HTTP 403/i)).toBeTruthy();
+
+    await expect(
+      client.updateLabConstraints(admin.accessToken, 'lab_1', [], 'Admin attempt'),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      client.listReviewQueue(admin.accessToken, 'lab_1', { scope: 'counted' }),
+    ).rejects.toMatchObject({ status: 403 });
   });
 });

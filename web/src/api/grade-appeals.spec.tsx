@@ -252,7 +252,7 @@ describe('Grade Appeals UI & Client (G2: FAQ-13 & FAQ-14)', () => {
 
     await waitFor(() => {
       expect(screen.getByText(/5 \/ 10 điểm/i)).toBeTruthy();
-      expect(screen.getByText(/Bị bác \(không thể mở lại — FAQ-14\)/i)).toBeTruthy();
+      expect(screen.getByText(/Bị bác \(không thể mở lại\)/i)).toBeTruthy();
       expect(screen.getByText(/Mã nguồn dùng hai vòng for lồng nhau O\(n\^2\)/i)).toBeTruthy();
     });
     expect(screen.queryByRole('button', { name: /Khiếu nại khoản trừ C2/i })).toBeNull();

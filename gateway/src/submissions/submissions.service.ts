@@ -433,7 +433,7 @@ export class SubmissionsService {
       defaultLimit: 50,
       requireSecondaryKey: true,
     });
-    const lab = await this.requireTaOrAdminLabAccess(labId, userId, role);
+    const lab = await this.requireTaLabAccess(labId, userId, role);
     const entries = await this.store.listLabReviewQueueAsync(labId, scope);
 
     const allItems: TaReviewFindingView[] = [];
@@ -503,7 +503,7 @@ export class SubmissionsService {
     userId: string,
     role: UserRole,
   ): Promise<TaSubmissionReviewResponse> {
-    const lab = await this.requireTaOrAdminLabAccess(labId, userId, role);
+    const lab = await this.requireTaLabAccess(labId, userId, role);
     const submission = await this.store.getSubmissionAsync(submissionId);
     if (!submission || submission.labId !== labId) {
       throw problemException(
@@ -537,7 +537,7 @@ export class SubmissionsService {
     role: UserRole,
     payload: TaReviewDecisionPayload,
   ): Promise<ConstraintFindingRecord> {
-    const lab = await this.requireTaOrAdminLabAccess(labId, actorId, role);
+    const lab = await this.requireTaLabAccess(labId, actorId, role);
     if (lab.isPublished && (!payload.reason || payload.reason.trim().length === 0)) {
       throw problemException(
         HttpStatus.BAD_REQUEST,
@@ -617,7 +617,7 @@ export class SubmissionsService {
     score: number | null,
     reason: string,
   ): Promise<ManualScoreResult> {
-    await this.requireTaOrAdminLabAccess(labId, actorId, role);
+    await this.requireTaLabAccess(labId, actorId, role);
     return this.store.setSubmissionManualScoreAtomicAsync({
       labId,
       submissionId,
@@ -634,7 +634,7 @@ export class SubmissionsService {
     constraintCode?: string,
     reason?: string | null,
   ): Promise<{ labId: string; approvedCount: number; findingIds: string[] }> {
-    await this.requireTaOrAdminLabAccess(labId, actorId, role);
+    await this.requireTaLabAccess(labId, actorId, role);
     return this.store.bulkApproveHardRuleViolationsAsync(labId, actorId, constraintCode, reason);
   }
 
@@ -644,7 +644,7 @@ export class SubmissionsService {
     role: UserRole,
     nowMs: number = Date.now(),
   ): Promise<PublishLabResponse> {
-    await this.requireTaOrAdminLabAccess(labId, actorId, role);
+    await this.requireTaLabAccess(labId, actorId, role);
     const publishedAt = await this.store.publishLabAtomicAsync(labId, actorId, nowMs);
     return {
       labId,
@@ -689,7 +689,7 @@ export class SubmissionsService {
     role: UserRole,
     statusFilter?: GradeAppealStatus,
   ): Promise<TaLabAppealsResponse> {
-    const lab = await this.requireTaOrAdminLabAccess(labId, userId, role);
+    const lab = await this.requireTaLabAccess(labId, userId, role);
     const allAppeals = await this.store.listGradeAppealsForLabAsync(labId);
     const pendingCount = allAppeals.filter((a) => a.status === 'PENDING').length;
     const filtered = statusFilter
@@ -736,7 +736,7 @@ export class SubmissionsService {
     decision: 'ACCEPTED' | 'REJECTED',
     reason: string,
   ): Promise<GradeAppealView> {
-    const lab = await this.requireTaOrAdminLabAccess(labId, userId, role);
+    const lab = await this.requireTaLabAccess(labId, userId, role);
     const resolved = await this.store.resolveGradeAppealAsync({
       labId,
       appealId,
@@ -834,15 +834,11 @@ export class SubmissionsService {
     return lab;
   }
 
-  private async requireTaOrAdminLabAccess(
-    labId: string,
-    userId: string,
-    role: UserRole,
-  ): Promise<Lab> {
-    if (role !== 'TA' && role !== 'ADMIN') {
+  private async requireTaLabAccess(labId: string, userId: string, role: UserRole): Promise<Lab> {
+    if (role !== 'TA') {
       throw problemException(
         HttpStatus.FORBIDDEN,
-        'Only Teaching Assistants or Administrators may access lab review endpoints.',
+        'Only assigned Teaching Assistants may access lab review, grading, publishing, and appeal endpoints.',
       );
     }
     return this.requireLabAccess(labId, userId, role);

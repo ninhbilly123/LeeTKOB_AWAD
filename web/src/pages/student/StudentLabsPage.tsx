@@ -148,7 +148,7 @@ export function StudentLabsPage() {
           <div className="field !mb-0 min-w-[220px] flex-1">
             <label htmlFor="join-invite-code" className="inline-flex items-center gap-1.5 !text-xs">
               <KeyRound className="h-3.5 w-3.5 text-brand-600" aria-hidden="true" />
-              Tham gia lớp bằng mã mời (FAQ-01)
+              Tham gia lớp bằng mã mời
             </label>
             <input
               id="join-invite-code"
