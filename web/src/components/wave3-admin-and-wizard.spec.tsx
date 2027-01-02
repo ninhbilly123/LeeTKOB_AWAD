@@ -100,4 +100,25 @@ describe('UI/UX Wave 3: Admin Observability, Data Tables & Create Lab Wizard', (
       expect(screen.getByRole('button', { name: /Sao chép submissionId/i })).toBeTruthy();
     });
   });
+
+  it('hides Create Lab button for ADMIN on TaClassLabsPage and blocks ADMIN from /ta/classes/:id/labs/new with 403', async () => {
+    const client = new MockApiClient({ judgeStepDelayMs: 0 });
+    const admin = await client.login({ email: 'admin@leetkob.edu.vn', password: 'demo-password' });
+
+    const { unmount } = render(
+      <App apiClient={client} initialPath="/ta/classes/cls_1" initialSession={admin} />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Quản lý Bài Lab/i })).toBeTruthy();
+    });
+    expect(screen.queryByRole('link', { name: /Tạo bài Lab mới/i })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Tạo bài Lab đầu tiên/i })).toBeNull();
+    unmount();
+
+    render(
+      <App apiClient={client} initialPath="/ta/classes/cls_1/labs/new" initialSession={admin} />,
+    );
+    expect(screen.getByText(/HTTP 403/i)).toBeTruthy();
+  });
 });

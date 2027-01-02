@@ -933,7 +933,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
               tabIndex={-1}
               className="m-0 text-xl font-bold tracking-tight text-ink-primary sm:text-2xl"
             >
-              Hàng chờ Soát Ràng buộc (TA) — {queueLabTitle ?? detail?.labTitle ?? labId}
+              Hàng chờ Soát Ràng buộc — {queueLabTitle ?? detail?.labTitle ?? labId}
             </h1>
             <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-ink-secondary">
               <span>Trạng thái:</span>

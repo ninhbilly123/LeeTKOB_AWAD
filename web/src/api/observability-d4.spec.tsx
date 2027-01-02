@@ -66,7 +66,7 @@ describe('PA#5 Task D4: Web Observability Dashboard (HTTP & Unsure KPIs, Log Exp
 
     // Preserves existing I4 Admin heading + renders new KPI cards 6 & 7
     expect(
-      await screen.findByRole('heading', { name: /Giám sát hệ thống & Chi phí LLM \(Admin\)/i }),
+      await screen.findByRole('heading', { name: /Giám sát hệ thống & Chi phí LLM/i }),
     ).toBeTruthy();
     expect(screen.getByTestId('kpi-http-metrics').textContent).toMatch(/6\. Lưu lượng HTTP & Lỗi/i);
     expect(screen.getByTestId('kpi-unsure-metrics').textContent).toMatch(

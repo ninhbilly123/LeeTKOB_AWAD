@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ClipboardCheck, SlidersHorizontal, UserPlus, Users } from 'lucide-react';
+import { ClipboardCheck, Plus, SlidersHorizontal, UserPlus, Users } from 'lucide-react';
 import { useApiClient } from '../../api/api-context';
 import { useAuth } from '../../auth/auth-context-core';
 import { ProblemBanner } from '../../components/ProblemBanner';
@@ -135,6 +135,7 @@ export function TaClassLabsPage({ classId }: TaClassLabsPageProps) {
   }
 
   const activeClass = classes.find((c) => c.id === selectedClassId);
+  const canCreateLab = session?.user.role === 'TA';
 
   return (
     <div className="container-page space-y-4">
@@ -142,7 +143,7 @@ export function TaClassLabsPage({ classId }: TaClassLabsPageProps) {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
             <h1 id="main-content" tabIndex={-1} className="m-0 text-xl font-bold sm:text-2xl">
-              Quản lý Bài Lab (Trợ giảng)
+              Quản lý Bài Lab
             </h1>
             <p className="m-0 text-sm text-ink-secondary">
               {activeClass
@@ -172,19 +173,23 @@ export function TaClassLabsPage({ classId }: TaClassLabsPageProps) {
             )}
           </div>
 
-          {selectedClassId && (
+          {selectedClassId && (api.enrollStudents || canCreateLab) && (
             <div className="flex flex-wrap items-center gap-2">
               {api.enrollStudents && (
                 <button type="button" className="btn text-sm" onClick={openEnrollDialog}>
-                  <UserPlus className="h-4 w-4" aria-hidden="true" />+ Thêm sinh viên / CSV
+                  <UserPlus className="h-4 w-4" aria-hidden="true" />
+                  <span className="sr-only">+ </span>Thêm sinh viên / CSV
                 </button>
               )}
-              <Link
-                to={`/ta/classes/${selectedClassId}/labs/new`}
-                className="btn btn-primary text-sm no-underline hover:no-underline"
-              >
-                + Tạo bài Lab mới
-              </Link>
+              {canCreateLab && (
+                <Link
+                  to={`/ta/classes/${selectedClassId}/labs/new`}
+                  className="btn btn-primary text-sm no-underline hover:no-underline"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span className="sr-only">+ </span>Tạo bài Lab mới
+                </Link>
+              )}
             </div>
           )}
         </div>
@@ -225,11 +230,17 @@ export function TaClassLabsPage({ classId }: TaClassLabsPageProps) {
       ) : labs.length === 0 ? (
         <EmptyPanel
           title="Lớp chưa có bài Lab nào"
-          description="Tạo bài Lab mới với đề Markdown, bộ test và danh sách ràng buộc kỹ thuật."
+          description={
+            canCreateLab
+              ? 'Tạo bài Lab mới với đề Markdown, bộ test và danh sách ràng buộc kỹ thuật.'
+              : 'Lớp này hiện chưa có bài Lab nào. Trợ giảng phụ trách lớp có thể tạo bài Lab mới.'
+          }
           action={
-            <Link to={`/ta/classes/${selectedClassId}/labs/new`} className="btn btn-primary">
-              + Tạo bài Lab đầu tiên
-            </Link>
+            canCreateLab ? (
+              <Link to={`/ta/classes/${selectedClassId}/labs/new`} className="btn btn-primary">
+                + Tạo bài Lab đầu tiên
+              </Link>
+            ) : undefined
           }
         />
       ) : (

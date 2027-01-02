@@ -145,7 +145,7 @@ describe('I4 / E3 / I1 Admin Observability & LLM Usage Dashboard', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole('heading', { name: /Giám sát hệ thống & Chi phí LLM \(Admin\)/i }),
+        screen.getByRole('heading', { name: /Giám sát hệ thống & Chi phí LLM/i }),
       ).toBeTruthy();
     });
 

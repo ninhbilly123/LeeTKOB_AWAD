@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, FolderKanban, FolderPlus, Users } from 'lucide-react';
 import { useApiClient } from '../../api/api-context';
 import { useAuth } from '../../auth/auth-context-core';
@@ -112,6 +112,8 @@ export function AdminClassesPage() {
     }
   };
 
+  const taNameById = useMemo(() => new Map(tas.map((ta) => [ta.id, ta.displayName])), [tas]);
+
   if (problem && (problem.status === 403 || problem.status === 404)) {
     return <ForbiddenPanel status={problem.status} message={problem.detail} />;
   }
@@ -124,7 +126,7 @@ export function AdminClassesPage() {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
             <h1 id="main-content" tabIndex={-1} className="m-0 text-xl font-bold sm:text-2xl">
-              Quản lý Lớp học (Admin)
+              Quản lý Lớp học
             </h1>
             <p className="m-0 text-sm text-ink-secondary">
               Tạo lớp học mới và gán Trợ giảng phụ trách từng lớp.
@@ -145,7 +147,8 @@ export function AdminClassesPage() {
           </div>
 
           <button type="button" className="btn btn-primary text-sm" onClick={openCreateDialog}>
-            <FolderPlus className="h-4 w-4" aria-hidden="true" />+ Tạo lớp học mới
+            <FolderPlus className="h-4 w-4" aria-hidden="true" />
+            <span className="sr-only">+ </span>Tạo lớp học mới
           </button>
         </div>
       </div>
@@ -214,8 +217,24 @@ export function AdminClassesPage() {
                       '—'
                     )}
                   </td>
-                  <td data-label="TA phụ trách" className="mono text-xs sm:text-sm">
-                    {cls.taIds.join(', ') || 'Chưa gán'}
+                  <td data-label="TA phụ trách" className="text-sm text-ink-primary">
+                    {cls.taIds.length > 0 ? (
+                      <div className="grid gap-1">
+                        {cls.taIds.map((id) => {
+                          const displayName = taNameById.get(id);
+                          return (
+                            <div key={id}>
+                              <div className="font-medium text-ink-primary">
+                                {displayName ?? id}
+                              </div>
+                              {displayName && <div className="field-hint mono text-xs">{id}</div>}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <span className="field-hint">Chưa gán</span>
+                    )}
                   </td>
                   <td data-label="Số bài Lab" className="mono">
                     <Badge variant={cls.labCount > 0 ? 'pass' : 'neutral'} className="mono">
