@@ -1,10 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  CheckCheck,
+  CheckCircle2,
+  Code2,
+  Scale,
+  Search,
+  Send,
+  ShieldAlert,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import { useApiClient } from '../../api/api-context';
 import { useAuth } from '../../auth/auth-context-core';
 import { CodeViewer } from '../../components/CodeViewer';
 import { ProblemBanner } from '../../components/ProblemBanner';
 import { EmptyPanel, ForbiddenPanel, LoadingPanel } from '../../components/StatePanels';
 import { TaConstraintsModal } from '../../components/TaConstraintsModal';
+import { Badge } from '../../components/ui/Badge';
+import { CopyButton } from '../../components/ui/CopyButton';
+import { useToast } from '../../components/ui/toast-context';
 import { ConstraintVerdictBadge, JudgeVerdictBadge } from '../../components/VerdictBadge';
 import { Link, useNavigate } from 'react-router-dom';
 import { isApiError, type Rfc9457ProblemDetails } from '../../types/problem-details';
@@ -113,6 +129,7 @@ function parseEvidenceLinesFromCode(linesText: string, code: string): ReviewEvid
 export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
   const api = useApiClient();
   const { session, logout, setExpiredMessage } = useAuth();
+  const { pushToast } = useToast();
   const navigate = useNavigate();
 
   // FAQ-02: Default to latest counted submissions in live HTTP mode (keep 'all' in mock demo)
@@ -347,6 +364,10 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
           ? `Đã CHẤP NHẬN khiếu nại ${appeal.constraintCode} của ${appeal.studentName ?? appeal.studentId} — khoản trừ đã được gỡ và điểm đã cập nhật.`
           : `Đã BÁC khiếu nại ${appeal.constraintCode} của ${appeal.studentName ?? appeal.studentId} kèm lý do.`,
       );
+      pushToast(
+        decision === 'ACCEPTED' ? 'Đã chấp nhận khiếu nại.' : 'Đã bác khiếu nại.',
+        'success',
+      );
       setAppealReasons((prev) => ({ ...prev, [appeal.id]: '' }));
       setAppealTouched((prev) => ({ ...prev, [appeal.id]: false }));
       await Promise.all([loadAppeals(true), loadQueue(true)]);
@@ -490,6 +511,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
       setReviewActionNotice(
         `Đã lưu quyết định TA cho ràng buộc ${cv.code} (${draft.decision === 'VIOLATION' ? `VIOLATION -${draft.deduction}đ` : 'PASS 0đ'}).`,
       );
+      pushToast(`Đã lưu quyết định cho ${cv.code}.`, 'success');
       await Promise.all([loadDetail(detail.submissionId), loadQueue()]);
     } catch (err) {
       if (isApiError(err)) {
@@ -511,6 +533,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
       setReviewActionNotice(
         `Đã xác nhận nhóm ${result.approvedCount} vi phạm quy tắc cứng (HARD_RULE). Các cờ LLM và Unsure vẫn yêu cầu TA duyệt từng bài.`,
       );
+      pushToast('Đã hoàn tất duyệt nhóm HARD_RULE.', 'success');
       await loadQueue();
       if (selectedId) {
         await loadDetail(selectedId);
@@ -536,6 +559,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
       setPublishNotice(
         `Đã công bố điểm chính thức cho Lab lúc ${formatDateTimeVi(result.publishedAt)}.`,
       );
+      pushToast('Publish thành công — sinh viên đã xem được điểm.', 'success');
       if (selectedId) {
         await loadDetail(selectedId);
       }
@@ -655,6 +679,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
             decision === 'VIOLATION' ? `VIOLATION -${cv.taConfiguredDeduction}đ` : 'PASS 0đ'
           }).`,
         );
+        pushToast(`Đã cập nhật nhanh ${cv.code}.`, 'success');
         await Promise.all([loadDetail(detail.submissionId, true), loadQueue(true)]);
       } catch (err) {
         if (isApiError(err)) {
@@ -673,6 +698,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
       handleAuthError,
       loadDetail,
       loadQueue,
+      pushToast,
       savingFindingId,
       session,
     ],
@@ -823,6 +849,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
       setManualScoreNotice(
         `Đã lưu điểm chỉnh tay ${updated.finalScore} / 10 điểm cho bài ${detail.submissionId} (ghi nhật ký SET_MANUAL_SCORE).`,
       );
+      pushToast('Đã cập nhật điểm chỉnh tay thành công.', 'success');
       setManualScoreTouched(false);
       setManualReasonTouched(false);
       await loadDetail(detail.submissionId, true);
@@ -864,6 +891,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
       setManualScoreNotice(
         `Đã gỡ điểm chỉnh tay — điểm quay về công thức tự động (${updated.finalScore} / 10 điểm).`,
       );
+      pushToast('Đã gỡ điểm chỉnh tay.', 'info');
       await loadDetail(detail.submissionId, true);
     } catch (err) {
       if (isApiError(err)) {
@@ -875,198 +903,237 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
     }
   };
 
+  const highlightedLinesSummary = useMemo(() => {
+    if (highlightedLines.length === 0) return null;
+    const sorted = [...highlightedLines].sort((a, b) => a - b);
+    if (sorted.length === 1) return `Dòng ${sorted[0]}`;
+    if (sorted.length <= 4) return `Dòng ${sorted.join(', ')}`;
+    return `Dòng ${sorted[0]}–${sorted[sorted.length - 1]} (${sorted.length} dòng)`;
+  }, [highlightedLines]);
+
   if (queueProblem && (queueProblem.status === 403 || queueProblem.status === 404)) {
     return <ForbiddenPanel status={queueProblem.status} message={queueProblem.detail} />;
   }
 
   return (
-    <div className={`container-wide ${styles.page}`}>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '0.75rem',
-          flexWrap: 'wrap',
-          marginBottom: '0.85rem',
-        }}
-      >
-        <div>
-          <Link to="/ta/classes">&larr; Quay lại danh sách bài Lab</Link>
-          <h1 id="main-content" tabIndex={-1} style={{ margin: '0.2rem 0 0', fontSize: '1.35rem' }}>
-            Hàng chờ Soát Ràng buộc (TA) — {queueLabTitle ?? detail?.labTitle ?? labId}
-          </h1>
-          <div className="field-hint">
-            Trạng thái:{' '}
-            <strong>
-              {effectivePublishedAt
-                ? `Đã công bố (${formatDateTimeVi(effectivePublishedAt)})`
-                : 'NHÁP — Chưa công bố cho sinh viên (Syllabus Rule / FAQ-08)'}
-            </strong>
-          </div>
-          {hasPendingPipeline && (
-            <div className="field-hint" role="status" aria-live="polite">
-              Đang tự động cập nhật tiến trình chấm test / phân tích ràng buộc...
+    <div className={`container-wide ${styles.page} space-y-3.5`}>
+      {/* Compact Workspace Top Bar (Draft 02) */}
+      <header className="rounded-md border border-line-subtle bg-surface px-4 py-3.5 shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <Link
+              to="/ta/classes"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-muted hover:text-brand-600"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              Quay lại danh sách bài Lab
+            </Link>
+            <h1
+              id="main-content"
+              tabIndex={-1}
+              className="m-0 text-xl font-bold tracking-tight text-ink-primary sm:text-2xl"
+            >
+              Hàng chờ Soát Ràng buộc (TA) — {queueLabTitle ?? detail?.labTitle ?? labId}
+            </h1>
+            <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-ink-secondary">
+              <span>Trạng thái:</span>
+              <Badge variant={effectivePublishedAt ? 'pass' : 'warn'}>
+                {effectivePublishedAt
+                  ? `Đã công bố (${formatDateTimeVi(effectivePublishedAt)})`
+                  : 'NHÁP — Chưa công bố cho sinh viên (Syllabus Rule / FAQ-08)'}
+              </Badge>
+              {hasPendingPipeline && (
+                <Badge variant="info" role="status" aria-live="polite">
+                  <span
+                    className="h-1.5 w-1.5 animate-pulse rounded-full bg-current"
+                    aria-hidden="true"
+                  />
+                  Đang tự động cập nhật tiến trình chấm test / phân tích ràng buộc...
+                </Badge>
+              )}
             </div>
-          )}
-        </div>
-
-        <div className={styles.actions}>
-          <div className="field" style={{ marginBottom: 0 }}>
-            <label htmlFor="review-scope">Phạm vi bài nộp AC</label>
-            <select
-              id="review-scope"
-              value={scope}
-              onChange={(e) => setScope(e.target.value as ReviewScope)}
-            >
-              <option value="all">Mọi bài nộp AC (đối chiếu nhiều lần nộp)</option>
-              <option value="counted">Chỉ bài tính điểm mới nhất mỗi SV (FAQ-04)</option>
-            </select>
           </div>
 
-          <div className="field" style={{ marginBottom: 0 }}>
-            <label htmlFor="review-bucket">Nhóm ưu tiên (FAQ-10)</label>
-            <select
-              id="review-bucket"
-              value={bucket}
-              onChange={(e) => setBucket(e.target.value as ReviewQueueBucket | 'ALL')}
-            >
-              {BUCKET_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {api.bulkApproveHardRuleViolations && pendingHardRuleCount > 0 && (
+              <button
+                type="button"
+                className="btn text-xs sm:text-sm"
+                disabled={bulkApproving}
+                aria-busy={bulkApproving}
+                onClick={() => void handleBulkApproveHardRule()}
+              >
+                <CheckCheck className="h-4 w-4 text-status-pass-text" aria-hidden="true" />
+                {bulkApproving
+                  ? 'Đang duyệt quy tắc cứng...'
+                  : `Xác nhận nhóm quy tắc cứng (HARD_RULE: ${pendingHardRuleCount})`}
+              </button>
+            )}
 
-          {api.bulkApproveHardRuleViolations && pendingHardRuleCount > 0 && (
+            {api.updateLabConstraints && (
+              <button
+                type="button"
+                className="btn text-xs sm:text-sm"
+                onClick={() => setConstraintsModalOpen(true)}
+              >
+                <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+                Sửa ràng buộc (FAQ-07)
+              </button>
+            )}
+
             <button
               type="button"
-              className="btn"
-              disabled={bulkApproving}
-              aria-busy={bulkApproving}
-              onClick={() => void handleBulkApproveHardRule()}
+              className="btn btn-primary text-xs sm:text-sm"
+              disabled={publishing}
+              aria-busy={publishing}
+              onClick={() => void handlePublishLab()}
             >
-              {bulkApproving
-                ? 'Đang duyệt quy tắc cứng...'
-                : `Xác nhận nhóm quy tắc cứng (HARD_RULE: ${pendingHardRuleCount})`}
+              {effectivePublishedAt ? (
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Send className="h-4 w-4" aria-hidden="true" />
+              )}
+              {publishing
+                ? 'Đang công bố...'
+                : effectivePublishedAt
+                  ? 'Đã công bố điểm'
+                  : 'Công bố điểm (Publish)'}
             </button>
-          )}
-
-          {api.updateLabConstraints && (
-            <button type="button" className="btn" onClick={() => setConstraintsModalOpen(true)}>
-              Sửa ràng buộc (FAQ-07)
-            </button>
-          )}
-
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={publishing}
-            aria-busy={publishing}
-            onClick={() => void handlePublishLab()}
-          >
-            {publishing
-              ? 'Đang công bố...'
-              : effectivePublishedAt
-                ? 'Đã công bố điểm'
-                : 'Công bố điểm (Publish)'}
-          </button>
-        </div>
-      </div>
-
-      {/* Direct single-submission lookup bar for live demo (FAQ-10) */}
-      <form
-        onSubmit={handleLookupSubmit}
-        className="card"
-        style={{
-          marginBottom: '0.85rem',
-          padding: '0.7rem 0.9rem',
-          display: 'flex',
-          gap: '0.75rem',
-          alignItems: 'end',
-          flexWrap: 'wrap',
-        }}
-        aria-label="Tra cứu từng bài nộp trong Lab"
-      >
-        <div className="field" style={{ marginBottom: 0, flex: '1 1 220px' }}>
-          <label htmlFor="ta-submission-lookup">Tra cứu trực tiếp theo Submission ID (demo)</label>
-          <input
-            id="ta-submission-lookup"
-            name="submissionLookup"
-            type="text"
-            className="mono"
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            placeholder="Nhập mã bài nộp (ví dụ: sub_...)"
-            value={lookupInput}
-            onChange={(e) => setLookupInput(e.target.value)}
-          />
-        </div>
-        <button type="submit" className="btn">
-          Mở bài nộp
-        </button>
-
-        {allSubmissions.length > 0 && (
-          <div className="field" style={{ marginBottom: 0, flex: '1 1 260px' }}>
-            <label htmlFor="ta-all-submissions-select">
-              Hoặc chọn mọi bài nộp trong Lab ({allSubmissions.length})
-            </label>
-            <select
-              id="ta-all-submissions-select"
-              value={selectedId ?? ''}
-              onChange={(e) => {
-                if (e.target.value) {
-                  setSelectedId(e.target.value);
-                  setMobilePanel('code');
-                }
-              }}
-            >
-              <option value="">-- Chọn bài nộp bất kỳ (AC / WA / TLE / CE...) --</option>
-              {allSubmissions.map((sub) => (
-                <option key={sub.id} value={sub.id}>
-                  {sub.id} — {sub.studentName} ({sub.overallVerdict ?? sub.status}
-                  {sub.isCountedForGrade ? ', ★ Tính điểm' : ''})
-                </option>
-              ))}
-            </select>
           </div>
-        )}
-      </form>
+        </div>
+      </header>
+
+      {/* Streamlined Workspace Toolbar: Tabs + Queue Filters + Direct Lookup */}
+      <div className="rounded-md border border-line-subtle bg-surface shadow-sm">
+        <div className="flex flex-wrap items-end justify-between gap-3 px-4 py-3">
+          {api.listLabAppeals ? (
+            <div
+              className="tablist !mb-0 !border-b-0"
+              role="tablist"
+              aria-label="Chế độ xem hàng chờ và khiếu nại"
+            >
+              <button
+                type="button"
+                role="tab"
+                className="tab-btn rounded-t-sm !py-2 text-sm"
+                aria-selected={mainTab === 'queue'}
+                onClick={() => setMainTab('queue')}
+              >
+                Hàng chờ soát ràng buộc ({queue.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                className="tab-btn rounded-t-sm !py-2 text-sm"
+                aria-selected={mainTab === 'appeals'}
+                onClick={() => setMainTab('appeals')}
+              >
+                Khiếu nại của sinh viên ({pendingAppealsCount} chờ)
+              </button>
+            </div>
+          ) : (
+            <div className="text-sm font-semibold text-ink-primary">
+              Hàng chờ soát ràng buộc ({queue.length})
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-end gap-2.5">
+            <div className="field !mb-0 min-w-[210px]">
+              <label htmlFor="review-scope" className="!text-xs text-ink-muted">
+                Phạm vi bài nộp AC
+              </label>
+              <select
+                id="review-scope"
+                className="!py-1.5 text-sm"
+                value={scope}
+                onChange={(e) => setScope(e.target.value as ReviewScope)}
+              >
+                <option value="all">Mọi bài nộp AC (đối chiếu nhiều lần nộp)</option>
+                <option value="counted">Chỉ bài tính điểm mới nhất mỗi SV (FAQ-04)</option>
+              </select>
+            </div>
+
+            <div className="field !mb-0 min-w-[205px]">
+              <label htmlFor="review-bucket" className="!text-xs text-ink-muted">
+                Nhóm ưu tiên (FAQ-10)
+              </label>
+              <select
+                id="review-bucket"
+                className="!py-1.5 text-sm"
+                value={bucket}
+                onChange={(e) => setBucket(e.target.value as ReviewQueueBucket | 'ALL')}
+              >
+                {BUCKET_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* Direct single-submission lookup strip (FAQ-10) */}
+        <form
+          onSubmit={handleLookupSubmit}
+          className="flex flex-wrap items-end gap-2.5 border-t border-line-subtle bg-subtle/50 px-4 py-2.5"
+          aria-label="Tra cứu từng bài nộp trong Lab"
+        >
+          <div className="field !mb-0 min-w-[210px] flex-1">
+            <label htmlFor="ta-submission-lookup" className="!text-xs text-ink-muted">
+              Tra cứu trực tiếp theo Submission ID (demo)
+            </label>
+            <input
+              id="ta-submission-lookup"
+              name="submissionLookup"
+              type="text"
+              className="mono !py-1.5 text-sm"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="Nhập mã bài nộp (ví dụ: sub_...)"
+              value={lookupInput}
+              onChange={(e) => setLookupInput(e.target.value)}
+            />
+          </div>
+          <button type="submit" className="btn !py-1.5 text-sm">
+            <Search className="h-3.5 w-3.5" aria-hidden="true" />
+            Mở bài nộp
+          </button>
+
+          {allSubmissions.length > 0 && (
+            <div className="field !mb-0 min-w-[250px] flex-1">
+              <label htmlFor="ta-all-submissions-select" className="!text-xs text-ink-muted">
+                Hoặc chọn mọi bài nộp trong Lab ({allSubmissions.length})
+              </label>
+              <select
+                id="ta-all-submissions-select"
+                className="!py-1.5 text-sm"
+                value={selectedId ?? ''}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    setSelectedId(e.target.value);
+                    setMobilePanel('code');
+                  }
+                }}
+              >
+                <option value="">-- Chọn bài nộp bất kỳ (AC / WA / TLE / CE...) --</option>
+                {allSubmissions.map((sub) => (
+                  <option key={sub.id} value={sub.id}>
+                    {sub.id} — {sub.studentName} ({sub.overallVerdict ?? sub.status}
+                    {sub.isCountedForGrade ? ', ★ Tính điểm' : ''})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </form>
+      </div>
 
       {publishProblem && <ProblemBanner problem={publishProblem} />}
       {publishNotice && (
-        <div className="notice-box" role="status" style={{ marginBottom: '0.85rem' }}>
+        <div className="notice-box" role="status">
           {publishNotice}
-        </div>
-      )}
-
-      {api.listLabAppeals && (
-        <div
-          className="tablist"
-          role="tablist"
-          aria-label="Chế độ xem hàng chờ và khiếu nại"
-          style={{ marginBottom: '0.85rem' }}
-        >
-          <button
-            type="button"
-            role="tab"
-            className="tab-btn"
-            aria-selected={mainTab === 'queue'}
-            onClick={() => setMainTab('queue')}
-          >
-            Hàng chờ soát ràng buộc ({queue.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="tab-btn"
-            aria-selected={mainTab === 'appeals'}
-            onClick={() => setMainTab('appeals')}
-          >
-            Khiếu nại của sinh viên ({pendingAppealsCount} chờ)
-          </button>
         </div>
       )}
 
@@ -1157,9 +1224,16 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                         <strong>{appeal.studentName ?? appeal.studentId}</strong> •{' '}
                         <span className="mono">{appeal.constraintCode}</span> (
                         <strong className="mono">-{appeal.deduction} điểm</strong>)
-                        <div className="field-hint mono">
-                          Bài nộp: {appeal.submissionId} • Gửi lúc:{' '}
-                          {formatDateTimeVi(appeal.createdAt)}
+                        <div className="field-hint mono flex flex-wrap items-center gap-1.5">
+                          <span>
+                            Bài nộp: {appeal.submissionId} • Gửi lúc:{' '}
+                            {formatDateTimeVi(appeal.createdAt)}
+                          </span>
+                          <CopyButton
+                            value={appeal.submissionId}
+                            ariaLabel={`Sao chép mã bài nộp ${appeal.submissionId}`}
+                            toastMessage={`Đã sao chép ${appeal.submissionId}`}
+                          />
                         </div>
                       </div>
                       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
@@ -1537,7 +1611,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                   )}
                 </aside>
 
-                {/* Center Column: Original C++ Code Viewer */}
+                {/* Center Column: Original C++ Code Viewer (Draft 02 Dark IDE Frame) */}
                 <section
                   className={mobilePanel !== 'code' ? styles.hiddenMobile : ''}
                   aria-label="Mã nguồn C++ gốc có số dòng"
@@ -1550,32 +1624,41 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                       onRetry={selectedId ? () => void loadDetail(selectedId) : undefined}
                     />
                   ) : detail ? (
-                    <div className="card">
-                      <div
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: '0.5rem',
-                          flexWrap: 'wrap',
-                          marginBottom: '0.65rem',
-                        }}
-                      >
-                        <h2 style={{ margin: 0, fontSize: '1rem' }}>
-                          Mã nguồn C++ gốc — <span className="mono">{detail.submissionId}</span>
-                        </h2>
-                        <span className="field-hint mono">
-                          {detail.overallVerdict ?? 'QUEUED'} • Test: {detail.passedTests}/
-                          {detail.totalTests} AC
-                          {detail.maxTimeMs !== null ? ` • ${detail.maxTimeMs}ms` : ''}
-                        </span>
+                    <div className={styles.codeFrame}>
+                      <div className={styles.codeFrameHeader}>
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <Code2 className="h-4 w-4 shrink-0 text-blue-400" aria-hidden="true" />
+                          <h2 className="m-0 text-sm font-semibold text-slate-100">
+                            Mã nguồn C++ gốc — <span className="mono">{detail.submissionId}</span>
+                          </h2>
+                          <CopyButton
+                            value={detail.submissionId}
+                            ariaLabel={`Sao chép mã bài nộp ${detail.submissionId}`}
+                            toastMessage={`Đã sao chép ${detail.submissionId}`}
+                            tone="dark"
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="mono rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-xs text-slate-300">
+                            {detail.overallVerdict ?? 'QUEUED'} · {detail.passedTests}/
+                            {detail.totalTests} AC
+                            {detail.maxTimeMs !== null ? ` · ${detail.maxTimeMs}ms` : ''}
+                          </span>
+                          {highlightedLinesSummary && (
+                            <span className="mono rounded border border-amber-500/40 bg-amber-950/70 px-2 py-0.5 text-xs font-semibold text-amber-200">
+                              Bằng chứng: {highlightedLinesSummary}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <CodeViewer
-                        code={detail.code}
-                        highlightedLines={highlightedLines}
-                        activeLine={activeLine}
-                        caption={`Mã nguồn C++ của ${detail.studentName} (${detail.submissionId})`}
-                      />
+                      <div className={styles.codeFrameBody}>
+                        <CodeViewer
+                          code={detail.code}
+                          highlightedLines={highlightedLines}
+                          activeLine={activeLine}
+                          caption={`Mã nguồn C++ của ${detail.studentName} (${detail.submissionId})`}
+                        />
+                      </div>
                     </div>
                   ) : null}
                 </section>
@@ -1585,10 +1668,19 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                   className={`card ${mobilePanel !== 'verdicts' ? styles.hiddenMobile : ''}`}
                   aria-label="Chi tiết đánh giá theo từng ràng buộc"
                 >
-                  <h2 style={{ marginTop: 0, fontSize: '1rem' }}>Verdict theo từng ràng buộc</h2>
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <h2 className="m-0 text-base font-bold text-ink-primary">
+                      Verdict theo từng ràng buộc
+                    </h2>
+                    {detail && detail.constraintVerdicts.length > 0 && (
+                      <Badge variant="neutral" className="mono">
+                        {detail.constraintVerdicts.length} mục
+                      </Badge>
+                    )}
+                  </div>
                   {reviewActionProblem && <ProblemBanner problem={reviewActionProblem} />}
                   {reviewActionNotice && (
-                    <div className="notice-box" role="status" style={{ marginBottom: '0.65rem' }}>
+                    <div className="notice-box mb-3" role="status">
                       {reviewActionNotice}
                     </div>
                   )}
@@ -1608,10 +1700,16 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                     </div>
                   ) : (
                     <div className={styles.verdictList} style={{ display: 'grid', gap: '0.85rem' }}>
-                      <div className="notice-box">
-                        <strong>Nguyên tắc Syllabus Rule:</strong> Mọi kết luận vi phạm từ quy tắc
-                        cứng hay LLM đều là đề xuất cho Trợ giảng xem xét — chưa tự động trừ điểm
-                        sinh viên và không có nút duyệt hàng loạt cho cờ LLM.
+                      <div className="notice-box flex items-start gap-2.5 text-xs sm:text-sm">
+                        <ShieldAlert
+                          className="mt-0.5 h-4 w-4 shrink-0 text-status-info-text"
+                          aria-hidden="true"
+                        />
+                        <div>
+                          <strong>Nguyên tắc Syllabus Rule:</strong> Mọi kết luận vi phạm từ quy tắc
+                          cứng hay LLM đều là đề xuất cho Trợ giảng xem xét — chưa tự động trừ điểm
+                          sinh viên và không có nút duyệt hàng loạt cho cờ LLM.
+                        </div>
                       </div>
 
                       {detail.constraintVerdicts.map((cv) => {
@@ -1621,84 +1719,66 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                         const isFocusedFinding = Boolean(
                           cv.findingId && activeFindingId === cv.findingId,
                         );
+                        const allowQuickShortcuts = Boolean(
+                          cv.findingId && !(cv.verdict === 'unsure' && !cv.taDecision),
+                        );
 
                         return (
                           <article
                             key={draftKey}
-                            className={`${styles.finding} ${isFocusedFinding ? styles.findingActive : ''}`}
+                            className={`${styles.finding} ${styles.findingCard} ${isFocusedFinding ? styles.findingActive : ''}`}
                             onClick={() => {
                               if (cv.findingId) {
                                 setActiveFindingId(cv.findingId);
                               }
                             }}
-                            style={{
-                              border: '1px solid var(--border-subtle)',
-                              borderRadius: 'var(--radius-sm)',
-                              padding: '0.8rem',
-                              display: 'grid',
-                              gap: '0.45rem',
-                            }}
                           >
-                            <div
-                              style={{
-                                display: 'flex',
-                                justifyContent: 'space-between',
-                                alignItems: 'center',
-                                gap: '0.4rem',
-                                flexWrap: 'wrap',
-                              }}
-                            >
-                              <strong className="mono">
-                                {cv.code}{' '}
-                                <span className="field-hint">
-                                  ({cv.source === 'HARD_RULE' ? 'Quy tắc cứng' : 'LLM hỗ trợ TA'})
-                                </span>
-                              </strong>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <strong className="mono text-sm text-ink-primary">{cv.code}</strong>
+                                <Badge variant={cv.source === 'HARD_RULE' ? 'brand' : 'compile'}>
+                                  {cv.source === 'HARD_RULE' ? 'Quy tắc cứng' : 'LLM hỗ trợ TA'}
+                                </Badge>
+                              </div>
                               <ConstraintVerdictBadge verdict={cv.verdict} />
                             </div>
 
                             {cv.reviewStatus && (
-                              <div className="field-hint mono" style={{ fontSize: '0.8rem' }}>
+                              <div className="field-hint mono text-xs">
                                 Trạng thái duyệt:{' '}
-                                <strong>{REVIEW_STATUS_LABELS[cv.reviewStatus]}</strong>
+                                <strong className="text-ink-primary">
+                                  {REVIEW_STATUS_LABELS[cv.reviewStatus]}
+                                </strong>
                               </div>
                             )}
 
-                            <p
-                              style={{
-                                margin: 0,
-                                fontSize: '0.88rem',
-                                color: 'var(--text-secondary)',
-                              }}
-                            >
-                              {cv.description}
-                            </p>
+                            <p className="m-0 text-sm text-ink-secondary">{cv.description}</p>
 
-                            <div
-                              className="mono"
-                              style={{
-                                fontSize: '0.85rem',
-                                padding: '0.45rem 0.6rem',
-                                borderRadius: 'var(--radius-sm)',
-                                background: 'var(--bg-subtle)',
-                              }}
-                            >
-                              <div>
-                                Mức trừ TA cấu hình:{' '}
-                                <strong>-{cv.taConfiguredDeduction} điểm</strong>
+                            <div className="mono grid gap-1 rounded-sm border border-line-subtle bg-subtle px-3 py-2 text-xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-ink-secondary">Mức trừ TA cấu hình:</span>
+                                <strong className="text-status-fail-text">
+                                  -{cv.taConfiguredDeduction} điểm
+                                </strong>
                               </div>
-                              <div>
-                                Khoản trừ đề xuất:{' '}
-                                <strong>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-ink-secondary">Khoản trừ đề xuất:</span>
+                                <strong className="text-ink-primary">
                                   {cv.verdict === 'unsure'
                                     ? '0 điểm (Unsure — TA tự quyết định)'
                                     : `-${cv.proposedDeduction} điểm`}
                                 </strong>
                               </div>
                               {cv.taDecision && (
-                                <div>
-                                  Mức trừ TA đã đặt:{' '}
-                                  <strong>
+                                <div className="flex items-center justify-between gap-2 border-t border-line-subtle pt-1">
+                                  <span className="text-ink-secondary">Mức trừ TA đã đặt:</span>
+                                  <strong
+                                    className={
+                                      cv.taDecision === 'VIOLATION'
+                                        ? 'text-status-fail-text'
+                                        : 'text-status-pass-text'
+                                    }
+                                  >
                                     {cv.taDecision === 'VIOLATION'
                                       ? `-${cv.taDeduction ?? cv.taConfiguredDeduction} điểm (VIOLATION)`
                                       : '0 điểm (PASS)'}
@@ -1708,35 +1788,22 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                             </div>
 
                             {cv.verdict === 'unsure' && cv.unsureReason && (
-                              <div
-                                style={{
-                                  fontSize: '0.83rem',
-                                  padding: '0.45rem 0.6rem',
-                                  borderRadius: 'var(--radius-sm)',
-                                  background: 'var(--status-warn-bg)',
-                                  color: 'var(--status-warn-text)',
-                                  border: '1px solid var(--status-warn-border)',
-                                }}
-                              >
+                              <div className="rounded-sm border border-status-warn-border bg-status-warn-bg px-3 py-2 text-xs text-status-warn-text">
                                 <strong>Lý do Unsure (FAQ-09):</strong>{' '}
                                 {UNSURE_LABELS[cv.unsureReason]}
                               </div>
                             )}
 
-                            <p style={{ margin: 0, fontSize: '0.88rem' }}>{cv.rationale}</p>
+                            <div className="rounded-sm border-l-2 border-brand-600/60 bg-subtle/70 px-3 py-2 text-sm text-ink-primary">
+                              {cv.rationale}
+                            </div>
 
                             {cv.evidence.length > 0 && (
                               <div>
-                                <div
-                                  style={{
-                                    fontSize: '0.82rem',
-                                    fontWeight: 700,
-                                    marginBottom: '0.3rem',
-                                  }}
-                                >
+                                <div className="mb-1.5 text-xs font-semibold text-ink-secondary">
                                   Dòng bằng chứng (bấm để nhảy tới dòng code):
                                 </div>
-                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                                <div className="flex flex-wrap gap-1.5">
                                   {cv.evidence.map((ev, idx) => {
                                     const label =
                                       ev.lineStart === ev.lineEnd
@@ -1753,11 +1820,40 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                                         }}
                                       >
                                         <span>{label}:</span>
-                                        <span>{ev.snippet}</span>
+                                        <span className="truncate">{ev.snippet}</span>
                                       </button>
                                     );
                                   })}
                                 </div>
+                              </div>
+                            )}
+
+                            {/* Quick single-item decision bar matching Draft 02 (disabled on unreviewed unsure per FAQ-09) */}
+                            {allowQuickShortcuts && (
+                              <div className="grid grid-cols-2 gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  className="btn btn-danger whitespace-nowrap !px-2 !py-1.5 text-xs"
+                                  disabled={isSaving}
+                                  aria-busy={isSaving}
+                                  onClick={() => void handleQuickSingleDecision(cv, 'VIOLATION')}
+                                >
+                                  <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                  Xác nhận Vi phạm (V)
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn whitespace-nowrap !px-2 !py-1.5 text-xs"
+                                  disabled={isSaving}
+                                  aria-busy={isSaving}
+                                  onClick={() => void handleQuickSingleDecision(cv, 'PASS')}
+                                >
+                                  <Check
+                                    className="h-3.5 w-3.5 shrink-0 text-status-pass-text"
+                                    aria-hidden="true"
+                                  />
+                                  Bác / Đạt (P)
+                                </button>
                               </div>
                             )}
 
@@ -1766,20 +1862,21 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                               <div
                                 className={styles.decisionForm}
                                 style={{
-                                  marginTop: '0.35rem',
-                                  paddingTop: '0.55rem',
+                                  marginTop: '0.2rem',
+                                  paddingTop: '0.6rem',
                                   borderTop: '1px dashed var(--border-subtle)',
                                   display: 'grid',
-                                  gap: '0.45rem',
+                                  gap: '0.5rem',
                                 }}
                               >
                                 <div className={styles.decisionFields}>
-                                  <div className="field" style={{ marginBottom: 0 }}>
-                                    <label htmlFor={`ta-decision-${draftKey}`}>
+                                  <div className="field !mb-0">
+                                    <label htmlFor={`ta-decision-${draftKey}`} className="!text-xs">
                                       Quyết định của TA
                                     </label>
                                     <select
                                       id={`ta-decision-${draftKey}`}
+                                      className="!py-1.5 text-sm"
                                       value={draft.decision}
                                       onChange={(e) =>
                                         updateDraft(draftKey, {
@@ -1799,8 +1896,11 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                                     </select>
                                   </div>
 
-                                  <div className="field" style={{ marginBottom: 0 }}>
-                                    <label htmlFor={`ta-deduction-${draftKey}`}>
+                                  <div className="field !mb-0">
+                                    <label
+                                      htmlFor={`ta-deduction-${draftKey}`}
+                                      className="!text-xs"
+                                    >
                                       Mức trừ (0–10)
                                     </label>
                                     <input
@@ -1809,6 +1909,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                                       min={0}
                                       max={10}
                                       step={0.25}
+                                      className="mono !py-1.5 text-sm"
                                       disabled={draft.decision !== 'VIOLATION'}
                                       value={draft.decision === 'VIOLATION' ? draft.deduction : '0'}
                                       onChange={(e) =>
@@ -1819,14 +1920,14 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                                 </div>
 
                                 {draft.decision === 'VIOLATION' && (
-                                  <div className="field" style={{ marginBottom: 0 }}>
-                                    <label htmlFor={`ta-evidence-${draftKey}`}>
+                                  <div className="field !mb-0">
+                                    <label htmlFor={`ta-evidence-${draftKey}`} className="!text-xs">
                                       Số dòng bằng chứng (bắt buộc theo FAQ-09, cách nhau dấu phẩy)
                                     </label>
                                     <input
                                       id={`ta-evidence-${draftKey}`}
                                       type="text"
-                                      className="mono"
+                                      className="mono !py-1.5 text-sm"
                                       placeholder="Ví dụ: 2, 10"
                                       value={draft.evidenceLinesText}
                                       onChange={(e) =>
@@ -1836,8 +1937,8 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                                   </div>
                                 )}
 
-                                <div className="field" style={{ marginBottom: 0 }}>
-                                  <label htmlFor={`ta-reason-${draftKey}`}>
+                                <div className="field !mb-0">
+                                  <label htmlFor={`ta-reason-${draftKey}`} className="!text-xs">
                                     Ghi chú / Lý do TA
                                     {effectivePublishedAt
                                       ? ' (bắt buộc sau Publish — FAQ-12)'
@@ -1849,6 +1950,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                                   <input
                                     id={`ta-reason-${draftKey}`}
                                     type="text"
+                                    className="!py-1.5 text-sm"
                                     placeholder="Ghi lý do ngắn gọn để lưu nhật ký và hiển thị cho SV sau Publish"
                                     value={draft.reason}
                                     onChange={(e) =>
@@ -1859,7 +1961,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
 
                                 <button
                                   type="button"
-                                  className="btn btn-primary"
+                                  className="btn btn-primary text-sm"
                                   disabled={isSaving || draft.decision === ''}
                                   aria-busy={isSaving}
                                   onClick={() => void handleSaveDecision(cv)}
@@ -1880,7 +1982,11 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                       className={styles.manualScoreCard}
                       aria-labelledby="ta-manual-score-heading"
                     >
-                      <h3 id="ta-manual-score-heading" style={{ margin: 0, fontSize: '0.98rem' }}>
+                      <h3
+                        id="ta-manual-score-heading"
+                        className="m-0 flex items-center gap-1.5 text-sm font-bold text-ink-primary"
+                      >
+                        <Scale className="h-4 w-4 text-brand-600" aria-hidden="true" />
                         Chỉnh điểm tay từng bài (FAQ-04 / FAQ-12)
                       </h3>
 

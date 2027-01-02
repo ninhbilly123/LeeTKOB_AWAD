@@ -1,10 +1,24 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Clock,
+  Cpu,
+  FileCode2,
+  HardDrive,
+  Send,
+  ShieldCheck,
+  Upload,
+} from 'lucide-react';
 import { useApiClient } from '../../api/api-context';
 import { useAuth } from '../../auth/auth-context-core';
+import { CodeEditor } from '../../components/CodeEditor';
 import { CodeViewer } from '../../components/CodeViewer';
 import { ProblemBanner } from '../../components/ProblemBanner';
 import tableStyles from '../../components/ResponsiveTable.module.css';
 import { EmptyPanel, ForbiddenPanel, LoadingPanel } from '../../components/StatePanels';
+import { Badge } from '../../components/ui/Badge';
+import { CopyButton } from '../../components/ui/CopyButton';
+import { useToast } from '../../components/ui/toast-context';
 import { JudgeVerdictBadge, PipelineStatusBadge } from '../../components/VerdictBadge';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -28,6 +42,7 @@ type LeftTab = 'statement' | 'constraints' | 'history';
 export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
   const api = useApiClient();
   const { session, logout, setExpiredMessage } = useAuth();
+  const { pushToast } = useToast();
   const navigate = useNavigate();
 
   const [lab, setLab] = useState<StudentLabDetail | null>(null);
@@ -265,6 +280,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
       setStreamFallbackSubId(null);
       setActiveSub(detail);
       setHistory(listRes.items);
+      pushToast('Đã gửi bài nộp mới — hệ thống đang chấm test.', 'success');
     } catch (err) {
       if (isApiError(err)) {
         if (handleAuthError(err.status)) return;
@@ -449,6 +465,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
       setAppealNotice(
         `Đã gửi khiếu nại cho khoản trừ ${constraintCode}. Trợ giảng sẽ xem xét và phản hồi kèm lý do.`,
       );
+      pushToast(`Đã gửi khiếu nại ${constraintCode} tới Trợ giảng.`, 'success');
     } catch (err) {
       if (isApiError(err)) {
         if (handleAuthError(err.status)) return;
@@ -480,68 +497,80 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
   }
 
   return (
-    <div className="container-wide">
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '0.75rem',
-          flexWrap: 'wrap',
-          marginBottom: '0.85rem',
-        }}
-      >
-        <div>
-          <Link to="/student/labs">&larr; Danh sách bài Lab</Link>
-          <h1 id="main-content" tabIndex={-1} style={{ margin: '0.25rem 0 0', fontSize: '1.4rem' }}>
-            {lab.title}
-          </h1>
-          <div className="field-hint mono">
-            Lớp {lab.classCode} • Mở bài: {formatDateTimeVi(lab.openedAt)} • Hạn nộp:{' '}
-            {formatDateTimeVi(lab.deadline)} • Giới hạn: {lab.cpuTimeLimitSec}s CPU /{' '}
-            {lab.memoryLimitMb} MB RAM / 64 KB C++17
+    <div className="container-wide space-y-3.5">
+      {/* Compact Lab IDE Header (Draft 03) */}
+      <header className="rounded-md border border-line-subtle bg-surface px-4 py-3.5 shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Link
+                to="/student/labs"
+                className="inline-flex items-center gap-1 font-semibold text-ink-muted hover:text-brand-600"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                Danh sách bài Lab
+              </Link>
+              <span className="text-ink-muted" aria-hidden="true">
+                /
+              </span>
+              <Badge variant="brand" className="mono">
+                Lớp {lab.classCode}
+              </Badge>
+            </div>
+            <h1
+              id="main-content"
+              tabIndex={-1}
+              className="m-0 text-xl font-bold tracking-tight text-ink-primary sm:text-2xl"
+            >
+              {lab.title}
+            </h1>
+            <div className="field-hint mono flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+              <span className="inline-flex items-center gap-1">
+                <Clock className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+                Mở bài: {formatDateTimeVi(lab.openedAt)}
+              </span>
+              <span>•</span>
+              <span>Hạn nộp: {formatDateTimeVi(lab.deadline)}</span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="neutral" className="mono">
+              <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
+              {lab.cpuTimeLimitSec}s CPU
+            </Badge>
+            <Badge variant="neutral" className="mono">
+              <HardDrive className="h-3.5 w-3.5" aria-hidden="true" />
+              {lab.memoryLimitMb} MB RAM
+            </Badge>
+            <Badge variant="neutral" className="mono">
+              64 KB · C++17
+            </Badge>
+            {isNotYetOpen ? (
+              <Badge variant="warn" className="mono">
+                Chưa tới giờ mở bài
+              </Badge>
+            ) : isDeadlinePassed ? (
+              <Badge variant="fail" className="mono">
+                Đã hết hạn nộp
+              </Badge>
+            ) : (
+              <Badge variant="pass" className="mono">
+                Đang mở nộp bài
+              </Badge>
+            )}
           </div>
         </div>
-        {isNotYetOpen && (
-          <span
-            className="mono"
-            style={{
-              padding: '0.35rem 0.7rem',
-              borderRadius: 'var(--radius-sm)',
-              background: 'var(--status-warn-bg)',
-              color: 'var(--status-warn-text)',
-              border: '1px solid var(--status-warn-border)',
-              fontWeight: 700,
-            }}
-          >
-            Chưa tới giờ mở bài
-          </span>
-        )}
-        {isDeadlinePassed && (
-          <span
-            className="mono"
-            style={{
-              padding: '0.35rem 0.7rem',
-              borderRadius: 'var(--radius-sm)',
-              background: 'var(--status-fail-bg)',
-              color: 'var(--status-fail-text)',
-              border: '1px solid var(--status-fail-border)',
-              fontWeight: 700,
-            }}
-          >
-            Đã hết hạn nộp
-          </span>
-        )}
-      </div>
+      </header>
 
       <div className={styles.split}>
-        {/* Left Pane: Statement, Sample Tests, Public Constraints + FAQ-06 Notice, History */}
+        {/* Left Pane: Statement, Sample Tests, Public Constraints + FAQ-07 History, Submission History */}
         <section className={`card ${styles.pane}`} aria-label="Thông tin bài Lab">
           <div className="tablist" role="tablist" aria-label="Mục bài Lab">
             <button
               type="button"
               role="tab"
-              className="tab-btn"
+              className="tab-btn text-sm"
               aria-selected={leftTab === 'statement'}
               onClick={() => setLeftTab('statement')}
             >
@@ -550,7 +579,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
             <button
               type="button"
               role="tab"
-              className="tab-btn"
+              className="tab-btn text-sm"
               aria-selected={leftTab === 'constraints'}
               onClick={() => setLeftTab('constraints')}
             >
@@ -559,7 +588,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
             <button
               type="button"
               role="tab"
-              className="tab-btn"
+              className="tab-btn text-sm"
               aria-selected={leftTab === 'history'}
               onClick={() => setLeftTab('history')}
             >
@@ -568,28 +597,44 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
           </div>
 
           {leftTab === 'statement' && (
-            <div role="tabpanel">
+            <div role="tabpanel" className="space-y-4">
               <SafeMarkdown content={lab.statement} />
 
               {lab.sampleTests.length > 0 && (
-                <div style={{ marginTop: '1.25rem' }}>
-                  <h3 style={{ margin: '0 0 0.5rem', fontSize: '1rem' }}>
+                <div className="space-y-3 border-t border-line-subtle pt-4">
+                  <h3 className="m-0 text-sm font-bold uppercase tracking-wide text-ink-secondary">
                     Ví dụ minh họa (Sample thuộc đề bài)
                   </h3>
-                  <div style={{ display: 'grid', gap: '0.75rem' }}>
+                  <div className="grid gap-3">
                     {lab.sampleTests.map((st) => (
-                      <div key={st.ordinal} className={styles.sampleGrid}>
-                        <div>
-                          <strong style={{ fontSize: '0.86rem' }}>
-                            Sample #{st.ordinal} — Input
-                          </strong>
-                          <pre className={`${styles.samplePre} mono`}>{st.input}</pre>
+                      <div
+                        key={st.ordinal}
+                        className="rounded-md border border-line-subtle bg-subtle/40 p-3"
+                      >
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <span className="mono text-xs font-bold uppercase tracking-wide text-ink-secondary">
+                            TEST MẪU #{st.ordinal}
+                          </span>
+                          <CopyButton
+                            value={st.input}
+                            label="Chép Input"
+                            ariaLabel={`Sao chép Sample #${st.ordinal} Input`}
+                            toastMessage={`Đã sao chép Input mẫu #${st.ordinal}`}
+                          />
                         </div>
-                        <div>
-                          <strong style={{ fontSize: '0.86rem' }}>
-                            Sample #{st.ordinal} — Output
-                          </strong>
-                          <pre className={`${styles.samplePre} mono`}>{st.expectedOutput}</pre>
+                        <div className={styles.sampleGrid}>
+                          <div className={styles.sampleBox}>
+                            <strong className="text-xs font-semibold text-ink-secondary">
+                              Sample #{st.ordinal} — Input
+                            </strong>
+                            <pre className={`${styles.samplePre} mono`}>{st.input}</pre>
+                          </div>
+                          <div className={styles.sampleBox}>
+                            <strong className="text-xs font-semibold text-ink-secondary">
+                              Sample #{st.ordinal} — Output
+                            </strong>
+                            <pre className={`${styles.samplePre} mono`}>{st.expectedOutput}</pre>
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -600,14 +645,18 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
           )}
 
           {leftTab === 'constraints' && (
-            <div role="tabpanel">
-              <p className="field-hint" style={{ marginTop: 0 }}>
+            <div role="tabpanel" className="space-y-3">
+              <p className="field-hint m-0">
                 Các ràng buộc kỹ thuật và mức trừ tối đa do Trợ giảng công bố trước khi nộp bài.
               </p>
               {constraintsUpdatedAt && (
-                <div className="field-hint mono" style={{ marginBottom: '0.75rem' }}>
-                  Ngày sửa ràng buộc gần nhất (<code>FAQ-07</code>):{' '}
-                  <strong>{formatDateTimeVi(constraintsUpdatedAt)}</strong>
+                <div className="rounded-sm border border-line-subtle bg-subtle px-3 py-2 text-xs text-ink-secondary">
+                  <span className="mono">
+                    Ngày sửa ràng buộc gần nhất (<code>FAQ-07</code>):{' '}
+                    <strong className="text-ink-primary">
+                      {formatDateTimeVi(constraintsUpdatedAt)}
+                    </strong>
+                  </span>
                 </div>
               )}
               {lab.constraints.length === 0 ? (
@@ -616,86 +665,37 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                   description="Bài Lab này chỉ chấm theo kết quả test."
                 />
               ) : (
-                <ul
-                  style={{
-                    listStyle: 'none',
-                    padding: 0,
-                    margin: 0,
-                    display: 'grid',
-                    gap: '0.75rem',
-                  }}
-                >
+                <ul className="m-0 grid list-none gap-2.5 p-0">
                   {lab.constraints.map((c) => (
                     <li
                       key={c.id}
-                      style={{
-                        border: '1px solid var(--border-subtle)',
-                        borderRadius: 'var(--radius-sm)',
-                        padding: '0.75rem 0.9rem',
-                      }}
+                      className="rounded-md border border-line-subtle bg-surface p-3.5 shadow-sm"
                     >
-                      <div
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: '0.5rem',
-                        }}
-                      >
-                        <strong className="mono">{c.code}</strong>
-                        <span
-                          className="mono"
-                          style={{ color: 'var(--status-warn-text)', fontWeight: 700 }}
-                        >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <strong className="mono text-sm text-ink-primary">{c.code}</strong>
+                        <Badge variant="warn" className="mono">
                           Trừ tối đa: -{c.deduction} điểm
-                        </span>
+                        </Badge>
                       </div>
-                      <p style={{ margin: '0.35rem 0 0' }}>{c.description}</p>
+                      <p className="mb-0 mt-1.5 text-sm text-ink-secondary">{c.description}</p>
                     </li>
                   ))}
                 </ul>
               )}
 
               {constraintRevisions.length > 0 && (
-                <details
-                  open
-                  style={{
-                    marginTop: '1rem',
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: 'var(--radius-sm)',
-                    padding: '0.75rem 0.9rem',
-                  }}
-                >
-                  <summary style={{ fontWeight: 700, cursor: 'pointer', fontSize: '0.92rem' }}>
+                <details open className="rounded-md border border-line-subtle bg-subtle/40 p-3.5">
+                  <summary className="cursor-pointer text-sm font-bold text-ink-primary">
                     Lịch sử sửa ràng buộc ({constraintRevisions.length}) — đối chiếu theo FAQ-07
                   </summary>
-                  <ul
-                    style={{
-                      listStyle: 'none',
-                      padding: 0,
-                      margin: '0.7rem 0 0',
-                      display: 'grid',
-                      gap: '0.55rem',
-                    }}
-                  >
+                  <ul className="mb-0 mt-3 grid list-none gap-2.5 p-0">
                     {constraintRevisions.map((rev) => (
                       <li
                         key={rev.id}
-                        style={{
-                          borderTop: '1px dashed var(--border-subtle)',
-                          paddingTop: '0.55rem',
-                          fontSize: '0.85rem',
-                        }}
+                        className="border-t border-dashed border-line-subtle pt-2.5 text-xs sm:text-sm"
                       >
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            gap: '0.5rem',
-                            flexWrap: 'wrap',
-                          }}
-                        >
-                          <strong className="mono">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <strong className="mono text-ink-primary">
                             {rev.constraintCode} —{' '}
                             {rev.action === 'DELETE'
                               ? 'ĐÃ XÓA'
@@ -705,21 +705,21 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                           </strong>
                           <span className="field-hint mono">{formatDateTimeVi(rev.createdAt)}</span>
                         </div>
-                        <div className="mono">
+                        <div className="mono mt-0.5 text-ink-secondary">
                           Mức trừ: -{rev.previousDeduction}đ &rarr; -{rev.newDeduction}đ
                         </div>
                         {rev.previousText && (
-                          <div className="field-hint">
+                          <div className="field-hint mt-0.5">
                             <strong>Trước:</strong> {rev.previousText}
                           </div>
                         )}
                         {rev.newText && (
-                          <div>
+                          <div className="mt-0.5 text-ink-primary">
                             <strong>Sau:</strong> {rev.newText}
                           </div>
                         )}
                         {rev.reason && (
-                          <div className="field-hint">
+                          <div className="field-hint mt-0.5">
                             <strong>Lý do TA:</strong> {rev.reason}
                           </div>
                         )}
@@ -760,17 +760,20 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                     </thead>
                     <tbody>
                       {history.map((sub) => (
-                        <tr key={sub.id}>
+                        <tr
+                          key={sub.id}
+                          className={activeSub?.id === sub.id ? styles.activeHistoryRow : undefined}
+                        >
                           <th scope="row" className="mono">
                             <button
                               type="button"
-                              className="btn"
+                              className="btn !px-2.5 !py-1 text-xs"
                               onClick={() => void selectSubmission(sub.id)}
                             >
                               {sub.id}
                             </button>
                           </th>
-                          <td data-label="Thời gian" className="mono">
+                          <td data-label="Thời gian" className="mono text-xs">
                             {formatDateTimeVi(sub.submittedAt)}
                           </td>
                           <td data-label="Kết quả test">
@@ -785,7 +788,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                           </td>
                           <td data-label="Ghi chú">
                             {sub.isCountedForGrade ? (
-                              <strong style={{ color: 'var(--brand-600)' }}>★ Bài tính điểm</strong>
+                              <Badge variant="brand">★ Bài tính điểm</Badge>
                             ) : (
                               <span className="field-hint">Bản cũ</span>
                             )}
@@ -800,23 +803,19 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
           )}
         </section>
 
-        {/* Right Pane: C++17 Submission Form + Live Verdict Tracker */}
-        <div className={styles.pane} style={{ display: 'grid', gap: '1rem' }}>
-          <section className="card" aria-labelledby="submit-cpp-heading">
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '0.75rem',
-                flexWrap: 'wrap',
-                marginBottom: '0.75rem',
-              }}
-            >
-              <h2 id="submit-cpp-heading" style={{ margin: 0, fontSize: '1.1rem' }}>
+        {/* Right Pane: C++17 IDE CodeEditor + Live Verdict Tracker */}
+        <div className={`${styles.pane} grid gap-4`}>
+          <section className="card space-y-3.5" aria-labelledby="submit-cpp-heading">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2
+                id="submit-cpp-heading"
+                className="m-0 flex items-center gap-2 text-base font-bold text-ink-primary"
+              >
+                <FileCode2 className="h-4 w-4 text-brand-600" aria-hidden="true" />
                 Nộp mã nguồn C++17
               </h2>
-              <label className="btn" style={{ cursor: 'pointer' }}>
+              <label className="btn cursor-pointer !py-1.5 text-xs">
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                 Tải file .cpp
                 <input
                   type="file"
@@ -827,23 +826,29 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
               </label>
             </div>
 
-            <div className="notice-box" style={{ marginBottom: '0.85rem', fontSize: '0.88rem' }}>
-              <strong>Thông báo minh bạch kiểm tra (FAQ-06):</strong>
-              <ul style={{ margin: '0.35rem 0 0', paddingLeft: '1.2rem' }}>
-                <li>
-                  Bài nộp đạt <code>AC</code> được kiểm tra ràng buộc bằng{' '}
-                  <strong>quy tắc cứng (AST)</strong> và <strong>mô hình ngôn ngữ (LLM)</strong>.
-                </li>
-                <li>
-                  Mô hình chỉ nhận <strong>đề bài, danh sách ràng buộc và mã nguồn</strong> đã lược
-                  bỏ toàn bộ comment, tên sinh viên và MSSV.
-                </li>
-                <li>
-                  Mô hình <strong>không quyết định điểm số</strong> — mọi khoản trừ điểm đều do{' '}
-                  <strong>Trợ giảng (TA)</strong> trực tiếp xem xét và xác nhận trước khi công bố
-                  (Publish).
-                </li>
-              </ul>
+            <div className="notice-box flex items-start gap-2.5 text-xs sm:text-sm">
+              <ShieldCheck
+                className="mt-0.5 h-4 w-4 shrink-0 text-status-info-text"
+                aria-hidden="true"
+              />
+              <div>
+                <strong>Thông báo minh bạch kiểm tra (FAQ-06):</strong>
+                <ul className="mb-0 mt-1 space-y-0.5 pl-4">
+                  <li>
+                    Bài nộp đạt <code>AC</code> được kiểm tra ràng buộc bằng{' '}
+                    <strong>quy tắc cứng (AST)</strong> và <strong>mô hình ngôn ngữ (LLM)</strong>.
+                  </li>
+                  <li>
+                    Mô hình chỉ nhận <strong>đề bài, danh sách ràng buộc và mã nguồn</strong> đã
+                    lược bỏ toàn bộ comment, tên sinh viên và MSSV.
+                  </li>
+                  <li>
+                    Mô hình <strong>không quyết định điểm số</strong> — mọi khoản trừ điểm đều do{' '}
+                    <strong>Trợ giảng (TA)</strong> trực tiếp xem xét và xác nhận trước khi công bố
+                    (Publish).
+                  </li>
+                </ul>
+              </div>
             </div>
 
             {submitProblem && (
@@ -854,96 +859,99 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
               />
             )}
 
-            <form onSubmit={handleSubmitForm} noValidate>
-              <div className="field">
-                <label htmlFor="cpp-source-input">Mã nguồn C++17 (g++ -std=c++17 -O2)</label>
-                <textarea
+            <form onSubmit={handleSubmitForm} noValidate className="space-y-3">
+              <div>
+                <CodeEditor
                   id="cpp-source-input"
-                  rows={12}
-                  className="mono"
+                  label="Mã nguồn C++17 (g++ -std=c++17 -O2)"
                   value={code}
-                  onChange={(e) => handleCodeChange(e.target.value)}
+                  onChange={handleCodeChange}
                   onBlur={() => setCodeTouched(true)}
-                  aria-invalid={clientCodeError ? 'true' : undefined}
-                  aria-describedby="cpp-size-hint cpp-source-error"
-                  placeholder="#include <iostream>&#10;int main() {&#10;  return 0;&#10;}"
-                  spellCheck={false}
-                />
-                <div
-                  id="cpp-size-hint"
-                  className="field-hint mono"
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    color: isOverLimit ? 'var(--status-fail-text)' : undefined,
+                  onShortcutSubmit={() => {
+                    if (!submitting && !isOverLimit && !isNotYetOpen && !isDeadlinePassed) {
+                      void submitWithKey(pendingKey);
+                    }
                   }}
-                >
-                  <span>
-                    Dung lượng UTF-8: {formatKilobytes(byteCount)} / 64.00 KB ({byteCount} bytes)
-                  </span>
-                  <span>{isOverLimit ? 'Vượt giới hạn 64 KB' : 'Hợp lệ'}</span>
-                </div>
+                  byteCount={byteCount}
+                  maxBytes={maxBytes}
+                  isOverLimit={isOverLimit}
+                  invalid={Boolean(clientCodeError)}
+                  sizeHintId="cpp-size-hint"
+                  describedBy="cpp-size-hint cpp-source-error"
+                  placeholder="#include <iostream>&#10;int main() {&#10;  return 0;&#10;}"
+                  disabled={submitting}
+                />
                 {clientCodeError && (
-                  <span id="cpp-source-error" className="field-error">
+                  <span id="cpp-source-error" className="field-error mt-1.5 block">
                     {clientCodeError}
                   </span>
                 )}
               </div>
 
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={submitting || isOverLimit || isNotYetOpen || isDeadlinePassed}
-                aria-busy={submitting}
-              >
-                {submitting
-                  ? 'Đang gửi bài...'
-                  : isNotYetOpen
-                    ? 'Chưa tới giờ mở bài'
-                    : 'Nộp bài C++17'}
-              </button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={submitting || isOverLimit || isNotYetOpen || isDeadlinePassed}
+                  aria-busy={submitting}
+                >
+                  <Send className="h-4 w-4" aria-hidden="true" />
+                  {submitting
+                    ? 'Đang gửi bài...'
+                    : isNotYetOpen
+                      ? 'Chưa tới giờ mở bài'
+                      : 'Nộp bài C++17'}
+                </button>
+                <span className="text-xs text-ink-muted">
+                  Tự động bảo vệ chống nộp trùng (Idempotency-Key)
+                </span>
+              </div>
             </form>
           </section>
 
-          <section className="card" aria-labelledby="latest-result-heading">
-            <h2 id="latest-result-heading" style={{ marginTop: 0, fontSize: '1.1rem' }}>
-              Theo dõi kết quả chấm test
-            </h2>
+          <section className="card space-y-3" aria-labelledby="latest-result-heading">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="latest-result-heading" className="m-0 text-base font-bold text-ink-primary">
+                Theo dõi kết quả chấm test
+              </h2>
+              {isActiveSubInProgress && (
+                <Badge variant="info">
+                  <span
+                    className="h-2 w-2 animate-pulse rounded-full bg-current"
+                    aria-hidden="true"
+                  />
+                  {liveStreamActive
+                    ? 'Đang nhận trạng thái & verdict trực tiếp qua SSE...'
+                    : 'Đang tự động cập nhật trạng thái chấm bài...'}
+                </Badge>
+              )}
+            </div>
 
             {!activeSub ? (
-              <p className="field-hint" style={{ margin: 0 }}>
+              <p className="field-hint m-0">
                 Bạn chưa có bài nộp nào cho bài Lab này. Sau khi nộp, kết quả từng test sẽ tự động
                 cập nhật tại đây.
               </p>
             ) : (
-              <div role="status" aria-live="polite">
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: '0.6rem',
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div>
-                    <strong className="mono">{activeSub.id}</strong>{' '}
-                    {activeSub.isCountedForGrade && (
-                      <span
-                        style={{
-                          fontSize: '0.82rem',
-                          color: 'var(--brand-600)',
-                          fontWeight: 700,
-                        }}
-                      >
-                        ★ Bài đang tính điểm (FAQ-04)
-                      </span>
-                    )}
-                    <div className="field-hint mono">
+              <div role="status" aria-live="polite" className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-line-subtle bg-subtle/50 px-3.5 py-2.5">
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <strong className="mono text-sm text-ink-primary">{activeSub.id}</strong>
+                      <CopyButton
+                        value={activeSub.id}
+                        ariaLabel={`Sao chép mã bài nộp ${activeSub.id}`}
+                        toastMessage={`Đã sao chép ${activeSub.id}`}
+                      />
+                      {activeSub.isCountedForGrade && (
+                        <Badge variant="brand">★ Bài đang tính điểm (FAQ-04)</Badge>
+                      )}
+                    </div>
+                    <div className="field-hint mono text-xs">
                       Nộp lúc: {formatDateTimeVi(activeSub.submittedAt)}
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                  <div className="flex flex-wrap items-center gap-2">
                     <PipelineStatusBadge status={activeSub.status} />
                     {activeSub.overallVerdict && (
                       <JudgeVerdictBadge
@@ -954,37 +962,21 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                   </div>
                 </div>
 
-                {isActiveSubInProgress && (
-                  <p className="field-hint" style={{ margin: '0.45rem 0 0' }}>
-                    {liveStreamActive
-                      ? 'Đang nhận trạng thái & verdict trực tiếp qua SSE...'
-                      : 'Đang tự động cập nhật trạng thái chấm bài...'}
-                  </p>
-                )}
-
                 {activeSub.status === 'COMPLETED' && (
                   <>
                     {activeSub.maxTimeMs !== null && activeSub.maxMemoryKb !== null && (
-                      <p className="field-hint mono" style={{ margin: '0.5rem 0 0' }}>
-                        Thời gian tối đa: {activeSub.maxTimeMs} ms • Bộ nhớ tối đa:{' '}
-                        {(activeSub.maxMemoryKb / 1024).toFixed(2)} MB
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <Badge variant="neutral" className="mono">
+                          Thời gian tối đa: {activeSub.maxTimeMs} ms
+                        </Badge>
+                        <Badge variant="neutral" className="mono">
+                          Bộ nhớ tối đa: {(activeSub.maxMemoryKb / 1024).toFixed(2)} MB
+                        </Badge>
+                      </div>
                     )}
 
                     {activeSub.compileOutput && (
-                      <pre
-                        className="mono"
-                        style={{
-                          marginTop: '0.75rem',
-                          padding: '0.75rem',
-                          borderRadius: 'var(--radius-sm)',
-                          background: 'var(--status-compile-bg)',
-                          color: 'var(--status-compile-text)',
-                          border: '1px solid var(--status-compile-border)',
-                          overflowX: 'auto',
-                          fontSize: '0.85rem',
-                        }}
-                      >
+                      <pre className="mono m-0 overflow-x-auto rounded-sm border border-status-compile-border bg-status-compile-bg p-3 text-xs text-status-compile-text">
                         {activeSub.compileOutput}
                       </pre>
                     )}
@@ -1001,54 +993,30 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                       </div>
                     )}
 
-                    <p
-                      className="field-hint"
-                      style={{ marginTop: '0.75rem', marginBottom: '0.6rem' }}
-                    >
+                    <p className="field-hint m-0 text-xs">
                       Chi tiết dữ liệu vào/ra của từng test được ẩn theo quy định (
                       <code>FAQ-02</code>).
                     </p>
 
                     {!activeSub.publishedGrade ? (
-                      <div className="notice-box" style={{ marginBottom: '0.75rem' }}>
+                      <div className="notice-box text-xs sm:text-sm">
                         Kết quả soát ràng buộc kỹ thuật và điểm chính thức sẽ chỉ hiển thị sau khi
                         Trợ giảng xem xét và công bố bảng điểm (<code>FAQ-08</code>).
                       </div>
                     ) : (
                       <div
-                        style={{
-                          marginBottom: '0.75rem',
-                          padding: '0.85rem 1rem',
-                          borderRadius: 'var(--radius-sm)',
-                          border: '1px solid var(--border-subtle)',
-                          background: 'var(--bg-subtle)',
-                          display: 'grid',
-                          gap: '0.5rem',
-                        }}
+                        className="grid gap-2.5 rounded-md border border-line-subtle bg-subtle/60 p-4"
                         aria-label="Kết quả điểm chính thức sau công bố"
                       >
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: '0.5rem',
-                            flexWrap: 'wrap',
-                          }}
-                        >
-                          <strong>Điểm chính thức (Đã công bố — FAQ-08, FAQ-11)</strong>
-                          <span
-                            className="mono"
-                            style={{
-                              fontSize: '1.05rem',
-                              fontWeight: 700,
-                              color: 'var(--brand-600)',
-                            }}
-                          >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <strong className="text-sm text-ink-primary">
+                            Điểm chính thức (Đã công bố — FAQ-08, FAQ-11)
+                          </strong>
+                          <span className="mono rounded-md border border-brand-600/30 bg-brand-soft px-2.5 py-1 text-base font-bold text-brand-700">
                             {activeSub.publishedGrade.finalScore} / 10 điểm
                           </span>
                         </div>
-                        <div className="field-hint mono">
+                        <div className="field-hint mono text-xs">
                           Điểm gốc: {activeSub.publishedGrade.rawScore} • Tổng trừ: -
                           {activeSub.publishedGrade.totalDeductions}
                           {activeSub.publishedGrade.manualScore !== null &&
@@ -1514,18 +1482,19 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
         onClose={() => setActiveCodeLine(null)}
         {...({ closedby: 'any' } as Record<string, string>)}
       >
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '0.75rem',
-            marginBottom: '0.75rem',
-          }}
-        >
-          <h2 id="submitted-code-title" style={{ margin: 0, fontSize: '1.1rem' }}>
-            Mã nguồn bài nộp {activeSub?.id}
-          </h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 id="submitted-code-title" className="m-0 text-base font-bold text-ink-primary">
+              Mã nguồn bài nộp {activeSub?.id}
+            </h2>
+            {activeSub?.id && (
+              <CopyButton
+                value={activeSub.id}
+                ariaLabel={`Sao chép mã bài nộp ${activeSub.id}`}
+                toastMessage={`Đã sao chép ${activeSub.id}`}
+              />
+            )}
+          </div>
           <button type="button" className="btn" autoFocus onClick={closeSubmittedCodeModal}>
             Đóng
           </button>
