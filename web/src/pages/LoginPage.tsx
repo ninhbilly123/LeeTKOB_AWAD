@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, Code2, Eye, EyeOff, Moon, Sparkles, Sun } from 'lucide-react';
+import { ArrowRight, Code2, Eye, EyeOff, Moon, Sparkles, Sun, Users, X } from 'lucide-react';
 import { useApiClient } from '../api/api-context';
 import { DEMO_ACCOUNTS } from '../api/mock-seed';
 import { defaultHomePathForRole, useAuth } from '../auth/auth-context-core';
@@ -126,6 +126,27 @@ export function LoginPage() {
   const regNameRef = useRef<HTMLInputElement>(null);
   const regEmailRef = useRef<HTMLInputElement>(null);
   const regPasswordRef = useRef<HTMLInputElement>(null);
+  const demoDialogRef = useRef<HTMLDialogElement | null>(null);
+
+  const openDemoDialog = () => {
+    const dialog = demoDialogRef.current;
+    if (!dialog) return;
+    if (typeof dialog.showModal === 'function') {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute('open', '');
+    }
+  };
+
+  const closeDemoDialog = () => {
+    const dialog = demoDialogRef.current;
+    if (!dialog) return;
+    if (typeof dialog.close === 'function') {
+      if (dialog.open) dialog.close();
+    } else {
+      dialog.removeAttribute('open');
+    }
+  };
 
   const [submitting, setSubmitting] = useState(false);
   const [problem, setProblem] = useState<Rfc9457ProblemDetails | null>(null);
@@ -234,119 +255,101 @@ export function LoginPage() {
       {/* LEFT PANEL: Brand & Pipeline Showcase (7 cols on desktop, fixed viewport height) */}
       <section
         aria-hidden="true"
-        className="relative hidden flex-col justify-between overflow-hidden bg-[#060b18] p-10 text-slate-100 lg:col-span-7 lg:flex lg:h-screen xl:p-14"
+        className="relative hidden flex-col justify-center overflow-hidden bg-[#060b18] p-10 text-slate-100 lg:col-span-7 lg:flex lg:h-screen xl:p-14"
         style={{ colorScheme: 'dark' }}
       >
         <div className="pointer-events-none absolute -left-24 -top-24 h-96 w-96 rounded-full bg-blue-600/25 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-24 right-0 h-96 w-96 rounded-full bg-indigo-500/20 blur-3xl" />
 
-        {/* Brand */}
-        <div className="relative z-10 flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-lg shadow-blue-600/30">
-            <Code2 className="h-5 w-5" />
-          </div>
-          <div>
-            <div className="text-lg font-extrabold tracking-tight text-white">LeeTKOB</div>
-            <div className="mono text-xs text-slate-400">CSC13114 · C++17 Lab Grader</div>
-          </div>
-        </div>
-
-        {/* Center Headline & Pipeline Preview */}
-        <div className="relative z-10 my-auto max-w-2xl space-y-6 py-8">
-          <div className="space-y-3">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-400/30 bg-blue-500/10 px-3 py-1 text-xs font-semibold text-blue-300">
-              <Sparkles className="h-3.5 w-3.5" />
-              Automated Judging + Human-in-the-Loop Verification
-            </span>
-            <p className="m-0 text-4xl font-extrabold leading-tight tracking-tight text-white">
-              Chấm Lab C++17 an toàn,
-              <br />
-              soát ràng buộc có bằng chứng.
-            </p>
-            <p className="m-0 max-w-xl text-sm leading-relaxed text-slate-400">
-              Biên dịch trong sandbox cách ly 9 lớp, kiểm tra luật cứng bằng Tree-sitter AST trước
-              khi gọi mô hình ngữ nghĩa, và luôn giữ quyền công bố điểm thuộc về Trợ giảng.
-            </p>
+        <div className="relative z-10 mx-auto w-full max-w-2xl space-y-8">
+          {/* Brand */}
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-lg shadow-blue-600/30">
+              <Code2 className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="text-lg font-extrabold tracking-tight text-white">LeeTKOB</div>
+              <div className="mono text-xs text-slate-300">CSC13114 · Chấm bài Lab C++17</div>
+            </div>
           </div>
 
-          {/* Floating Pipeline Preview Card */}
-          <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/90 shadow-2xl shadow-black/50 backdrop-blur">
-            <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-4 py-2.5">
-              <div className="flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-full bg-rose-500/80" />
-                <span className="h-2.5 w-2.5 rounded-full bg-amber-400/80" />
-                <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/80" />
-                <span className="mono ml-2 text-xs text-slate-400">
-                  sort_merge.cpp — Pipeline Trace
+          {/* Headline & Pipeline Preview */}
+          <div className="space-y-6">
+            <div className="space-y-3">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-400/35 bg-blue-500/15 px-3 py-1 text-xs font-semibold text-blue-200">
+                <Sparkles className="h-3.5 w-3.5" />
+                Chấm tự động kết hợp Trợ giảng duyệt
+              </span>
+              <p className="m-0 text-4xl font-extrabold leading-tight tracking-tight text-white">
+                Chấm Lab C++17 an toàn,
+                <br />
+                soát ràng buộc có bằng chứng.
+              </p>
+              <p className="m-0 max-w-xl text-sm leading-relaxed text-slate-300">
+                Biên dịch trong sandbox cách ly 9 lớp, kiểm tra luật cứng bằng Tree-sitter AST trước
+                khi gọi mô hình ngữ nghĩa, và luôn giữ quyền công bố điểm thuộc về Trợ giảng.
+              </p>
+            </div>
+
+            {/* Floating Pipeline Preview Card */}
+            <div className="overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-900/90 shadow-2xl shadow-black/50 backdrop-blur">
+              <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-4 py-2.5">
+                <div className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-rose-500/80" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-amber-400/80" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/80" />
+                  <span className="mono ml-2 text-xs text-slate-300">
+                    sort_merge.cpp — Quy trình chấm
+                  </span>
+                </div>
+                <span className="mono rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                  AC 7/7 · 8ms
                 </span>
               </div>
-              <span className="mono rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
-                AC 7/7 · 8ms
-              </span>
-            </div>
 
-            <div className="mono divide-y divide-slate-800/80 text-xs">
-              <div className="space-y-1 bg-slate-950/60 p-4">
-                <div className="flex gap-4 text-slate-400">
-                  <span className="w-6 select-none text-right text-slate-600">08</span>
-                  <span>
-                    <span className="text-purple-400">void</span>{' '}
-                    <span className="text-blue-300">mergeSort</span>(int a[], int n) {'{'}
-                  </span>
-                </div>
-                <div className="flex gap-4 rounded border-l-2 border-rose-500 bg-rose-500/10 py-0.5 text-rose-100">
-                  <span className="w-6 select-none text-right text-rose-400">09</span>
-                  <span>
-                    &nbsp;&nbsp;std::sort(a, a + n);{' '}
-                    <span className="text-rose-300">{'// C1 AST Flagged'}</span>
-                  </span>
-                </div>
-                <div className="flex gap-4 text-slate-400">
-                  <span className="w-6 select-none text-right text-slate-600">10</span>
-                  <span>{'}'}</span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2 p-3 text-[11px]">
-                <div className="rounded-lg border border-slate-800 bg-slate-900 p-2.5">
-                  <div className="text-slate-400">1. Sandbox C++17</div>
-                  <div className="mt-0.5 font-semibold text-emerald-400">
-                    7/7 AC · --network none
+              <div className="mono divide-y divide-slate-800/80 text-xs">
+                <div className="space-y-1 bg-slate-950/60 p-4">
+                  <div className="flex gap-4 text-slate-200">
+                    <span className="w-6 select-none text-right text-slate-400">08</span>
+                    <span>
+                      <span className="text-purple-300">void</span>{' '}
+                      <span className="text-blue-300">mergeSort</span>(int a[], int n) {'{'}
+                    </span>
+                  </div>
+                  <div className="flex gap-4 rounded border-l-2 border-rose-500 bg-rose-500/15 py-0.5 text-rose-50">
+                    <span className="w-6 select-none text-right text-rose-300">09</span>
+                    <span>
+                      &nbsp;&nbsp;std::sort(a, a + n);{' '}
+                      <span className="text-rose-200">{'// C1: cấm dùng std::sort'}</span>
+                    </span>
+                  </div>
+                  <div className="flex gap-4 text-slate-200">
+                    <span className="w-6 select-none text-right text-slate-400">10</span>
+                    <span>{'}'}</span>
                   </div>
                 </div>
-                <div className="rounded-lg border border-slate-800 bg-slate-900 p-2.5">
-                  <div className="text-slate-400">2. AST + Claude</div>
-                  <div className="mt-0.5 font-semibold text-rose-400">C1 Violation (Line 9)</div>
-                </div>
-                <div className="rounded-lg border border-slate-800 bg-slate-900 p-2.5">
-                  <div className="text-slate-400">3. TA Human Gate</div>
-                  <div className="mt-0.5 font-semibold text-amber-300">
-                    Chờ TA duyệt &amp; Publish
+
+                <div className="grid grid-cols-3 gap-2 p-3 text-[11px]">
+                  <div className="rounded-lg border border-slate-700/80 bg-slate-900 p-2.5">
+                    <div className="font-medium text-slate-200">1. Chấm Sandbox</div>
+                    <div className="mt-0.5 font-semibold text-emerald-400">
+                      Đạt 7/7 test · Cách ly mạng
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-700/80 bg-slate-900 p-2.5">
+                    <div className="font-medium text-slate-200">2. Soát AST &amp; LLM</div>
+                    <div className="mt-0.5 font-semibold text-rose-400">Vi phạm C1 (Dòng 9)</div>
+                  </div>
+                  <div className="rounded-lg border border-slate-700/80 bg-slate-900 p-2.5">
+                    <div className="font-medium text-slate-200">3. Trợ giảng duyệt</div>
+                    <div className="mt-0.5 font-semibold text-amber-300">
+                      Chờ duyệt &amp; công bố điểm
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
           </div>
-
-          <div className="flex flex-wrap gap-2 text-xs text-slate-300">
-            <span className="rounded-lg border border-slate-800 bg-slate-900/80 px-3 py-1.5">
-              9-Minimum Docker Sandbox
-            </span>
-            <span className="rounded-lg border border-slate-800 bg-slate-900/80 px-3 py-1.5">
-              Realtime SSE Verdicts
-            </span>
-            <span className="rounded-lg border border-slate-800 bg-slate-900/80 px-3 py-1.5">
-              Zero Unreviewed Deductions
-            </span>
-          </div>
-        </div>
-
-        {/* Bottom-left Runtime Status Pill */}
-        <div className="relative z-10 flex items-center">
-          <span className="mono inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            {api.mode === 'mock' ? 'Offline Demo' : 'Sandbox ON'}
-          </span>
         </div>
       </section>
 
@@ -385,17 +388,14 @@ export function LoginPage() {
 
         {/* Center Auth Form */}
         <div className="mx-auto my-auto w-full max-w-md py-6">
-          <div className="mb-5 space-y-1.5">
+          <div className="mb-6">
             <h1
               id="login-page-heading"
               tabIndex={-1}
-              className="m-0 text-2xl font-extrabold tracking-tight text-ink-primary"
+              className="m-0 text-3xl font-extrabold tracking-tight text-ink-primary"
             >
               Đăng nhập LeeTKOB
             </h1>
-            <p className="m-0 text-sm text-ink-secondary">
-              Hệ thống chấm Lab C++17 và soát ràng buộc kỹ thuật có sự xác nhận của Trợ giảng.
-            </p>
           </div>
 
           {expiredMessage && (
@@ -501,7 +501,7 @@ export function LoginPage() {
                       aria-controls="login-password"
                       aria-label={showLoginPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                       onClick={() => setShowLoginPassword((prev) => !prev)}
-                      className="shrink-0 px-2.5"
+                      className="h-auto w-11 shrink-0 self-stretch border-line-strong px-0"
                     >
                       {showLoginPassword ? (
                         <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -630,14 +630,19 @@ export function LoginPage() {
                       required
                     />
                     <Button
-                      variant="default"
+                      variant="outline"
                       size="md"
                       aria-pressed={showRegPassword}
                       aria-controls="register-password"
+                      aria-label={showRegPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                       onClick={() => setShowRegPassword((prev) => !prev)}
-                      className="shrink-0 whitespace-nowrap"
+                      className="h-auto w-11 shrink-0 self-stretch border-line-strong px-0"
                     >
-                      {showRegPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                      {showRegPassword ? (
+                        <EyeOff className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="h-4 w-4" aria-hidden="true" />
+                      )}
                     </Button>
                   </div>
                   {regPasswordError && (
@@ -661,65 +666,96 @@ export function LoginPage() {
             </div>
           )}
 
-          {/* Compact Quick Demo Accounts Panel (hidden automatically on Production unless explicitly enabled) */}
+          {/* Compact Quick Demo Accounts Trigger + Popup Dialog (hidden automatically on Production unless explicitly enabled) */}
           {showDemoAccounts && (
-            <section
-              aria-labelledby="demo-accounts-heading"
-              className="mt-6 rounded-md border border-line-subtle bg-subtle p-3.5"
-            >
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <h2
-                  id="demo-accounts-heading"
-                  className="m-0 text-xs font-bold uppercase tracking-wider text-ink-secondary"
+            <>
+              <div className="mt-5 border-t border-line-subtle pt-4">
+                <Button
+                  variant="outline"
+                  size="md"
+                  className="w-full justify-center text-ink-secondary hover:text-ink-primary"
+                  onClick={openDemoDialog}
                 >
-                  {api.mode === 'mock'
-                    ? 'Tài khoản mẫu PA#3 (Mock)'
-                    : 'Tài khoản mẫu PA#3 (Demo HTTP)'}
-                </h2>
-                <span className="mono rounded bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted">
-                  5 roles
-                </span>
+                  <Users className="h-4 w-4" aria-hidden="true" />
+                  <span>Chọn tài khoản mẫu ({demoAccounts.length})</span>
+                </Button>
               </div>
-              <ul className="m-0 grid list-none gap-1.5 p-0">
-                {demoAccounts.map((acc) => (
-                  <li
-                    key={acc.email}
-                    className="flex items-center justify-between gap-2 rounded-sm border border-line-subtle bg-surface px-2.5 py-1.5"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 truncate text-xs font-semibold text-ink-primary">
-                        <span
-                          className={cn(
-                            'h-1.5 w-1.5 shrink-0 rounded-full',
-                            roleDotColor(acc.role),
-                          )}
-                          aria-hidden="true"
-                        />
-                        <span className="truncate">{acc.displayName}</span>
-                        <span className="mono shrink-0 text-[10px] text-brand-600">
-                          [{acc.role}]
-                        </span>
-                      </div>
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={submitting}
-                      title={acc.summary}
-                      className="h-7 shrink-0 px-2.5 text-xs"
-                      onClick={() => {
-                        setAuthMode('login');
-                        setEmail(acc.email);
-                        setPassword(acc.password);
-                        void doLogin(acc.email, acc.password);
-                      }}
+
+              <dialog
+                ref={demoDialogRef}
+                className="app-dialog"
+                style={{ maxWidth: 'min(480px, 92vw)' }}
+                aria-labelledby="demo-accounts-heading"
+                {...({ closedby: 'any' } as Record<string, string>)}
+              >
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <div>
+                    <h2
+                      id="demo-accounts-heading"
+                      className="m-0 text-base font-bold text-ink-primary"
                     >
-                      Vào ngay
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            </section>
+                      Chọn tài khoản mẫu
+                    </h2>
+                    <p className="m-0 mt-0.5 text-xs text-ink-muted">
+                      Đăng nhập nhanh theo vai trò ({demoAccounts.length} tài khoản)
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label="Đóng hộp thoại tài khoản mẫu"
+                    onClick={closeDemoDialog}
+                    className="h-8 w-8 shrink-0 px-0"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                </div>
+
+                <ul className="m-0 grid list-none gap-2 p-0">
+                  {demoAccounts.map((acc) => (
+                    <li
+                      key={acc.email}
+                      className="flex items-center justify-between gap-2.5 rounded-sm border border-line-subtle bg-subtle/50 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-primary">
+                          <span
+                            className={cn(
+                              'h-1.5 w-1.5 shrink-0 rounded-full',
+                              roleDotColor(acc.role),
+                            )}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{acc.displayName}</span>
+                          <span className="mono shrink-0 text-[10px] text-brand-600">
+                            [{acc.role}]
+                          </span>
+                        </div>
+                        <div className="mono mt-0.5 truncate text-[11px] text-ink-muted">
+                          {acc.email}
+                        </div>
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={submitting}
+                        title={acc.summary}
+                        className="h-8 shrink-0 px-3 text-xs"
+                        onClick={() => {
+                          closeDemoDialog();
+                          setAuthMode('login');
+                          setEmail(acc.email);
+                          setPassword(acc.password);
+                          void doLogin(acc.email, acc.password);
+                        }}
+                      >
+                        Vào ngay
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </dialog>
+            </>
           )}
         </div>
 

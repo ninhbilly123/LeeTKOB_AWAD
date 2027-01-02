@@ -411,7 +411,8 @@ describe('Frontend <-> Backend HTTP Wiring', () => {
     });
 
     expect(window.sessionStorage.getItem('leetkob.session.v1.http')).toBeNull();
-    // Demo quick-login panel is hidden by default in HTTP mode when VITE_SHOW_DEMO_ACCOUNTS is unset
-    expect(screen.queryByRole('button', { name: /Vào ngay/i })).toBeNull();
+    // Demo quick-login trigger & popup are hidden by default in HTTP mode when VITE_SHOW_DEMO_ACCOUNTS is unset
+    expect(screen.queryByRole('button', { name: /Chọn tài khoản mẫu/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Vào ngay/i, hidden: true })).toBeNull();
   });
 });

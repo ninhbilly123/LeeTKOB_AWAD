@@ -8,6 +8,7 @@ import type {
   UpdateLabConstraintItem,
 } from '../types/lab';
 import { isApiError, type Rfc9457ProblemDetails } from '../types/problem-details';
+import { parseBanListFromConstraintText } from '../utils/constraints';
 import { formatDateTimeVi } from '../utils/utf8';
 import { ProblemBanner } from './ProblemBanner';
 import { LoadingPanel } from './StatePanels';
@@ -25,7 +26,8 @@ interface EditableConstraintRow {
   code: string;
   type: ConstraintType;
   description: string;
-  patternsText: string;
+  originalDescription: string;
+  originalPatterns: string[];
   deduction: string;
   originalDeduction: number | null;
 }
@@ -77,7 +79,8 @@ export function TaConstraintsModal({ labId, open, onClose, onSaved }: TaConstrai
           code: c.code,
           type: c.type,
           description: c.description,
-          patternsText: c.patterns.join(', '),
+          originalDescription: c.description,
+          originalPatterns: [...c.patterns],
           deduction: String(c.deduction),
           originalDeduction: c.deduction,
         })),
@@ -190,20 +193,27 @@ export function TaConstraintsModal({ labId, open, onClose, onSaved }: TaConstrai
       seenCodes.add(code);
     }
 
-    const payload: UpdateLabConstraintItem[] = rows.map((row) => ({
-      ...(row.id ? { id: row.id } : {}),
-      code: row.code.trim(),
-      type: row.type,
-      description: row.description.trim(),
-      patterns:
-        row.type === 'BAN_LIST'
-          ? row.patternsText
-              .split(',')
-              .map((p) => p.trim())
-              .filter((p) => p.length > 0)
-          : [],
-      deduction: Number(row.deduction),
-    }));
+    const payload: UpdateLabConstraintItem[] = rows.map((row) => {
+      const trimmedDesc = row.description.trim();
+      let patterns: string[] = [];
+      if (row.type === 'BAN_LIST') {
+        const parsed = parseBanListFromConstraintText(trimmedDesc);
+        patterns =
+          parsed.length > 0
+            ? parsed
+            : trimmedDesc === row.originalDescription.trim()
+              ? row.originalPatterns
+              : [];
+      }
+      return {
+        ...(row.id ? { id: row.id } : {}),
+        code: row.code.trim(),
+        type: row.type,
+        description: trimmedDesc,
+        patterns,
+        deduction: Number(row.deduction),
+      };
+    });
 
     setSaving(true);
     try {
@@ -221,7 +231,8 @@ export function TaConstraintsModal({ labId, open, onClose, onSaved }: TaConstrai
           code: c.code,
           type: c.type,
           description: c.description,
-          patternsText: c.patterns.join(', '),
+          originalDescription: c.description,
+          originalPatterns: [...c.patterns],
           deduction: String(c.deduction),
           originalDeduction: c.deduction,
         })),
@@ -342,7 +353,8 @@ export function TaConstraintsModal({ labId, open, onClose, onSaved }: TaConstrai
                           code: `C${prev.length + 1}`,
                           type: 'SEMANTIC_LLM',
                           description: '',
-                          patternsText: '',
+                          originalDescription: '',
+                          originalPatterns: [],
                           deduction: '2',
                           originalDeduction: null,
                         },
@@ -394,6 +406,7 @@ export function TaConstraintsModal({ labId, open, onClose, onSaved }: TaConstrai
                             display: 'grid',
                             gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
                             gap: '0.65rem',
+                            alignItems: 'start',
                           }}
                         >
                           <div className="field" style={{ marginBottom: '0.5rem' }}>
@@ -441,11 +454,6 @@ export function TaConstraintsModal({ labId, open, onClose, onSaved }: TaConstrai
 
                           <div className="field" style={{ marginBottom: '0.5rem' }}>
                             <label htmlFor={`edit-con-deduct-${row.key}`}>Mức trừ (0–10)</label>
-                            <span id={deductHintId} className="field-hint">
-                              {isPostOpen && row.originalDeduction !== null
-                                ? `Tối đa ≤ ${row.originalDeduction}đ`
-                                : 'Từ 0 đến 10 điểm'}
-                            </span>
                             <input
                               ref={(el) => {
                                 if (showDeductErr && !firstInvalidRef.current) {
@@ -484,6 +492,11 @@ export function TaConstraintsModal({ labId, open, onClose, onSaved }: TaConstrai
                                 }))
                               }
                             />
+                            <span id={deductHintId} className="field-hint">
+                              {isPostOpen && row.originalDeduction !== null
+                                ? `Chỉ được giữ hoặc giảm (≤ ${row.originalDeduction}đ)`
+                                : 'Từ 0 đến 10 điểm'}
+                            </span>
                             {showDeductErr && (
                               <span id={deductErrId} className="field-error">
                                 {deductErr}
@@ -527,28 +540,37 @@ export function TaConstraintsModal({ labId, open, onClose, onSaved }: TaConstrai
                           )}
                         </div>
 
-                        {row.type === 'BAN_LIST' && (
-                          <div className="field" style={{ marginBottom: '0.5rem' }}>
-                            <label htmlFor={`edit-con-pat-${row.key}`}>
-                              Biểu thức cấm (phân cách bằng dấu phẩy)
-                            </label>
-                            <input
-                              id={`edit-con-pat-${row.key}`}
-                              className="mono"
-                              disabled={!canEdit}
-                              value={row.patternsText}
-                              onChange={(e) =>
-                                setRows((prev) =>
-                                  prev.map((item) =>
-                                    item.key === row.key
-                                      ? { ...item, patternsText: e.target.value }
-                                      : item,
-                                  ),
-                                )
-                              }
-                            />
-                          </div>
-                        )}
+                        {row.type === 'BAN_LIST' &&
+                          (() => {
+                            const parsedSymbols = parseBanListFromConstraintText(row.description);
+                            return (
+                              <div className="mb-2 rounded-sm border border-line-subtle bg-subtle/60 px-3 py-2 text-xs">
+                                {parsedSymbols.length > 0 ? (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-semibold text-ink-secondary">
+                                      AST tự động chặn ({parsedSymbols.length}):
+                                    </span>
+                                    {parsedSymbols.map((sym) => (
+                                      <code
+                                        key={sym}
+                                        className="mono rounded border border-line-subtle bg-surface px-1.5 py-0.5 text-[11px] font-semibold text-ink-primary"
+                                      >
+                                        {sym}
+                                      </code>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <span className="text-ink-muted">
+                                    Chưa nhận diện ký hiệu AST — muốn checker chạy luật cứng, hãy
+                                    bắt đầu bằng <code>Do not use</code> hoặc{' '}
+                                    <code>Do not call</code> và đặt tên hàm/header bị cấm trong cặp
+                                    dấu <code>`...`</code> (ví dụ: <code>`std::sort`</code>); nếu
+                                    không, checker sẽ chuyển sang chấm bằng LLM.
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
 
                         {canEdit && (
                           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>

@@ -162,16 +162,18 @@ export function CodeEditor({
         <label htmlFor={id} className="text-sm font-semibold text-ink-primary">
           {label}
         </label>
-        <span className="text-xs text-ink-muted">
-          <kbd className="rounded border border-line-subtle bg-subtle px-1 py-0.5 font-mono text-[11px]">
-            Tab
-          </kbd>{' '}
-          thụt lề ·{' '}
-          <kbd className="rounded border border-line-subtle bg-subtle px-1 py-0.5 font-mono text-[11px]">
-            Ctrl+Enter
-          </kbd>{' '}
-          nộp nhanh
-        </span>
+        {!disabled && (
+          <span className="text-xs text-ink-muted">
+            <kbd className="rounded border border-line-subtle bg-subtle px-1 py-0.5 font-mono text-[11px]">
+              Tab
+            </kbd>{' '}
+            thụt lề ·{' '}
+            <kbd className="rounded border border-line-subtle bg-subtle px-1 py-0.5 font-mono text-[11px]">
+              Ctrl+Enter
+            </kbd>{' '}
+            nộp nhanh
+          </span>
+        )}
       </div>
 
       <div className={cn(styles.shell, invalid && styles.shellInvalid)}>
@@ -194,19 +196,21 @@ export function CodeEditor({
                   toastMessage="Đã sao chép mã nguồn C++17"
                   tone="dark"
                 />
-                <button
-                  type="button"
-                  onClick={() => {
-                    onChange('');
-                    setCursor({ line: 1, col: 1 });
-                    textareaRef.current?.focus();
-                  }}
-                  aria-label="Xóa mã nguồn trong trình soạn thảo"
-                  title="Xóa mã nguồn"
-                  className="inline-flex min-h-7 min-w-7 items-center justify-center rounded-sm border border-slate-700 bg-slate-800/80 px-2 py-1 text-xs text-slate-300 transition-colors hover:border-red-500/60 hover:bg-red-950/70 hover:text-red-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
-                >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
+                {!disabled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChange('');
+                      setCursor({ line: 1, col: 1 });
+                      textareaRef.current?.focus();
+                    }}
+                    aria-label="Xóa mã nguồn trong trình soạn thảo"
+                    title="Xóa mã nguồn"
+                    className="inline-flex min-h-7 min-w-7 items-center justify-center rounded-sm border border-slate-700 bg-slate-800/80 px-2 py-1 text-xs text-slate-300 transition-colors hover:border-red-500/60 hover:bg-red-950/70 hover:text-red-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -276,14 +280,11 @@ export function CodeEditor({
                 style={{ width: `${percentUsed}%` }}
               />
             </span>
-            <span
-              className={cn(
-                'rounded px-1.5 py-0.5 text-[11px] font-semibold',
-                isOverLimit ? 'bg-red-950/90 text-red-200' : 'bg-emerald-950/70 text-emerald-300',
-              )}
-            >
-              {isOverLimit ? 'Vượt giới hạn 64 KB' : 'Hợp lệ'}
-            </span>
+            {isOverLimit && (
+              <span className="rounded bg-red-950/90 px-1.5 py-0.5 text-[11px] font-semibold text-red-200">
+                Vượt giới hạn 64 KB
+              </span>
+            )}
           </div>
         </div>
       </div>

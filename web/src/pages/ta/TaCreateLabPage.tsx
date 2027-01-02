@@ -28,6 +28,7 @@ import {
   type TestCaseInput,
 } from '../../types/lab';
 import { isApiError, type Rfc9457ProblemDetails } from '../../types/problem-details';
+import { parseBanListFromConstraintText } from '../../utils/constraints';
 import { SafeMarkdown } from '../../utils/safe-markdown';
 import { buildSampleTestCasesZipBlob } from '../../utils/test-cases-zip';
 
@@ -90,9 +91,6 @@ const HARD_RULE_PRESETS: Array<{ label: string; template: Omit<ConstraintInput, 
     },
   },
 ];
-
-const HARD_RULE_PREFIX_RE = /^do\s+not\s+(use|call)\b/i;
-const BACKTICK_SYMBOL_RE = /`[^`]+`/;
 
 function defaultDateTimeLocal(daysFromNow: number): string {
   return formatDateTimeLocal(new Date(Date.now() + daysFromNow * 24 * 60 * 60 * 1000));
@@ -220,7 +218,7 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
             `Ràng buộc #${idx + 1} cần mô tả công khai cho sinh viên.`;
         } else if (
           c.type === 'BAN_LIST' &&
-          (!HARD_RULE_PREFIX_RE.test(trimmedDesc) || !BACKTICK_SYMBOL_RE.test(trimmedDesc))
+          parseBanListFromConstraintText(trimmedDesc).length === 0
         ) {
           errors[`con.${idx}.description`] =
             'Quy tắc cứng (BAN_LIST) cần bắt đầu bằng "Do not use" hoặc "Do not call" và đặt tên ký hiệu/hàm bị cấm trong dấu backtick (ví dụ: `std::sort`).';
@@ -440,7 +438,10 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
         cpuTimeLimitSec,
         memoryLimitMb,
         testCases: testCases.map((tc, idx) => ({ ...tc, ordinal: idx + 1 })),
-        constraints,
+        constraints: constraints.map((c) => ({
+          ...c,
+          patterns: c.type === 'BAN_LIST' ? parseBanListFromConstraintText(c.description) : [],
+        })),
       });
       navigate(`/ta/classes/${classId}`);
     } catch (err) {
@@ -1212,33 +1213,36 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
                     )}
                   </div>
 
-                  {c.type === 'BAN_LIST' && (
-                    <div className="field">
-                      <label htmlFor={`con-pat-${idx}`}>
-                        Danh sách từ khóa / header cấm (phân cách bằng dấu phẩy)
-                      </label>
-                      <input
-                        id={`con-pat-${idx}`}
-                        className="mono"
-                        value={c.patterns.join(', ')}
-                        onChange={(e) =>
-                          setConstraints((prev) =>
-                            prev.map((item, i) =>
-                              i === idx
-                                ? {
-                                    ...item,
-                                    patterns: e.target.value
-                                      .split(',')
-                                      .map((p) => p.trim())
-                                      .filter(Boolean),
-                                  }
-                                : item,
-                            ),
-                          )
-                        }
-                      />
-                    </div>
-                  )}
+                  {c.type === 'BAN_LIST' &&
+                    (() => {
+                      const parsedSymbols = parseBanListFromConstraintText(c.description);
+                      return (
+                        <div className="mb-3 rounded-sm border border-line-subtle bg-subtle/60 px-3 py-2 text-xs">
+                          {parsedSymbols.length > 0 ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-ink-secondary">
+                                AST tự động chặn ({parsedSymbols.length}):
+                              </span>
+                              {parsedSymbols.map((sym) => (
+                                <code
+                                  key={sym}
+                                  className="mono rounded border border-line-subtle bg-surface px-1.5 py-0.5 text-[11px] font-semibold text-ink-primary"
+                                >
+                                  {sym}
+                                </code>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-ink-muted">
+                              Viết câu bắt đầu bằng <code>Do not use</code> hoặc{' '}
+                              <code>Do not call</code> và đặt tên hàm/header bị cấm trong cặp dấu{' '}
+                              <code>`...`</code> (ví dụ: <code>`std::sort`</code>) để AST tự động
+                              nhận diện.
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                   <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                     <button

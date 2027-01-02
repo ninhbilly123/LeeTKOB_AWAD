@@ -17,6 +17,7 @@
 
 .sampleBox {
   display: grid;
+  grid-template-rows: auto 1fr;
   gap: 0.3rem;
 }
 

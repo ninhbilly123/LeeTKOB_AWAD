@@ -274,7 +274,7 @@ export function TaClassLabsPage({ classId }: TaClassLabsPageProps) {
               <tr>
                 <th scope="col">Bài Lab</th>
                 <th scope="col">Hạn nộp</th>
-                <th scope="col">Bài nộp / Chờ soát AC</th>
+                <th scope="col">Bài nộp / Chờ duyệt</th>
                 <th scope="col">Trạng thái công bố</th>
                 {isTa && <th scope="col">Thao tác</th>}
               </tr>
@@ -289,13 +289,17 @@ export function TaClassLabsPage({ classId }: TaClassLabsPageProps) {
                   <td data-label="Hạn nộp" className="mono whitespace-nowrap text-xs sm:text-sm">
                     {formatDateTimeVi(lab.deadline)}
                   </td>
-                  <td data-label="Bài nộp / Chờ soát AC" className="mono whitespace-nowrap">
-                    <Badge
-                      variant={lab.pendingReviewCount > 0 ? 'info' : 'neutral'}
-                      className="mono"
-                    >
-                      {lab.submissionCount} bài ({lab.pendingReviewCount} AC)
-                    </Badge>
+                  <td data-label="Bài nộp / Chờ duyệt" className="whitespace-nowrap">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="mono text-xs font-semibold text-ink-primary sm:text-sm">
+                        {lab.submissionCount} bài nộp
+                      </span>
+                      {lab.pendingReviewCount > 0 && (
+                        <Badge variant="info" className="mono">
+                          {lab.pendingReviewCount} mục chờ duyệt
+                        </Badge>
+                      )}
+                    </div>
                   </td>
                   <td data-label="Trạng thái công bố" className="whitespace-nowrap">
                     <Badge variant={lab.publishedAt ? 'pass' : 'warn'}>

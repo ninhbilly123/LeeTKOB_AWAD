@@ -75,10 +75,10 @@ const UNSURE_LABELS: Record<UnsureReason, string> = {
 
 const REVIEW_STATUS_LABELS: Record<FindingReviewStatus, string> = {
   NOT_QUEUED: 'Ngoài hàng chờ 10% (có thể đổi nếu cần)',
-  PENDING_REVIEW: 'Chờ TA quyết định (PENDING_REVIEW)',
-  APPROVED_VIOLATION: 'TA xác nhận vi phạm (APPROVED_VIOLATION)',
-  DISMISSED_PASS: 'TA bác / xác nhận đạt (DISMISSED_PASS)',
-  OVERRIDDEN: 'TA đã ghi đè quyết định (OVERRIDDEN)',
+  PENDING_REVIEW: 'Chờ TA quyết định',
+  APPROVED_VIOLATION: 'TA xác nhận vi phạm',
+  DISMISSED_PASS: 'TA bác / xác nhận đạt',
+  OVERRIDDEN: 'TA đã ghi đè quyết định',
 };
 
 function buildInitialDraft(cv: ConstraintVerdictDetail): FindingDraftState {
@@ -148,6 +148,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
   const [mobilePanel, setMobilePanel] = useState<'queue' | 'code' | 'verdicts'>('verdicts');
 
   const [drafts, setDrafts] = useState<Record<string, FindingDraftState>>({});
+  const [expandedFindingIds, setExpandedFindingIds] = useState<Record<string, boolean>>({});
   const [savingFindingId, setSavingFindingId] = useState<string | null>(null);
   const [reviewActionProblem, setReviewActionProblem] = useState<Rfc9457ProblemDetails | null>(
     null,
@@ -291,13 +292,14 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
   }, [loadAppeals]);
 
   const loadDetail = useCallback(
-    async (submissionId: string, silent = false) => {
+    async (submissionId: string, silent = false, preserveDrafts = silent) => {
       if (!session) return;
       if (!silent) {
         setLoadingDetail(true);
         setDetailProblem(null);
         setReviewActionProblem(null);
         setActiveLine(null);
+        setExpandedFindingIds({});
       }
       try {
         const res = await api.getTaSubmissionReview(session.accessToken, submissionId);
@@ -321,7 +323,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
           const nextDrafts: Record<string, FindingDraftState> = {};
           for (const cv of res.constraintVerdicts) {
             const key = cv.findingId ?? cv.constraintId;
-            nextDrafts[key] = silent && prev[key] ? prev[key] : buildInitialDraft(cv);
+            nextDrafts[key] = preserveDrafts && prev[key] ? prev[key] : buildInitialDraft(cv);
           }
           return nextDrafts;
         });
@@ -641,10 +643,11 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
       setReviewActionNotice(null);
 
       if (effectivePublishedAt && !draft.reason.trim()) {
+        setExpandedFindingIds((prev) => ({ ...prev, [key]: true }));
         setReviewActionNotice(
           `Bài Lab đã công bố: vui lòng nhập lý do cho ${cv.code} trước khi đổi quyết định.`,
         );
-        document.getElementById(`ta-reason-${key}`)?.focus();
+        window.setTimeout(() => document.getElementById(`ta-reason-${key}`)?.focus(), 0);
         return;
       }
 
@@ -657,7 +660,8 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
             : cv.evidence.map((ev) => ({ line: ev.lineStart, text: ev.snippet }));
         evidence = parsedFromDraft.length > 0 ? parsedFromDraft : fallbackFromFinding;
         if (evidence.length === 0) {
-          updateDraft(key, { decision: 'VIOLATION' });
+          setExpandedFindingIds((prev) => ({ ...prev, [key]: true }));
+          updateDraft(key, { decision: 'VIOLATION', deduction: String(cv.taConfiguredDeduction) });
           setReviewActionNotice(
             `Ràng buộc ${cv.code} chưa có dòng bằng chứng — hãy nhập số dòng bằng chứng trước khi xác nhận vi phạm.`,
           );
@@ -680,7 +684,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
           }).`,
         );
         pushToast(`Đã cập nhật nhanh ${cv.code}.`, 'success');
-        await Promise.all([loadDetail(detail.submissionId, true), loadQueue(true)]);
+        await Promise.all([loadDetail(detail.submissionId, true, false), loadQueue(true)]);
       } catch (err) {
         if (isApiError(err)) {
           if (handleAuthError(err.status)) return;
@@ -918,7 +922,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
   return (
     <div className={`container-wide ${styles.page} space-y-3.5`}>
       {/* Compact Workspace Top Bar (Draft 02) */}
-      <header className="rounded-md border border-line-subtle bg-surface px-4 py-3.5 shadow-sm">
+      <div className="rounded-md border border-line-subtle bg-surface px-4 py-3.5 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
             <Link
@@ -977,14 +981,18 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                 onClick={() => setConstraintsModalOpen(true)}
               >
                 <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-                Sửa ràng buộc
+                {effectivePublishedAt ? 'Xem ràng buộc' : 'Sửa ràng buộc'}
               </button>
             )}
 
             <button
               type="button"
-              className="btn btn-primary text-xs sm:text-sm"
-              disabled={publishing}
+              className={
+                effectivePublishedAt
+                  ? 'btn cursor-default border-status-pass-border bg-status-pass-bg text-xs text-status-pass-text sm:text-sm'
+                  : 'btn btn-primary text-xs sm:text-sm'
+              }
+              disabled={publishing || Boolean(effectivePublishedAt)}
               aria-busy={publishing}
               onClick={() => void handlePublishLab()}
             >
@@ -1001,7 +1009,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
             </button>
           </div>
         </div>
-      </header>
+      </div>
 
       {/* Streamlined Workspace Toolbar: Tabs + Queue Filters + Direct Lookup */}
       <div className="rounded-md border border-line-subtle bg-surface shadow-sm">
@@ -1081,7 +1089,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
         >
           <div className="field !mb-0 min-w-[210px] flex-1">
             <label htmlFor="ta-submission-lookup" className="!text-xs text-ink-muted">
-              Tra cứu trực tiếp theo Submission ID (demo)
+              Tra cứu trực tiếp theo Submission ID
             </label>
             <input
               id="ta-submission-lookup"
@@ -1439,14 +1447,14 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                   aria-selected={mobilePanel === 'verdicts'}
                   onClick={() => setMobilePanel('verdicts')}
                 >
-                  Verdict &amp; Bằng chứng
+                  Kết quả &amp; Bằng chứng
                 </button>
               </div>
 
               <div className={styles.workbench}>
                 {/* Left Column: Queue list (supports F2 constraint-grouped LLM review + keyboard shortcuts) */}
                 <aside
-                  className={`card ${mobilePanel !== 'queue' ? styles.hiddenMobile : ''}`}
+                  className={`card ${styles.stickyQueuePane} ${mobilePanel !== 'queue' ? styles.hiddenMobile : ''}`}
                   aria-label="Danh sách bài chờ soát"
                 >
                   <h2 style={{ marginTop: 0, fontSize: '1rem' }}>
@@ -1475,8 +1483,8 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                       aria-label="Danh sách LLM đề xuất vi phạm gom theo từng ràng buộc"
                     >
                       <div className="field-hint" style={{ margin: 0 }}>
-                        Gom theo từng ràng buộc để đối chiếu nhanh (<code>Proposal §2.5</code>) —
-                        duyệt từng bài, <strong>không có nút duyệt hàng loạt</strong> cho LLM.
+                        Gom theo từng ràng buộc để đối chiếu nhanh — duyệt từng bài,{' '}
+                        <strong>không có nút duyệt hàng loạt</strong> cho LLM.
                       </div>
                       {llmGroupedByConstraint.map((group) => (
                         <section
@@ -1610,7 +1618,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
 
                 {/* Center Column: Original C++ Code Viewer (Draft 02 Dark IDE Frame) */}
                 <section
-                  className={mobilePanel !== 'code' ? styles.hiddenMobile : ''}
+                  className={`${styles.stickyCodePane} ${mobilePanel !== 'code' ? styles.hiddenMobile : ''}`}
                   aria-label="Mã nguồn C++ gốc có số dòng"
                 >
                   {loadingDetail ? (
@@ -1667,7 +1675,7 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                 >
                   <div className="mb-3 flex items-center justify-between gap-2">
                     <h2 className="m-0 text-base font-bold text-ink-primary">
-                      Verdict theo từng ràng buộc
+                      Kết quả soát từng ràng buộc
                     </h2>
                     {detail && detail.constraintVerdicts.length > 0 && (
                       <Badge variant="neutral" className="mono">
@@ -1703,9 +1711,9 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                           aria-hidden="true"
                         />
                         <div>
-                          <strong>Nguyên tắc Syllabus Rule:</strong> Mọi kết luận vi phạm từ quy tắc
-                          cứng hay LLM đều là đề xuất cho Trợ giảng xem xét — chưa tự động trừ điểm
-                          sinh viên và không có nút duyệt hàng loạt cho cờ LLM.
+                          <strong>Lưu ý duyệt bài:</strong> Mọi kết luận vi phạm từ quy tắc cứng hay
+                          LLM đều là đề xuất cho Trợ giảng xem xét — chưa tự động trừ điểm sinh viên
+                          và không có nút duyệt hàng loạt cho cờ LLM.
                         </div>
                       </div>
 
@@ -1853,119 +1861,172 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                               </div>
                             )}
 
-                            {/* Per-finding TA review decision form (FAQ-09, FAQ-10, FAQ-12) */}
-                            {cv.findingId && (
-                              <div
-                                className={styles.decisionForm}
-                                style={{
-                                  marginTop: '0.2rem',
-                                  paddingTop: '0.6rem',
-                                  borderTop: '1px dashed var(--border-subtle)',
-                                  display: 'grid',
-                                  gap: '0.5rem',
-                                }}
-                              >
-                                <div className={styles.decisionFields}>
-                                  <div className="field !mb-0">
-                                    <label htmlFor={`ta-decision-${draftKey}`} className="!text-xs">
-                                      Quyết định của TA
-                                    </label>
-                                    <select
-                                      id={`ta-decision-${draftKey}`}
-                                      className="!py-1.5 text-sm"
-                                      value={draft.decision}
-                                      onChange={(e) =>
-                                        updateDraft(draftKey, {
-                                          decision: e.target.value as TaDecision | '',
-                                        })
+                            {/* Per-finding TA review decision form (collapsed cleanly once decided) */}
+                            {cv.findingId &&
+                              (() => {
+                                const isUnreviewed =
+                                  !cv.taDecision || cv.reviewStatus === 'PENDING_REVIEW';
+                                const isDetailOpen = expandedFindingIds[draftKey] ?? isUnreviewed;
+
+                                const decisionFormBody = (
+                                  <div
+                                    className={styles.decisionForm}
+                                    style={{
+                                      marginTop: isUnreviewed ? '0.2rem' : '0.55rem',
+                                      paddingTop: isUnreviewed ? '0.6rem' : '0',
+                                      borderTop: isUnreviewed
+                                        ? '1px dashed var(--border-subtle)'
+                                        : 'none',
+                                      display: 'grid',
+                                      gap: '0.5rem',
+                                    }}
+                                  >
+                                    <div className={styles.decisionFields}>
+                                      <div className="field !mb-0">
+                                        <label
+                                          htmlFor={`ta-decision-${draftKey}`}
+                                          className="!text-xs"
+                                        >
+                                          Quyết định của TA
+                                        </label>
+                                        <select
+                                          id={`ta-decision-${draftKey}`}
+                                          className="!py-1.5 text-sm"
+                                          value={draft.decision}
+                                          onChange={(e) => {
+                                            const nextDecision = e.target.value as TaDecision | '';
+                                            const nextPatch: Partial<FindingDraftState> = {
+                                              decision: nextDecision,
+                                            };
+                                            if (
+                                              nextDecision === 'VIOLATION' &&
+                                              Number(draft.deduction) === 0 &&
+                                              cv.taConfiguredDeduction > 0
+                                            ) {
+                                              nextPatch.deduction = String(
+                                                cv.taConfiguredDeduction,
+                                              );
+                                            }
+                                            updateDraft(draftKey, nextPatch);
+                                          }}
+                                        >
+                                          {draft.decision === '' && (
+                                            <option value="">
+                                              -- Chọn quyết định (bắt buộc) --
+                                            </option>
+                                          )}
+                                          <option value="PASS">Đạt / Bác đề xuất (0đ)</option>
+                                          <option value="VIOLATION">Xác nhận vi phạm</option>
+                                        </select>
+                                      </div>
+
+                                      <div className="field !mb-0">
+                                        <label
+                                          htmlFor={`ta-deduction-${draftKey}`}
+                                          className="!text-xs"
+                                        >
+                                          Mức trừ (0–10)
+                                        </label>
+                                        <input
+                                          id={`ta-deduction-${draftKey}`}
+                                          type="number"
+                                          min={0}
+                                          max={10}
+                                          step={0.25}
+                                          className="mono !py-1.5 text-sm"
+                                          disabled={draft.decision !== 'VIOLATION'}
+                                          value={
+                                            draft.decision === 'VIOLATION' ? draft.deduction : '0'
+                                          }
+                                          onChange={(e) =>
+                                            updateDraft(draftKey, { deduction: e.target.value })
+                                          }
+                                        />
+                                      </div>
+                                    </div>
+
+                                    {draft.decision === 'VIOLATION' && (
+                                      <div className="field !mb-0">
+                                        <label
+                                          htmlFor={`ta-evidence-${draftKey}`}
+                                          className="!text-xs"
+                                        >
+                                          Số dòng bằng chứng (bắt buộc, cách nhau dấu phẩy)
+                                        </label>
+                                        <input
+                                          id={`ta-evidence-${draftKey}`}
+                                          type="text"
+                                          className="mono !py-1.5 text-sm"
+                                          placeholder="Ví dụ: 2, 10"
+                                          value={draft.evidenceLinesText}
+                                          onChange={(e) =>
+                                            updateDraft(draftKey, {
+                                              evidenceLinesText: e.target.value,
+                                            })
+                                          }
+                                        />
+                                      </div>
+                                    )}
+
+                                    <div className="field !mb-0">
+                                      <label htmlFor={`ta-reason-${draftKey}`} className="!text-xs">
+                                        Ghi chú / Lý do TA
+                                        {effectivePublishedAt
+                                          ? ' (bắt buộc sau Publish)'
+                                          : draft.decision === 'VIOLATION' &&
+                                              Number(draft.deduction) !== cv.taConfiguredDeduction
+                                            ? ' (bắt buộc khi đổi mức trừ)'
+                                            : ''}
+                                      </label>
+                                      <input
+                                        id={`ta-reason-${draftKey}`}
+                                        type="text"
+                                        className="!py-1.5 text-sm"
+                                        placeholder="Ghi lý do ngắn gọn để lưu nhật ký và hiển thị cho SV sau Publish"
+                                        value={draft.reason}
+                                        onChange={(e) =>
+                                          updateDraft(draftKey, { reason: e.target.value })
+                                        }
+                                      />
+                                    </div>
+
+                                    <button
+                                      type="button"
+                                      className="btn btn-primary text-sm"
+                                      disabled={isSaving || draft.decision === ''}
+                                      aria-busy={isSaving}
+                                      onClick={() => void handleSaveDecision(cv)}
+                                    >
+                                      {isSaving ? 'Đang lưu...' : `Lưu quyết định ${cv.code}`}
+                                    </button>
+                                  </div>
+                                );
+
+                                if (isUnreviewed) {
+                                  return decisionFormBody;
+                                }
+
+                                return (
+                                  <div className="mt-1 border-t border-dashed border-line-subtle pt-2">
+                                    <button
+                                      type="button"
+                                      className="text-xs font-semibold text-brand-600 hover:underline"
+                                      aria-expanded={isDetailOpen}
+                                      onClick={() =>
+                                        setExpandedFindingIds((prev) => ({
+                                          ...prev,
+                                          [draftKey]: !isDetailOpen,
+                                        }))
                                       }
                                     >
-                                      {draft.decision === '' && (
-                                        <option value="">
-                                          -- Chọn quyết định (bắt buộc với Unsure) --
-                                        </option>
-                                      )}
-                                      <option value="PASS">PASS — Đạt / Bác đề xuất (0đ)</option>
-                                      <option value="VIOLATION">
-                                        VIOLATION — Xác nhận vi phạm
-                                      </option>
-                                    </select>
+                                      {isDetailOpen
+                                        ? `Thu gọn chỉnh sửa chi tiết ${cv.code}`
+                                        : `Chỉnh sửa chi tiết ${cv.code} (mức trừ / bằng chứng / lý do)`}
+                                    </button>
+                                    {isDetailOpen && decisionFormBody}
                                   </div>
-
-                                  <div className="field !mb-0">
-                                    <label
-                                      htmlFor={`ta-deduction-${draftKey}`}
-                                      className="!text-xs"
-                                    >
-                                      Mức trừ (0–10)
-                                    </label>
-                                    <input
-                                      id={`ta-deduction-${draftKey}`}
-                                      type="number"
-                                      min={0}
-                                      max={10}
-                                      step={0.25}
-                                      className="mono !py-1.5 text-sm"
-                                      disabled={draft.decision !== 'VIOLATION'}
-                                      value={draft.decision === 'VIOLATION' ? draft.deduction : '0'}
-                                      onChange={(e) =>
-                                        updateDraft(draftKey, { deduction: e.target.value })
-                                      }
-                                    />
-                                  </div>
-                                </div>
-
-                                {draft.decision === 'VIOLATION' && (
-                                  <div className="field !mb-0">
-                                    <label htmlFor={`ta-evidence-${draftKey}`} className="!text-xs">
-                                      Số dòng bằng chứng (bắt buộc, cách nhau dấu phẩy)
-                                    </label>
-                                    <input
-                                      id={`ta-evidence-${draftKey}`}
-                                      type="text"
-                                      className="mono !py-1.5 text-sm"
-                                      placeholder="Ví dụ: 2, 10"
-                                      value={draft.evidenceLinesText}
-                                      onChange={(e) =>
-                                        updateDraft(draftKey, { evidenceLinesText: e.target.value })
-                                      }
-                                    />
-                                  </div>
-                                )}
-
-                                <div className="field !mb-0">
-                                  <label htmlFor={`ta-reason-${draftKey}`} className="!text-xs">
-                                    Ghi chú / Lý do TA
-                                    {effectivePublishedAt
-                                      ? ' (bắt buộc sau Publish)'
-                                      : draft.decision === 'VIOLATION' &&
-                                          Number(draft.deduction) !== cv.taConfiguredDeduction
-                                        ? ' (bắt buộc khi đổi mức trừ)'
-                                        : ''}
-                                  </label>
-                                  <input
-                                    id={`ta-reason-${draftKey}`}
-                                    type="text"
-                                    className="!py-1.5 text-sm"
-                                    placeholder="Ghi lý do ngắn gọn để lưu nhật ký và hiển thị cho SV sau Publish"
-                                    value={draft.reason}
-                                    onChange={(e) =>
-                                      updateDraft(draftKey, { reason: e.target.value })
-                                    }
-                                  />
-                                </div>
-
-                                <button
-                                  type="button"
-                                  className="btn btn-primary text-sm"
-                                  disabled={isSaving || draft.decision === ''}
-                                  aria-busy={isSaving}
-                                  onClick={() => void handleSaveDecision(cv)}
-                                >
-                                  {isSaving ? 'Đang lưu...' : `Lưu quyết định ${cv.code}`}
-                                </button>
-                              </div>
-                            )}
+                                );
+                              })()}
                           </article>
                         );
                       })}
@@ -2014,8 +2075,9 @@ export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
                           </div>
                         ) : (
                           <div className="field-hint">
-                            Chưa đặt điểm chỉnh tay — sinh viên sẽ nhận điểm theo công thức khi công
-                            bố.
+                            {effectivePublishedAt
+                              ? 'Chưa đặt điểm chỉnh tay — sinh viên hiện đang nhận điểm theo công thức tự động.'
+                              : 'Chưa đặt điểm chỉnh tay — sinh viên sẽ nhận điểm theo công thức khi công bố.'}
                           </div>
                         )}
                       </div>
