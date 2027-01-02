@@ -1,5 +1,8 @@
-/* Component-scoped dark theme per Modern Web Guidance (component-specific-light-dark-theme) */
+/* Component-scoped dark theme & scrollbars per Modern Web Guidance */
 .viewer {
+  --scrollbar-thumb: #475569;
+  --scrollbar-track: #0b1220;
+
   color-scheme: dark;
   background: #0b1220;
   color: #e2e8f0;
@@ -10,6 +13,28 @@
   font-family: var(--font-mono);
   font-size: 0.86rem;
   line-height: 1.55;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: thin;
+}
+
+@supports not (scrollbar-color: auto) {
+  .viewer {
+    scrollbar-width: auto;
+  }
+
+  .viewer::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  .viewer::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+  }
+
+  .viewer::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
 }
 
 .table {

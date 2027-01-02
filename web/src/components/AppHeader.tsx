@@ -37,11 +37,13 @@ export function AppHeader() {
   const homePath = session ? defaultHomePathForRole(session.user.role) : '/login';
   const initials = session
     ? session.user.displayName
+        .replace(/\([^)]*\)/g, '')
+        .trim()
         .split(/\s+/)
         .filter(Boolean)
         .slice(-2)
         .map((part) => part[0]?.toUpperCase() ?? '')
-        .join('')
+        .join('') || 'LK'
     : 'LK';
 
   return (
