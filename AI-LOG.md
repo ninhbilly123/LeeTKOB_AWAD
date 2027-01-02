@@ -1567,3 +1567,23 @@ Team Members:
   - Created `docs/task/pa6-team-tasks.md` tracking remaining pre-oral tasks (`P1`–`P5`, including per-lab cost cap override for live `G4` demo, VPS redeploy matching `git log -1`, `SELF_ASSESSMENT_REPORT.pdf` export & verification before Jan 5 22:00, full cold-start demo rehearsal, and per-member oral prep).
 - **Rejected**: Fabricating unverified `Tool: none` entries, unilaterally guessing member contribution percentages before team confirmation, or claiming per-lab UI cost-cap configuration exists before implementing it in `docs/task/pa6-team-tasks.md`.
 - **Validation**: Verified every cited commit hash, PR number, GitHub Actions CI run URL, and `AI-LOG.md` / `AGENTS.md` line reference directly against `git log` and repository files, and checked `0` broken local Markdown links.
+
+
+---
+
+## 2027-01-02 — Add `react-router-dom` & `tailwindcss` to Frontend (`web/`, `feat/ui-ux-wave1-foundation-and-auth`, Phạm An Ninh)
+
+- **Tool**: Antigravity (Modern Web Guidance CSS cascade audit, `react-router-dom` v7 migration, Tailwind CSS v3 PostCSS integration, and monorepo quality-gate verification).
+- **Asked for**: Add `react-router-dom` and `tailwindcss` to `web/` (after explicit Tier 2 approval), replace the custom History API router with standard `react-router-dom` routing, integrate Tailwind CSS cleanly with existing `tokens.css` design tokens, and keep all existing tests passing without editing any test files.
+- **Kept**: Zero edits to any test file (`15` Vitest files / `52` tests untouched), all 8 application routes and role guards (`ADMIN`, `OBSERVER`, `TA`, `STUDENT`), `AppProps.initialPath` test compatibility via `<MemoryRouter>` vs `<BrowserRouter>`, and light/dark `light-dark(...)` tokens in `web/src/styles/tokens.css`.
+- **Changed**:
+  - **Dependencies (`web/package.json`, `package-lock.json`):** Installed `react-router-dom@^7.18.8` and devDependencies `tailwindcss@^3.4.19`, `postcss@^8.5.35`, `autoprefixer@^10.7.1`.
+  - **Tailwind CSS (`web/tailwind.config.cjs`, `web/postcss.config.cjs`, `web/.eslintrc.cjs`, `web/src/styles/base.css`, `web/src/components/StatePanels.tsx`):** Mapped all `tokens.css` semantic variables (`canvas`, `surface`, `ink-*`, `line-*`, `brand-*`, `status-*`, fonts, radii, shadows) into `theme.extend`; structured `base.css` with `@tailwind base/components/utilities` + `@layer base` (initially wrote `:where(h1..h4)` which live Playwright verification caught losing `(0,0,0)` vs `(0,0,1)` to Tailwind Preflight `h1..h6 { font-size: inherit }`, flattening headings to `16px`; fixed to plain `h1..h4`/`p` element selectors inside `@layer base` after `@tailwind base;` so headings render `28px`/`700` while Tailwind `@layer utilities` still override cleanly) + `@layer components`; refactored `StatePanels.tsx` inline styles onto Tailwind utility classes; added CJS configs to `.eslintrc.cjs` `ignorePatterns`.
+  - **React Router DOM (`web/src/App.tsx`, `AppHeader.tsx`, `StatePanels.tsx`, `LoginPage.tsx`, `pages/{admin,ta,student}/*.tsx`):** Migrated `<App />` to declarative `<BrowserRouter>` / `<MemoryRouter>` + `<Routes>` / `<Route>` + `<Navigate>` + `useParams()`, migrated all 10 components/pages to `Link`, `useLocation`, and `useNavigate` from `react-router-dom`, and removed obsolete `web/src/router/{router.tsx,router-core.ts}`.
+  - **Docs (`AGENTS.md`, `README.md`, `SELF_ASSESSMENT_REPORT.md`):** Synced frontend stack references to include React Router DOM 7 and Tailwind CSS 3.
+- **Rejected**:
+  - Rejected Tailwind CSS v4 native Rust binaries (`@tailwindcss/oxide` / `lightningcss`) to prevent cross-OS `package-lock.json` optional-dependency mismatches between Windows development (`win32-x64`), GitHub Actions (`linux-x64-gnu`), and Docker `node:22.14-alpine` (`linux-x64-musl`); selected pure-JS Tailwind v3.4 + PostCSS instead.
+  - Rejected modifying any test assertions or importing router internals into test specs.
+- **Validation**:
+  - `npm run lint --workspace=web`, `format:check`, `typecheck`, `test` (**`15/15` files, `52/52` tests passed** with `0` spec files modified), and `npm run build --workspace=web` (`dist/assets/index-*.css` `28.79 kB`, verified `--tw-*` & semantic utility classes compiled).
+  - Full root canonical quality gates (`npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run test`).

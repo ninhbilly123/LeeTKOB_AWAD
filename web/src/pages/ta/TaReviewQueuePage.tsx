@@ -6,8 +6,7 @@ import { ProblemBanner } from '../../components/ProblemBanner';
 import { EmptyPanel, ForbiddenPanel, LoadingPanel } from '../../components/StatePanels';
 import { TaConstraintsModal } from '../../components/TaConstraintsModal';
 import { ConstraintVerdictBadge, JudgeVerdictBadge } from '../../components/VerdictBadge';
-import { Link } from '../../router/router';
-import { useRouter } from '../../router/router-core';
+import { Link, useNavigate } from 'react-router-dom';
 import { isApiError, type Rfc9457ProblemDetails } from '../../types/problem-details';
 import type { GradeAppealItem, GradeAppealStatus } from '../../types/submission';
 import type {
@@ -114,7 +113,7 @@ function parseEvidenceLinesFromCode(linesText: string, code: string): ReviewEvid
 export function TaReviewQueuePage({ labId }: TaReviewQueuePageProps) {
   const api = useApiClient();
   const { session, logout, setExpiredMessage } = useAuth();
-  const { navigate } = useRouter();
+  const navigate = useNavigate();
 
   // FAQ-02: Default to latest counted submissions in live HTTP mode (keep 'all' in mock demo)
   const [scope, setScope] = useState<ReviewScope>(() => (api.mode === 'http' ? 'counted' : 'all'));

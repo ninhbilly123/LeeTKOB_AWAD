@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { useApiClient } from '../api/api-context';
 import { defaultHomePathForRole, useAuth } from '../auth/auth-context-core';
-import { Link } from '../router/router';
-import { useRouter } from '../router/router-core';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import styles from './AppHeader.module.css';
 
 export function AppHeader() {
   const api = useApiClient();
   const { session, logout } = useAuth();
-  const { pathname, navigate } = useRouter();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [theme, setTheme] = useState<'auto' | 'light' | 'dark'>('auto');
 

@@ -4,7 +4,7 @@ import { useAuth } from '../../auth/auth-context-core';
 import { ProblemBanner } from '../../components/ProblemBanner';
 import tableStyles from '../../components/ResponsiveTable.module.css';
 import { ForbiddenPanel, LoadingPanel } from '../../components/StatePanels';
-import { useRouter } from '../../router/router-core';
+import { useNavigate } from 'react-router-dom';
 import type {
   AdminObservabilitySnapshot,
   LabCapStatus,
@@ -92,7 +92,7 @@ function formatSpanExtraDetails(span: SubmissionTraceSpan): string | null {
 export function AdminObservabilityPage() {
   const api = useApiClient();
   const { session, logout, setExpiredMessage } = useAuth();
-  const { navigate } = useRouter();
+  const navigate = useNavigate();
 
   const isObserver = session?.user.role === 'OBSERVER';
 
