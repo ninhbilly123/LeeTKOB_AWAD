@@ -1,9 +1,26 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import {
+  Activity,
+  Bell,
+  Clock,
+  Cpu,
+  DollarSign,
+  Eye,
+  GitBranch,
+  HelpCircle,
+  Layers,
+  RefreshCw,
+  Scale,
+  Search,
+  Terminal,
+} from 'lucide-react';
 import { useApiClient } from '../../api/api-context';
 import { useAuth } from '../../auth/auth-context-core';
 import { ProblemBanner } from '../../components/ProblemBanner';
 import tableStyles from '../../components/ResponsiveTable.module.css';
 import { ForbiddenPanel, LoadingPanel } from '../../components/StatePanels';
+import { Badge } from '../../components/ui/Badge';
+import { CopyButton } from '../../components/ui/CopyButton';
 import { useNavigate } from 'react-router-dom';
 import type {
   AdminObservabilitySnapshot,
@@ -283,44 +300,68 @@ export function AdminObservabilityPage() {
       : 0;
   const traceTotalSpanMs = Math.max(1, trace?.totalDurationMs ?? 0);
 
+  const sloTotal = alerts?.slos.length ?? 0;
+  const sloBreaching = alerts ? alerts.slos.filter((s) => s.status === 'BREACHING').length : 0;
+  const sloOkCount = sloTotal - sloBreaching;
+  const traceErrorSpans = trace ? trace.spans.filter((s) => s.status === 'ERROR').length : 0;
+
   return (
     <div className="container-page">
-      <div className={styles.headerRow}>
-        <div>
-          <h1 id="main-content" tabIndex={-1} style={{ margin: 0 }}>
-            {isObserver
-              ? 'Giám sát hệ thống (Chỉ đọc — Observer)'
-              : 'Giám sát hệ thống & Chi phí LLM (Admin)'}
-          </h1>
-          <p style={{ margin: '0.25rem 0 0', color: 'var(--text-secondary)' }}>
-            Theo dõi toàn diện 7 nhóm chỉ số vận hành (hàng đợi, thời gian chấm, độ trễ LLM, chi phí
-            token, tỉ lệ TA bác, lưu lượng/lỗi HTTP, tỉ lệ <code>unsure</code>), Log Explorer, Trace
-            Waterfall và cảnh báo SLO.
-          </p>
-          {isObserver && (
-            <span className={styles.readOnlyBanner} data-testid="observer-readonly-badge">
-              Chế độ chỉ đọc (OBSERVER) · Không thể sửa lớp, bài Lab, điểm số hay kích hoạt ghi
-            </span>
-          )}
-        </div>
+      <div className={styles.headerCard}>
+        <div className={styles.headerRow}>
+          <div className="min-w-0 space-y-1">
+            <h1 id="main-content" tabIndex={-1} className="m-0 text-xl font-bold sm:text-2xl">
+              {isObserver
+                ? 'Giám sát hệ thống (Chỉ đọc — Observer)'
+                : 'Giám sát hệ thống & Chi phí LLM (Admin)'}
+            </h1>
+            <p className="m-0 text-sm text-ink-secondary">
+              Theo dõi toàn diện 7 nhóm chỉ số vận hành (hàng đợi, thời gian chấm, độ trễ LLM, chi
+              phí token, tỉ lệ TA bác, lưu lượng/lỗi HTTP, tỉ lệ <code>unsure</code>), Log Explorer,
+              Trace Waterfall và cảnh báo SLO.
+            </p>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {isObserver && (
+                <span className={styles.readOnlyBanner} data-testid="observer-readonly-badge">
+                  <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  Chế độ chỉ đọc (OBSERVER) · Không thể sửa lớp, bài Lab, điểm số hay kích hoạt ghi
+                </span>
+              )}
+              {alerts && sloTotal > 0 && (
+                <Badge variant={sloBreaching > 0 ? 'fail' : 'pass'} className="mono">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${sloBreaching > 0 ? 'bg-status-fail-border' : 'bg-status-pass-border'}`}
+                    aria-hidden="true"
+                  />
+                  {sloOkCount}/{sloTotal} SLO OK · Webhook{' '}
+                  {alerts.webhookConfigured ? 'ON' : 'LOCAL'}
+                </Badge>
+              )}
+            </div>
+          </div>
 
-        <div className={styles.controls}>
-          <label className={styles.autoRefreshToggle}>
-            <input
-              type="checkbox"
-              checked={autoRefresh}
-              onChange={(e) => setAutoRefresh(e.target.checked)}
-            />
-            <span>Tự làm mới mỗi 10 giây</span>
-          </label>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={refreshing || loading}
-            onClick={() => void fetchMetrics(true)}
-          >
-            {refreshing ? 'Đang cập nhật...' : 'Làm mới ngay'}
-          </button>
+          <div className={styles.controls}>
+            <label className={styles.autoRefreshToggle}>
+              <input
+                type="checkbox"
+                checked={autoRefresh}
+                onChange={(e) => setAutoRefresh(e.target.checked)}
+              />
+              <span>Tự làm mới mỗi 10 giây</span>
+            </label>
+            <button
+              type="button"
+              className="btn btn-primary text-sm"
+              disabled={refreshing || loading}
+              onClick={() => void fetchMetrics(true)}
+            >
+              <RefreshCw
+                className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              {refreshing ? 'Đang cập nhật...' : 'Làm mới ngay'}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -374,23 +415,36 @@ export function AdminObservabilityPage() {
               <label
                 htmlFor="llm-total-budget-progress"
                 id="budget-heading"
-                style={{ fontWeight: 700 }}
+                className="text-sm font-bold text-ink-primary"
               >
                 Ngân sách LLM ước tính toàn hệ thống (từ <code>model_call_logs</code>)
               </label>
-              <span className="mono" style={{ fontWeight: 700 }}>
-                {formatUsd(snapshot.usage.totalEstimatedCostUsd)} / $
-                {snapshot.usage.budget.maxCostUsdTotal.toFixed(2)} (
-                {snapshot.usage.budget.totalBudgetUsedPct}%)
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge
+                  variant={budgetPct >= 100 ? 'fail' : budgetPct >= 80 ? 'warn' : 'brand'}
+                  className="mono"
+                >
+                  {formatUsd(snapshot.usage.totalEstimatedCostUsd)} / $
+                  {snapshot.usage.budget.maxCostUsdTotal.toFixed(2)} (
+                  {snapshot.usage.budget.totalBudgetUsedPct}%)
+                </Badge>
+                <span className="mono text-xs text-ink-muted">Mốc cảnh báo: 80%</span>
+              </div>
             </div>
-            <progress
-              id="llm-total-budget-progress"
-              className={`${styles.budgetProgress} ${budgetBarClass}`}
-              max={100}
-              value={budgetPct}
-            />
-            <p className="field-hint" style={{ margin: '0.45rem 0 0' }}>
+            <div className={styles.budgetTrackWrap}>
+              <progress
+                id="llm-total-budget-progress"
+                className={`${styles.budgetProgress} ${budgetBarClass}`}
+                max={100}
+                value={budgetPct}
+              />
+              <span
+                className={styles.budgetThresholdTick}
+                aria-hidden="true"
+                title="Mốc cảnh báo 80% ngân sách"
+              />
+            </div>
+            <p className="field-hint mb-0 mt-2">
               Trần bảo vệ đang áp dụng: tối đa{' '}
               <strong className="mono">${snapshot.usage.budget.maxCostUsdPerLab.toFixed(2)}</strong>
               /lab &middot; <strong className="mono">
@@ -405,7 +459,10 @@ export function AdminObservabilityPage() {
 
           <section className={styles.kpiGrid} aria-label="7 chỉ số vận hành hệ thống">
             <article className={styles.kpiCard}>
-              <span className={styles.kpiLabel}>1. Độ sâu hàng đợi</span>
+              <div className={styles.kpiCardHeader}>
+                <span className={styles.kpiLabel}>1. Độ sâu hàng đợi</span>
+                <Layers className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
+              </div>
               <span className={`${styles.kpiValue} mono`}>{snapshot.queue.totalDepth}</span>
               <span className={styles.kpiSub}>
                 JUDGE: {snapshot.queue.judgePending} chờ / {snapshot.queue.judgeProcessing} đang
@@ -427,7 +484,10 @@ export function AdminObservabilityPage() {
             </article>
 
             <article className={styles.kpiCard}>
-              <span className={styles.kpiLabel}>2. Thời gian chấm (p50 / p95)</span>
+              <div className={styles.kpiCardHeader}>
+                <span className={styles.kpiLabel}>2. Thời gian chấm (p50 / p95)</span>
+                <Clock className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
+              </div>
               <span className={`${styles.kpiValue} mono`}>
                 {formatMs(snapshot.grading.endToEndP50Ms)} /{' '}
                 {formatMs(snapshot.grading.endToEndP95Ms)}
@@ -444,7 +504,10 @@ export function AdminObservabilityPage() {
             </article>
 
             <article className={styles.kpiCard}>
-              <span className={styles.kpiLabel}>3. Độ trễ mô hình LLM (p50 / p95)</span>
+              <div className={styles.kpiCardHeader}>
+                <span className={styles.kpiLabel}>3. Độ trễ mô hình LLM (p50 / p95)</span>
+                <Cpu className="h-4 w-4 shrink-0 text-status-compile-text" aria-hidden="true" />
+              </div>
               <span className={`${styles.kpiValue} mono`}>
                 {formatMs(snapshot.llm.latencyP50Ms)} / {formatMs(snapshot.llm.latencyP95Ms)}
               </span>
@@ -460,7 +523,10 @@ export function AdminObservabilityPage() {
             </article>
 
             <article className={styles.kpiCard}>
-              <span className={styles.kpiLabel}>4. Chi phí token (Ước tính)</span>
+              <div className={styles.kpiCardHeader}>
+                <span className={styles.kpiLabel}>4. Chi phí token (Ước tính)</span>
+                <DollarSign className="h-4 w-4 shrink-0 text-status-pass-text" aria-hidden="true" />
+              </div>
               <span className={`${styles.kpiValue} mono`}>
                 {formatUsd(snapshot.usage.totalEstimatedCostUsd)}
               </span>
@@ -481,7 +547,10 @@ export function AdminObservabilityPage() {
             </article>
 
             <article className={styles.kpiCard}>
-              <span className={styles.kpiLabel}>5. Tỉ lệ TA bác đề xuất LLM</span>
+              <div className={styles.kpiCardHeader}>
+                <span className={styles.kpiLabel}>5. Tỉ lệ TA bác đề xuất LLM</span>
+                <Scale className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
+              </div>
               <span className={`${styles.kpiValue} mono`}>
                 {snapshot.taReview.rejectionRatePct !== null
                   ? `${snapshot.taReview.rejectionRatePct}%`
@@ -504,7 +573,10 @@ export function AdminObservabilityPage() {
             </article>
 
             <article className={styles.kpiCard} data-testid="kpi-http-metrics">
-              <span className={styles.kpiLabel}>6. Lưu lượng HTTP &amp; Lỗi (5m)</span>
+              <div className={styles.kpiCardHeader}>
+                <span className={styles.kpiLabel}>6. Lưu lượng HTTP &amp; Lỗi (5m)</span>
+                <Activity className="h-4 w-4 shrink-0 text-status-info-text" aria-hidden="true" />
+              </div>
               <span className={`${styles.kpiValue} mono`}>
                 {http5m ? `${http5m.reqPerMin} req/m` : '—'}
               </span>
@@ -525,7 +597,10 @@ export function AdminObservabilityPage() {
             </article>
 
             <article className={styles.kpiCard} data-testid="kpi-unsure-metrics">
-              <span className={styles.kpiLabel}>7. Tỉ lệ kết quả Unsure (%)</span>
+              <div className={styles.kpiCardHeader}>
+                <span className={styles.kpiLabel}>7. Tỉ lệ kết quả Unsure (%)</span>
+                <HelpCircle className="h-4 w-4 shrink-0 text-status-warn-text" aria-hidden="true" />
+              </div>
               <span className={`${styles.kpiValue} mono`}>
                 {unsureMetrics ? `${unsureMetrics.unsureRatePct}%` : '0%'}
               </span>
@@ -676,10 +751,14 @@ export function AdminObservabilityPage() {
             >
               <div className={styles.sectionHeader}>
                 <div>
-                  <h2 id="slo-alerts-heading" style={{ margin: 0, fontSize: '1.1rem' }}>
+                  <h2
+                    id="slo-alerts-heading"
+                    className="m-0 flex items-center gap-2 text-base font-bold text-ink-primary"
+                  >
+                    <Bell className="h-4 w-4 text-brand-600" aria-hidden="true" />
                     SLO &amp; Lịch sử Cảnh báo (Alert History)
                   </h2>
-                  <p className="field-hint" style={{ margin: '0.2rem 0 0' }}>
+                  <p className="field-hint mb-0 mt-1">
                     Webhook:{' '}
                     <strong>
                       {alerts.webhookConfigured ? 'Đã cấu hình' : 'Chưa cấu hình (lưu DB & log)'}
@@ -771,10 +850,14 @@ export function AdminObservabilityPage() {
             >
               <div className={styles.sectionHeader}>
                 <div>
-                  <h2 id="log-explorer-heading" style={{ margin: 0, fontSize: '1.1rem' }}>
+                  <h2
+                    id="log-explorer-heading"
+                    className="m-0 flex items-center gap-2 text-base font-bold text-ink-primary"
+                  >
+                    <Terminal className="h-4 w-4 text-brand-600" aria-hidden="true" />
                     Tra cứu Structured Logs (Log Explorer)
                   </h2>
-                  <p className="field-hint" style={{ margin: '0.2rem 0 0' }}>
+                  <p className="field-hint mb-0 mt-1">
                     Lọc theo <code>submissionId</code> hoặc <code>traceId</code> trên đủ 3 service (
                     <code>gateway</code>, <code>judge-worker</code>, <code>checker</code>) · Chỉ
                     hiển thị metadata đã lọc secret/PII.
@@ -804,6 +887,7 @@ export function AdminObservabilityPage() {
                   />
                 </div>
                 <button type="submit" className="btn btn-primary" disabled={logsLoading}>
+                  <Search className="h-3.5 w-3.5" aria-hidden="true" />
                   {logsLoading ? 'Đang tìm...' : 'Tra cứu Log'}
                 </button>
                 <button
@@ -883,16 +967,27 @@ export function AdminObservabilityPage() {
             >
               <div className={styles.sectionHeader}>
                 <div>
-                  <h2 id="trace-waterfall-heading" style={{ margin: 0, fontSize: '1.1rem' }}>
+                  <h2
+                    id="trace-waterfall-heading"
+                    className="m-0 flex items-center gap-2 text-base font-bold text-ink-primary"
+                  >
+                    <GitBranch className="h-4 w-4 text-brand-600" aria-hidden="true" />
                     Distributed Trace Waterfall (7 chặng xuyên hàng đợi)
                   </h2>
-                  <p className="field-hint" style={{ margin: '0.2rem 0 0' }}>
+                  <p className="field-hint mb-0 mt-1">
                     Theo dõi thời gian từng bước từ <code>http.submit</code> &rarr;{' '}
                     <code>queue.wait_judge</code> &rarr; <code>judge.sandbox</code> &rarr;{' '}
                     <code>queue.wait_check</code> &rarr; <code>checker.hard_rules</code> &rarr;{' '}
                     <code>checker.llm_call</code> &rarr; <code>store.verdict</code>.
                   </p>
                 </div>
+                {trace && trace.spans.length > 0 && (
+                  <Badge variant={traceErrorSpans > 0 ? 'fail' : 'pass'} className="mono">
+                    {traceErrorSpans > 0
+                      ? `${traceErrorSpans} SPAN ERROR`
+                      : `${trace.spans.length}/7 SPANS OK`}
+                  </Badge>
+                )}
               </div>
 
               <form className={styles.filterForm} onSubmit={handleTraceSubmit}>
@@ -923,18 +1018,35 @@ export function AdminObservabilityPage() {
                 ) : (
                   <>
                     <div className={styles.waterfallSummary}>
-                      <span>
-                        Submission: <strong className="mono">{trace.submissionId}</strong>
+                      <span className="inline-flex items-center gap-1.5">
+                        Submission:{' '}
+                        <strong className="mono text-ink-primary">{trace.submissionId}</strong>
+                        <CopyButton
+                          value={trace.submissionId}
+                          ariaLabel={`Sao chép submissionId ${trace.submissionId}`}
+                          toastMessage={`Đã sao chép ${trace.submissionId}`}
+                        />
                       </span>
-                      <span>
-                        Trace ID: <strong className="mono">{trace.traceId ?? '—'}</strong>
+                      <span className="inline-flex items-center gap-1.5">
+                        Trace ID:{' '}
+                        <strong className="mono text-ink-primary">{trace.traceId ?? '—'}</strong>
+                        {trace.traceId && (
+                          <CopyButton
+                            value={trace.traceId}
+                            ariaLabel={`Sao chép traceId ${trace.traceId}`}
+                            toastMessage={`Đã sao chép ${trace.traceId}`}
+                          />
+                        )}
                       </span>
                       <span>
                         Tổng thời lượng:{' '}
-                        <strong className="mono">{formatMs(trace.totalDurationMs)}</strong>
+                        <strong className="mono text-ink-primary">
+                          {formatMs(trace.totalDurationMs)}
+                        </strong>
                       </span>
                       <span>
-                        Số chặng: <strong className="mono">{trace.spans.length}</strong>
+                        Số chặng:{' '}
+                        <strong className="mono text-ink-primary">{trace.spans.length}</strong>
                       </span>
                     </div>
 

@@ -1,8 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Clock,
+  Download,
+  FileArchive,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { useApiClient } from '../../api/api-context';
 import { useAuth } from '../../auth/auth-context-core';
 import { ProblemBanner } from '../../components/ProblemBanner';
 import { ForbiddenPanel, LoadingPanel } from '../../components/StatePanels';
+import { Badge } from '../../components/ui/Badge';
+import { cn } from '../../lib/cn';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   DEFAULT_CPU_LIMIT_SEC,
@@ -28,6 +41,24 @@ const STEP_LABELS = [
   '3. Ràng buộc & Mức trừ',
   '4. Giới hạn & Xác nhận',
 ];
+
+const STEP_SUBTITLES = [
+  'Đề Markdown & Hạn nộp',
+  'File .zip / nhập tay',
+  'AST + LLM',
+  'CPU / RAM / 64 KB',
+];
+
+const DEADLINE_PRESETS: Array<{ label: string; offsetMinutes: number; isDemo?: boolean }> = [
+  { label: '+2 phút (Demo)', offsetMinutes: 2, isDemo: true },
+  { label: '+1 giờ', offsetMinutes: 60 },
+  { label: '+7 ngày', offsetMinutes: 7 * 24 * 60 },
+];
+
+function formatDateTimeLocal(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
 const HARD_RULE_PRESETS: Array<{ label: string; template: Omit<ConstraintInput, 'code'> }> = [
   {
@@ -64,9 +95,7 @@ const HARD_RULE_PREFIX_RE = /^do\s+not\s+(use|call)\b/i;
 const BACKTICK_SYMBOL_RE = /`[^`]+`/;
 
 function defaultDateTimeLocal(daysFromNow: number): string {
-  const date = new Date(Date.now() + daysFromNow * 24 * 60 * 60 * 1000);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return formatDateTimeLocal(new Date(Date.now() + daysFromNow * 24 * 60 * 60 * 1000));
 }
 
 function formatBytesLabel(bytes: number): string {
@@ -226,6 +255,13 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
     setStepAttempted((prev) => ({ ...prev, [step]: true }));
     if (Object.keys(currentErrors).length > 0) return;
     setStep((prev) => Math.min(STEP_LABELS.length - 1, prev + 1));
+  };
+
+  const applyDeadlinePreset = (offsetMinutes: number) => {
+    const parsedOpen = Date.parse(openedAt);
+    const baseMs = Number.isFinite(parsedOpen) ? Math.max(Date.now(), parsedOpen) : Date.now();
+    setDeadline(formatDateTimeLocal(new Date(baseMs + offsetMinutes * 60 * 1000)));
+    setTouchedFields((prev) => ({ ...prev, deadline: true }));
   };
 
   const handleDownloadSampleZip = () => {
@@ -429,38 +465,91 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
   }
 
   return (
-    <div className="container-page">
-      <div style={{ marginBottom: '0.75rem' }}>
-        <Link to={`/ta/classes/${classId}`}>&larr; Quay lại danh sách bài Lab</Link>
-      </div>
-      <h1 id="main-content" tabIndex={-1} style={{ marginTop: 0 }}>
-        Tạo bài Lab mới
-      </h1>
-
-      <div className="tablist" role="tablist" aria-label="Các bước tạo bài Lab">
-        {STEP_LABELS.map((label, idx) => (
-          <button
-            key={label}
-            type="button"
-            role="tab"
-            className="tab-btn"
-            aria-selected={step === idx}
-            onClick={() => setStep(idx)}
+    <div className="container-page space-y-4 pb-6">
+      <div className="rounded-md border border-line-subtle bg-surface px-4 py-3.5 shadow-sm">
+        <div className="space-y-1">
+          <Link
+            to={`/ta/classes/${classId}`}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-muted hover:text-brand-600"
           >
-            {label}
-          </button>
-        ))}
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            Quay lại danh sách bài Lab
+          </Link>
+          <h1 id="main-content" tabIndex={-1} className="m-0 text-xl font-bold sm:text-2xl">
+            Tạo bài Lab mới
+          </h1>
+          <p className="m-0 text-sm text-ink-secondary">
+            Thiết lập đề bài Markdown, bộ test chấm tự động, ràng buộc AST/LLM và giới hạn sandbox
+            trong 4 bước.
+          </p>
+        </div>
+      </div>
+
+      {/* Numbered 4-Step Stepper (Draft 05) preserving role="tablist" / role="tab" */}
+      <div
+        className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4"
+        role="tablist"
+        aria-label="Các bước tạo bài Lab"
+      >
+        {STEP_LABELS.map((label, idx) => {
+          const isCurrent = step === idx;
+          const isCompleted = idx < step;
+          return (
+            <button
+              key={label}
+              type="button"
+              role="tab"
+              aria-selected={isCurrent}
+              onClick={() => setStep(idx)}
+              className={cn(
+                'flex items-center gap-3 rounded-md border px-3.5 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600',
+                isCurrent
+                  ? 'border-brand-600 bg-brand-soft/60 shadow-sm'
+                  : isCompleted
+                    ? 'border-status-pass-border/40 bg-surface hover:bg-subtle'
+                    : 'border-line-subtle bg-surface hover:bg-subtle',
+              )}
+            >
+              <span
+                className={cn(
+                  'mono flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold',
+                  isCurrent
+                    ? 'bg-brand-600 text-brand-on'
+                    : isCompleted
+                      ? 'bg-status-pass-bg text-status-pass-text ring-1 ring-status-pass-border/50'
+                      : 'bg-subtle text-ink-muted ring-1 ring-line-subtle',
+                )}
+                aria-hidden="true"
+              >
+                {isCompleted ? <Check className="h-3.5 w-3.5" /> : idx + 1}
+              </span>
+              <span className="min-w-0">
+                <span
+                  className={cn(
+                    'block truncate text-xs font-bold sm:text-sm',
+                    isCurrent ? 'text-brand-700' : 'text-ink-primary',
+                  )}
+                >
+                  {label}
+                </span>
+                <span className="block truncate text-[11px] text-ink-muted">
+                  {isCurrent ? 'Đang nhập' : STEP_SUBTITLES[idx]}
+                </span>
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {problem && <ProblemBanner problem={problem} />}
 
-      <form onSubmit={handleSubmit} noValidate>
+      <form onSubmit={handleSubmit} noValidate className="space-y-4">
         {step === 0 && (
-          <section className="card" aria-labelledby="step-1-heading">
-            <h2 id="step-1-heading" style={{ marginTop: 0, fontSize: '1.15rem' }}>
+          <section className="card space-y-4" aria-labelledby="step-1-heading">
+            <h2 id="step-1-heading" className="m-0 text-base font-bold text-ink-primary">
               Bước 1: Thông tin chung &amp; Đề bài Markdown
             </h2>
-            <div className="field">
+            <div className="field !mb-0">
               <label htmlFor="lab-title">Tiêu đề bài Lab</label>
               <input
                 id="lab-title"
@@ -479,15 +568,12 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
               )}
             </div>
 
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-                gap: '1rem',
-              }}
-            >
-              <div className="field">
-                <label htmlFor="lab-opened">Thời điểm mở bài</label>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="field !mb-0">
+                <label htmlFor="lab-opened" className="inline-flex items-center gap-1.5">
+                  <Clock className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+                  Thời điểm mở bài
+                </label>
                 <input
                   id="lab-opened"
                   type="datetime-local"
@@ -496,8 +582,31 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
                   required
                 />
               </div>
-              <div className="field">
-                <label htmlFor="lab-deadline">Hạn nộp bài</label>
+              <div className="field !mb-0">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label htmlFor="lab-deadline">Hạn nộp bài</label>
+                  <div
+                    role="group"
+                    className="flex flex-wrap items-center gap-1"
+                    aria-label="Preset thời gian nhanh"
+                  >
+                    {DEADLINE_PRESETS.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => applyDeadlinePreset(preset.offsetMinutes)}
+                        className={cn(
+                          'rounded-full border px-2 py-0.5 text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600',
+                          preset.isDemo
+                            ? 'border-brand-600/40 bg-brand-soft text-brand-700 hover:bg-brand-600 hover:text-brand-on'
+                            : 'border-line-subtle bg-subtle text-ink-secondary hover:bg-hover hover:text-ink-primary',
+                        )}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <input
                   id="lab-deadline"
                   type="datetime-local"
@@ -516,14 +625,8 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
               </div>
             </div>
 
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-                gap: '1rem',
-              }}
-            >
-              <div className="field">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="field !mb-0">
                 <label htmlFor="lab-statement">Đề bài (Markdown)</label>
                 <textarea
                   id="lab-statement"
@@ -542,19 +645,17 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
                   </span>
                 )}
               </div>
-              <div>
-                <p style={{ fontWeight: 600, fontSize: '0.92rem', margin: '0 0 0.35rem' }}>
-                  Xem trước hiển thị (An toàn XSS)
-                </p>
-                <div
-                  style={{
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: 'var(--radius-sm)',
-                    padding: '0.75rem 1rem',
-                    minHeight: '220px',
-                    background: 'var(--bg-subtle)',
-                  }}
-                >
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="m-0 text-sm font-semibold text-ink-primary">
+                    Xem trước hiển thị (An toàn XSS)
+                  </p>
+                  <Badge variant="pass">
+                    <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                    XSS-Safe Preview
+                  </Badge>
+                </div>
+                <div className="min-h-[245px] flex-1 rounded-sm border border-line-subtle bg-subtle/60 px-4 py-3">
                   <SafeMarkdown content={statement} />
                 </div>
               </div>
@@ -563,23 +664,14 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
         )}
 
         {step === 1 && (
-          <section className="card" aria-labelledby="step-2-heading">
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '0.75rem',
-                flexWrap: 'wrap',
-                marginBottom: '0.75rem',
-              }}
-            >
-              <h2 id="step-2-heading" style={{ margin: 0, fontSize: '1.15rem' }}>
+          <section className="card space-y-3.5" aria-labelledby="step-2-heading">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 id="step-2-heading" className="m-0 text-base font-bold text-ink-primary">
                 Bước 2: Bộ Test Case ({testCases.length})
               </h2>
               <button
                 type="button"
-                className="btn"
+                className="btn text-sm"
                 onClick={() =>
                   setTestCases((prev) => [
                     ...prev,
@@ -590,40 +682,29 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
                 + Thêm Test Case
               </button>
             </div>
-            <p className="field-hint" style={{ marginTop: 0 }}>
+            <p className="field-hint m-0">
               Test đánh dấu <strong>Sample</strong> chỉ hiển thị minh họa trong đề bài. Toàn bộ
               input/output khi chạy chấm đều bị ẩn với sinh viên theo <code>FAQ-02</code>.
             </p>
 
             <div
-              style={{
-                border: '1px dashed var(--border-strong)',
-                borderRadius: 'var(--radius-sm)',
-                background: 'var(--bg-subtle)',
-                padding: '1rem',
-                marginBottom: '1rem',
-              }}
+              className="rounded-md border border-dashed border-line-strong bg-subtle/50 p-4"
               aria-labelledby="lab-zip-heading"
             >
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: '0.75rem',
-                  flexWrap: 'wrap',
-                  marginBottom: '0.65rem',
-                }}
-              >
-                <h3 id="lab-zip-heading" style={{ margin: 0, fontSize: '1rem' }}>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <h3
+                  id="lab-zip-heading"
+                  className="m-0 flex items-center gap-2 text-sm font-bold text-ink-primary"
+                >
+                  <FileArchive className="h-4 w-4 text-brand-600" aria-hidden="true" />
                   Tải bộ test bằng file <code>.zip</code> (C2)
                 </h3>
                 <button
                   type="button"
-                  className="btn"
-                  style={{ fontSize: '0.84rem', padding: '0.35rem 0.7rem' }}
+                  className="btn !px-3 !py-1.5 text-xs"
                   onClick={handleDownloadSampleZip}
                 >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
                   Tải file .zip mẫu
                 </button>
               </div>
@@ -905,10 +986,11 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
                     </label>
                     <button
                       type="button"
-                      className="btn btn-danger"
+                      className="btn btn-danger !px-2.5 !py-1 text-xs"
                       disabled={testCases.length <= 1}
                       onClick={() => setTestCases((prev) => prev.filter((_, i) => i !== idx))}
                     >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       Xóa test
                     </button>
                   </div>
@@ -1000,24 +1082,16 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
               </button>
             </div>
 
-            <div
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                gap: '0.45rem',
-                marginBottom: '0.85rem',
-                alignItems: 'center',
-              }}
-            >
-              <span className="field-hint" style={{ marginRight: '0.25rem' }}>
+            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-line-subtle bg-subtle/60 px-3 py-2.5">
+              <span className="field-hint inline-flex items-center gap-1.5 text-xs font-semibold">
+                <Sparkles className="h-3.5 w-3.5 text-brand-600" aria-hidden="true" />
                 Mẫu quy tắc cứng chuẩn Checker (C7):
               </span>
               {HARD_RULE_PRESETS.map((preset) => (
                 <button
                   key={preset.label}
                   type="button"
-                  className="btn"
-                  style={{ fontSize: '0.82rem', padding: '0.3rem 0.6rem' }}
+                  className="btn !px-2.5 !py-1 text-xs"
                   onClick={() =>
                     setConstraints((prev) => [
                       ...prev,
@@ -1275,41 +1349,45 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
           </section>
         )}
 
+        {/* Sticky Bottom Action Bar (Draft 05) — keeps distinct DOM nodes for Step 3 Next vs Step 4 Submit */}
         <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginTop: '1rem',
-            gap: '0.75rem',
-          }}
+          className="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line-subtle bg-surface/95 px-4 py-3 shadow-md backdrop-blur"
+          data-testid="wizard-sticky-bar"
         >
           <button
             type="button"
-            className="btn"
+            className="btn text-sm"
             disabled={step === 0}
             onClick={() => setStep((prev) => Math.max(0, prev - 1))}
           >
-            &larr; Bước trước
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            Bước trước
           </button>
+
+          <span className="text-xs font-medium text-ink-muted">
+            Bước <strong className="mono text-ink-primary">{step + 1}</strong> /{' '}
+            {STEP_LABELS.length} · {STEP_SUBTITLES[step]}
+          </span>
 
           {step < STEP_LABELS.length - 1 ? (
             <button
               key="btn-next-step"
               type="button"
-              className="btn btn-primary"
+              className="btn btn-primary text-sm"
               onClick={handleNext}
             >
-              Tiếp theo &rarr;
+              Tiếp theo
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </button>
           ) : (
             <button
               key="btn-submit-lab"
               type="submit"
-              className="btn btn-primary"
+              className="btn btn-primary text-sm"
               disabled={submitting}
               aria-busy={submitting}
             >
+              <Check className="h-4 w-4" aria-hidden="true" />
               {submitting ? 'Đang tạo bài Lab...' : 'Tạo bài Lab'}
             </button>
           )}
