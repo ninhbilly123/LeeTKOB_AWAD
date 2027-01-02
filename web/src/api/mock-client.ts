@@ -708,12 +708,12 @@ export class MockApiClient implements LeeTkobApiClient {
   async createLab(token: string, classId: string, input: CreateLabInput): Promise<TaLabDetail> {
     const instance = `/classes/${classId}/labs`;
     const user = this.authenticate(token, instance);
-    if (user.role !== 'TA' && user.role !== 'ADMIN') {
+    if (user.role !== 'TA') {
       throw problemError(
         403,
         'forbidden',
         'Forbidden',
-        'Chỉ Trợ giảng hoặc Admin mới được tạo bài Lab.',
+        'Chỉ Trợ giảng (TA) mới được tạo bài Lab.',
         instance,
       );
     }

@@ -313,7 +313,7 @@ export function AdminObservabilityPage() {
             <h1 id="main-content" tabIndex={-1} className="m-0 text-xl font-bold sm:text-2xl">
               {isObserver
                 ? 'Giám sát hệ thống (Chỉ đọc — Observer)'
-                : 'Giám sát hệ thống & Chi phí LLM (Admin)'}
+                : 'Giám sát hệ thống & Chi phí LLM'}
             </h1>
             <p className="m-0 text-sm text-ink-secondary">
               Theo dõi toàn diện 7 nhóm chỉ số vận hành (hàng đợi, thời gian chấm, độ trễ LLM, chi

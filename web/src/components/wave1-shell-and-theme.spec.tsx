@@ -42,7 +42,7 @@ describe('UI/UX Wave 1 — Foundation, Split-Screen Auth, Sidebar Shell & Theme 
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
   });
 
-  it('renders dedicated Admin Sidebar for ADMIN/OBSERVER and slim Topbar for TA/STUDENT', async () => {
+  it('renders unified Topbar shell consistently for ADMIN, OBSERVER, and TA routes', async () => {
     const client = new MockApiClient({ judgeStepDelayMs: 0 });
     const adminSession = await client.login({
       email: 'admin@leetkob.edu.vn',
@@ -53,9 +53,11 @@ describe('UI/UX Wave 1 — Foundation, Split-Screen Auth, Sidebar Shell & Theme 
       <App apiClient={client} initialPath="/admin/classes" initialSession={adminSession} />,
     );
     await waitFor(() => {
-      expect(screen.getByRole('navigation', { name: /Điều hướng quản trị/i })).toBeTruthy();
+      expect(screen.getByRole('banner')).toBeTruthy();
+      expect(screen.getByRole('navigation', { name: /Điều hướng chính/i })).toBeTruthy();
+      expect(screen.getByRole('link', { name: /Quản lý Lớp học/i })).toBeTruthy();
+      expect(screen.getByRole('link', { name: /Giám sát & Chi phí LLM/i })).toBeTruthy();
     });
-    expect(screen.queryByRole('banner')).toBeNull();
     adminView.unmount();
 
     const taSession = await client.login({

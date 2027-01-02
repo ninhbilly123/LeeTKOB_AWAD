@@ -241,8 +241,12 @@ describe('Proposal / FAQ / PA#2 UI Alignment (AC6)', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Tạo lớp$/i, hidden: true }));
 
     await waitFor(() => {
-      expect(screen.getByText('CSC10002-24CLC9')).toBeTruthy();
-      expect(screen.getByText('usr_ta_1, usr_ta_2')).toBeTruthy();
+      const createdRow = screen.getByText('CSC10002-24CLC9').closest('tr');
+      expect(createdRow).not.toBeNull();
+      expect(createdRow?.textContent).toContain('TA Nguyễn Minh Tuấn');
+      expect(createdRow?.textContent).toContain('usr_ta_1');
+      expect(createdRow?.textContent).toContain('TA Trần Bảo Ngọc');
+      expect(createdRow?.textContent).toContain('usr_ta_2');
     });
   });
 });

@@ -230,11 +230,11 @@ export function LoginPage() {
   };
 
   return (
-    <div className="grid min-h-screen bg-canvas lg:grid-cols-12">
-      {/* LEFT PANEL: Brand & Pipeline Showcase (7 cols on desktop, always dark showcase) */}
+    <div className="grid min-h-screen bg-canvas lg:h-screen lg:grid-cols-12 lg:overflow-hidden">
+      {/* LEFT PANEL: Brand & Pipeline Showcase (7 cols on desktop, fixed viewport height) */}
       <section
         aria-hidden="true"
-        className="relative hidden flex-col justify-between overflow-hidden bg-[#060b18] p-10 text-slate-100 lg:col-span-7 lg:flex xl:p-14"
+        className="relative hidden flex-col justify-between overflow-hidden bg-[#060b18] p-10 text-slate-100 lg:col-span-7 lg:flex lg:h-screen xl:p-14"
         style={{ colorScheme: 'dark' }}
       >
         <div className="pointer-events-none absolute -left-24 -top-24 h-96 w-96 rounded-full bg-blue-600/25 blur-3xl" />
@@ -356,8 +356,11 @@ export function LoginPage() {
         </div>
       </section>
 
-      {/* RIGHT PANEL: Focused Auth Form (5 cols on desktop, semantic Light/Dark tokens) */}
-      <div className="flex flex-col justify-between bg-surface px-6 py-6 text-ink-primary sm:px-10 lg:col-span-5 lg:px-12 xl:px-14">
+      {/* RIGHT PANEL: Focused Auth Form (5 cols on desktop, scrolls independently without shifting left panel) */}
+      <div
+        className="flex min-h-screen flex-col justify-between bg-surface px-6 py-6 text-ink-primary sm:px-10 lg:col-span-5 lg:h-screen lg:min-h-0 lg:overflow-y-auto lg:px-12 xl:px-14"
+        style={{ scrollbarGutter: 'stable' }}
+      >
         {/* Top bar: mobile logo + Theme toggle */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 lg:hidden">

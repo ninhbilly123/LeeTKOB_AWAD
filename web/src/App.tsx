@@ -13,7 +13,6 @@ import { defaultHomePathForRole, useAuth } from './auth/auth-context-core';
 import { AuthProvider } from './auth/auth-context';
 import { AppFooter } from './components/AppFooter';
 import { AppHeader } from './components/AppHeader';
-import { AppSidebar } from './components/AppSidebar';
 import { ForbiddenPanel } from './components/StatePanels';
 import { ThemeProvider } from './components/ThemeProvider';
 import { ToastProvider } from './components/ui/Toast';
@@ -124,7 +123,7 @@ function AppRoutes() {
       <Route
         path="/ta/classes/:classId/labs/new"
         element={
-          <RequireRoles allowed={['TA', 'ADMIN']}>
+          <RequireRoles allowed={['TA']}>
             <TaCreateLabRoute />
           </RequireRoles>
         }
@@ -172,26 +171,7 @@ function AppLayout() {
     );
   }
 
-  // Dedicated SaaS Sidebar shell for ADMIN & OBSERVER routes
-  const useAdminSidebar =
-    (session.user.role === 'ADMIN' || session.user.role === 'OBSERVER') &&
-    pathname.startsWith('/admin/');
-
-  if (useAdminSidebar) {
-    return (
-      <div className="flex min-h-screen flex-col bg-canvas lg:flex-row">
-        <AppSidebar />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <main id="main-content" className="app-main">
-            <AppRoutes />
-          </main>
-          <AppFooter />
-        </div>
-      </div>
-    );
-  }
-
-  // Slim modern Topbar shell for TA & STUDENT workspaces (maximizes horizontal space for code)
+  // Unified modern Topbar shell across ADMIN, OBSERVER, TA & STUDENT workspaces
   return (
     <div className="app-shell">
       <AppHeader />
