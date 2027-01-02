@@ -50,6 +50,7 @@
 
 @container (width < 600px) {
   .table,
+  .table caption,
   .table thead,
   .table tbody,
   .table tr,
