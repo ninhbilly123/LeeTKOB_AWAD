@@ -232,10 +232,10 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
     }
     if (targetStep === 3) {
       if (cpuTimeLimitSec < 1 || cpuTimeLimitSec > 5) {
-        errors.cpuTimeLimitSec = 'Thời gian CPU phải trong khoảng 1–5 giây (FAQ-05).';
+        errors.cpuTimeLimitSec = 'Thời gian CPU phải trong khoảng 1–5 giây.';
       }
       if (memoryLimitMb < 64 || memoryLimitMb > 512) {
-        errors.memoryLimitMb = 'Bộ nhớ phải trong khoảng 64–512 MB (FAQ-05).';
+        errors.memoryLimitMb = 'Bộ nhớ phải trong khoảng 64–512 MB.';
       }
     }
     return errors;
@@ -684,7 +684,7 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
             </div>
             <p className="field-hint m-0">
               Test đánh dấu <strong>Sample</strong> chỉ hiển thị minh họa trong đề bài. Toàn bộ
-              input/output khi chạy chấm đều bị ẩn với sinh viên theo <code>FAQ-02</code>.
+              input/output khi chạy chấm đều bị ẩn với sinh viên.
             </p>
 
             <div
@@ -727,8 +727,8 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
                   Ghép tự động <code>*.in</code> với <code>*.out</code> hoặc <code>*.ans</code>. Tên
                   chứa <code>sample</code>/<code>example</code> (ví dụ <code>sample1.in</code>,{' '}
                   <code>samples/01.in</code>) tự đánh dấu <strong>Sample</strong>; còn lại mặc định
-                  là <strong>Hidden</strong> (<code>FAQ-02</code>). Tối đa 2 MB nén, 384 KB giải
-                  nén, {MAX_ZIP_TEST_CASES} test; tự chặn Zip-Slip, symlink và Zip-Bomb.
+                  là <strong>Hidden</strong>. Tối đa 2 MB nén, 384 KB giải nén, {MAX_ZIP_TEST_CASES}{' '}
+                  test; tự chặn Zip-Slip, symlink và Zip-Bomb.
                 </span>
               </div>
 
@@ -1254,11 +1254,11 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
             </div>
 
             <div className="notice-box">
-              <strong>Xem trước thông báo minh bạch phía Sinh viên (FAQ-06):</strong> Bài nộp đạt AC
-              sẽ được kiểm tra ràng buộc bằng quy tắc cứng (AST) và mô hình ngôn ngữ (LLM). Mô hình
-              chỉ nhận đề bài, danh sách ràng buộc và mã nguồn đã lược bỏ toàn bộ comment, tên sinh
-              viên và MSSV; mô hình không tự quyết định điểm số — mọi khoản trừ đều do Trợ giảng
-              trực tiếp xem xét và xác nhận trước khi công bố.
+              <strong>Xem trước thông báo minh bạch phía Sinh viên:</strong> Bài nộp đạt AC sẽ được
+              kiểm tra ràng buộc bằng quy tắc cứng (AST) và mô hình ngôn ngữ (LLM). Mô hình chỉ nhận
+              đề bài, danh sách ràng buộc và mã nguồn đã lược bỏ toàn bộ comment, tên sinh viên và
+              MSSV; mô hình không tự quyết định điểm số — mọi khoản trừ đều do Trợ giảng trực tiếp
+              xem xét và xác nhận trước khi công bố.
             </div>
           </section>
         )}
@@ -1266,7 +1266,7 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
         {step === 3 && (
           <section className="card" aria-labelledby="step-4-heading">
             <h2 id="step-4-heading" style={{ marginTop: 0, fontSize: '1.15rem' }}>
-              Bước 4: Giới hạn chạy sandbox (FAQ-05) &amp; Xác nhận tạo
+              Bước 4: Giới hạn chạy sandbox &amp; Xác nhận tạo
             </h2>
             <div
               style={{
@@ -1311,7 +1311,7 @@ export function TaCreateLabPage({ classId }: TaCreateLabPageProps) {
               </div>
 
               <div className="field">
-                <label htmlFor="lab-size">Giới hạn dung lượng mã nguồn (Cố định — FAQ-05)</label>
+                <label htmlFor="lab-size">Giới hạn dung lượng mã nguồn (Cố định)</label>
                 <input id="lab-size" className="mono" value="64 KB (C++17 g++ -O2)" readOnly />
               </div>
             </div>

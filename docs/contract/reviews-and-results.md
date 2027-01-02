@@ -4,7 +4,7 @@
   - `GET /labs/{labId}/submissions` (`GET /v1/labs/{labId}/submissions`) — Keyset cursor-paginated list of submissions in a lab (role-scoped summary).
   - `GET /labs/{labId}/submissions/{submissionId}` (`GET /v1/labs/{labId}/submissions/{submissionId}`) — Student-safe submission result (Syllabus Rule sanitized).
   - `GET /labs/{labId}/submissions/{submissionId}/source` (`GET /v1/labs/{labId}/submissions/{submissionId}/source`) — Lazy-loaded C++17 source code for a student's own submission (or owning-class TA/Admin).
-  - `GET /submissions/{submissionId}` (`GET /v1/submissions/{submissionId}`) — Direct role-dispatched submission lookup (`STUDENT` → sanitized result; `TA`/`ADMIN` → full review view).
+  - `GET /submissions/{submissionId}` (`GET /v1/submissions/{submissionId}`) — Direct role-dispatched submission lookup (`STUDENT` → sanitized result; owning-class `TA` → full review view; `ADMIN` → `403`).
   - `GET /submissions/{submissionId}/source` (`GET /v1/submissions/{submissionId}/source`) — Direct alias for lazy-loaded submission source code (same ownership & privacy guards).
   - `GET /labs/{labId}/submissions/{submissionId}/events` & `GET /submissions/{submissionId}/events` (+ `/v1`) — Server-Sent Events (`text/event-stream`) realtime submission status & per-test verdict stream (`D4`, Syllabus Rule sanitized).
   - `GET /labs/{labId}/review-queue` (`GET /v1/labs/{labId}/review-queue`) — Keyset cursor-paginated TA constraint review queue (`scope=counted` default | `scope=all`).
@@ -14,8 +14,8 @@
   - `POST /labs/{labId}/review-queue/bulk-approve-hard-rule` (`POST /v1/labs/{labId}/review-queue/bulk-approve-hard-rule`) — TA bulk approval strictly limited to `HARD_RULE` violations (`Proposal §2.5`, never `LLM` or `unsure`).
   - `POST /labs/{labId}/publish` (`POST /v1/labs/{labId}/publish`) — Atomic, state-idempotent lab grade publishing gated by deadline, judge/checker completion, and zero pending reviews.
   - `POST /labs/{labId}/submissions/{submissionId}/findings/{findingId}/appeals` (`POST /v1/...`) — Student submits one appeal per confirmed deduction within 7 days of Publish (`FAQ-13`, `FAQ-14`).
-  - `GET /labs/{labId}/appeals` (`GET /v1/labs/{labId}/appeals`) — TA/Admin lists grade appeals for a lab (filterable by status).
-  - `PATCH /labs/{labId}/appeals/{appealId}` (`PATCH /v1/labs/{labId}/appeals/{appealId}`) — TA/Admin accepts or rejects a pending appeal with mandatory reason (`FAQ-13`, `FAQ-14`), atomically removing the deduction when accepted.
+  - `GET /labs/{labId}/appeals` (`GET /v1/labs/{labId}/appeals`) — Owning-class TA lists grade appeals for a lab (filterable by status).
+  - `PATCH /labs/{labId}/appeals/{appealId}` (`PATCH /v1/labs/{labId}/appeals/{appealId}`) — Owning-class TA accepts or rejects a pending appeal with mandatory reason (`FAQ-13`, `FAQ-14`), atomically removing the deduction when accepted.
 - **Referenced FAQs & Contracts:** [FAQ-01](../proposal/FAQ.md#faq-01), [FAQ-02](../proposal/FAQ.md#faq-02), [FAQ-03](../proposal/FAQ.md#faq-03), [FAQ-04](../proposal/FAQ.md#faq-04), [FAQ-08](../proposal/FAQ.md#faq-08), [FAQ-09](../proposal/FAQ.md#faq-09), [FAQ-10](../proposal/FAQ.md#faq-10), [FAQ-11](../proposal/FAQ.md#faq-11), [FAQ-12](../proposal/FAQ.md#faq-12), [FAQ-13](../proposal/FAQ.md#faq-13), [FAQ-14](../proposal/FAQ.md#faq-14), [checker-output.md](checker-output.md), [post-submissions.md](post-submissions.md), PA#3 Syllabus Rule.
 
 ---
@@ -43,18 +43,18 @@ All endpoints in this contract require a signed `HS256` Bearer JWT (`Authorizati
 | `GET /labs/{labId}/submissions` | Own submissions only (`200`) | `403 Forbidden` | All lab submissions (`200`) | `403 Forbidden` | All (`200`) |
 | `GET /labs/{labId}/submissions/{submissionId}` | Own submission (`200`); other student's → `403` | `403 Forbidden` | `200` (sanitized view) | `403 Forbidden` | `200` |
 | `GET /labs/{labId}/submissions/{submissionId}/source` | Own submission (`200`); other student's → `403` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
-| `GET /submissions/{submissionId}` | Own submission sanitized (`200`); other → `403` | `403 Forbidden` | Full TA review (`200`) | `403 Forbidden` | Full TA review (`200`) |
+| `GET /submissions/{submissionId}` | Own submission sanitized (`200`); other → `403` | `403 Forbidden` | Full TA review (`200`) | `403 Forbidden` | `403 Forbidden` |
 | `GET /submissions/{submissionId}/source` | Own submission (`200`); other student's → `403` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
 | `GET /labs/{labId}/submissions/{submissionId}/events` & `GET /submissions/{submissionId}/events` | Own submission (`200` SSE); other student's → `403` | `403 Forbidden` | `200 OK` (SSE) | `403 Forbidden` | `200 OK` (SSE) |
-| `GET /labs/{labId}/review-queue` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
-| `GET /labs/{labId}/submissions/{submissionId}/review` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
-| `PATCH /labs/{labId}/submissions/{submissionId}/findings/{findingId}` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
-| `PATCH /labs/{labId}/submissions/{submissionId}/manual-score` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
-| `POST /labs/{labId}/review-queue/bulk-approve-hard-rule` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
-| `POST /labs/{labId}/publish` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
+| `GET /labs/{labId}/review-queue` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `403 Forbidden` |
+| `GET /labs/{labId}/submissions/{submissionId}/review` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `403 Forbidden` |
+| `PATCH /labs/{labId}/submissions/{submissionId}/findings/{findingId}` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `403 Forbidden` |
+| `PATCH /labs/{labId}/submissions/{submissionId}/manual-score` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `403 Forbidden` |
+| `POST /labs/{labId}/review-queue/bulk-approve-hard-rule` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `403 Forbidden` |
+| `POST /labs/{labId}/publish` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `403 Forbidden` |
 | `POST /labs/{labId}/submissions/{submissionId}/findings/{findingId}/appeals` | Own counted AC deduction within 7d (`201`); other student's → `403` | `403 Forbidden` | `403 Forbidden` | `403 Forbidden` | `403 Forbidden` |
-| `GET /labs/{labId}/appeals` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
-| `PATCH /labs/{labId}/appeals/{appealId}` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `200 OK` |
+| `GET /labs/{labId}/appeals` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `403 Forbidden` |
+| `PATCH /labs/{labId}/appeals/{appealId}` | `403 Forbidden` | `403 Forbidden` | `200 OK` | `403 Forbidden` | `403 Forbidden` |
 
 ### 1.3 Privacy, Grading Visibility & Keyset Pagination Conventions
 1. **Student Before Publish (`isPublished === false`, `FAQ-02`, `FAQ-08`):**
@@ -90,7 +90,7 @@ Every error response returns `Content-Type: application/problem+json` with requi
 |:---:|---|---|---|---|
 | `400` | `https://leetkob.edu.vn/errors/bad-request` | `Bad Request` | Malformed JSON; invalid `scope` query param; malformed/out-of-scope `cursor` or `limit` outside `1..100`; invalid `decision` / `deduction` / `evidence` / `score` / `reason`; `decision === 'VIOLATION'` without $\ge 1$ evidence line (`FAQ-09`); custom `deduction` differing from the constraint's `configuredDeduction` without a non-empty `reason` (`FAQ-11`); modifying a finding after Publish without a non-empty `reason` (`FAQ-12`); setting or clearing a manual score with invalid `score` (not `null` and not in `[0, 10]`) or missing/empty `reason` (`FAQ-04`, `FAQ-12`). | `errors[]` on `PATCH` body validation errors |
 | `401` | `https://leetkob.edu.vn/errors/unauthorized` | `Unauthorized` | Missing, malformed, invalid-signature, or expired Bearer JWT. | — |
-| `403` | `https://leetkob.edu.vn/errors/forbidden` | `Forbidden` | Student accessing another student's submission (IDOR) or TA review/publish endpoints; TA accessing a lab outside assigned `class_staff`; unenrolled student accessing class lab. | — |
+| `403` | `https://leetkob.edu.vn/errors/forbidden` | `Forbidden` | Student accessing another student's submission (IDOR); `STUDENT` or `ADMIN` accessing TA-only review/grading/publish/appeal endpoints (`Proposal §1.1`, `FAQ-01`); TA accessing a lab outside assigned `class_staff`; unenrolled student accessing class lab. | — |
 | `404` | `https://leetkob.edu.vn/errors/not-found` | `Not Found` | Unknown `labId`, `submissionId` (or not belonging to `labId`), `findingId`, or unknown route. | — |
 | `409` | `https://leetkob.edu.vn/errors/conflict` | `Conflict` | `POST /labs/{labId}/publish` refused because: (a) `now < deadline` (`FAQ-12`), (b) any counted submission is not yet `COMPLETED` (`FAQ-03`), (c) any counted `AC` submission has `checkerStatus !== 'COMPLETED'`, or (d) any counted finding still has `reviewStatus === 'PENDING_REVIEW'` (`FAQ-12`). | — |
 | `413` | `https://leetkob.edu.vn/errors/payload-too-large` | `Payload Too Large` | Raw JSON HTTP body exceeds 512 KiB transport limit. | — |
@@ -385,7 +385,7 @@ For `STUDENT`, contains only caller's own submissions; for `TA`/`ADMIN`, contain
 - **Auth:** Any authenticated user with access to the submission's owning lab.
 - **Behavior:** Direct lookup alias used by the Web UI (`web/src/api/http-client.ts`):
   - If caller role is `STUDENT` → delegates to `GET /labs/{labId}/submissions/{submissionId}` (`StudentSubmissionResultView`, enforcing IDOR `403` and Syllabus Rule redaction).
-  - If caller role is `TA` or `ADMIN` → delegates to `GET /labs/{labId}/submissions/{submissionId}/review` (`TaSubmissionReviewResponse`, enforcing cross-class TA `403`).
+  - If caller role is `TA` → delegates to `GET /labs/{labId}/submissions/{submissionId}/review` (`TaSubmissionReviewResponse`, enforcing cross-class TA `403`; `ADMIN` receives `403`).
 
 ### 4.3b `GET /labs/{labId}/submissions/{submissionId}/source` & `GET /submissions/{submissionId}/source`
 - **Auth:** `STUDENT` (own submission in enrolled class; other student's or unenrolled class → `403`), `TA` (owning class; other class → `403`), `ADMIN`.
@@ -407,7 +407,7 @@ For `STUDENT`, contains only caller's own submissions; for `TA`/`ADMIN`, contain
   - Heartbeat comment `: keep-alive\n\n` every `15s` while open. Listeners and timers are removed immediately on client disconnect (`close`) or server shutdown (`SIGTERM`).
 
 ### 4.4 `GET /labs/{labId}/review-queue`
-- **Auth:** `TA` (owning class) or `ADMIN` (`STUDENT` and other-class `TA` → `403`).
+- **Auth:** `TA` (owning class) only (`STUDENT`, `ADMIN`, and other-class `TA` → `403`).
 - **Query Params:**
   - `scope`: `"counted"` (default) | `"all"`. Any other value → `400 Bad Request`.
   - `cursor`: optional opaque Base64URL keyset cursor bound to `(labId, scope)`.
@@ -431,7 +431,7 @@ For `STUDENT`, contains only caller's own submissions; for `TA`/`ADMIN`, contain
 - When `scope=all`: includes all `AC` submissions in the lab and all of their findings.
 
 ### 4.5 `GET /labs/{labId}/submissions/{submissionId}/review`
-- **Auth:** `TA` (owning class) or `ADMIN` (`STUDENT` and other-class `TA` → `403`).
+- **Auth:** `TA` (owning class) only (`STUDENT`, `ADMIN`, and other-class `TA` → `403`).
 - **Response (`200 OK`):** `TaSubmissionReviewResponse`:
 ```json
 {
@@ -460,7 +460,7 @@ For `STUDENT`, contains only caller's own submissions; for `TA`/`ADMIN`, contain
 ```
 
 ### 4.6 `PATCH /labs/{labId}/submissions/{submissionId}/findings/{findingId}`
-- **Auth:** `TA` (owning class) or `ADMIN` (`STUDENT` and other-class `TA` → `403`).
+- **Auth:** `TA` (owning class) only (`STUDENT`, `ADMIN`, and other-class `TA` → `403`).
 - **Headers:** `Content-Type: application/json` (required, else `415`), `Authorization: Bearer <jwt>`.
 - **Request Body:**
 ```json
@@ -478,12 +478,12 @@ For `STUDENT`, contains only caller's own submissions; for `TA`/`ADMIN`, contain
      - `deduction` (optional): finite number in `[0, 10]`. Defaults to the lab constraint's `configuredDeduction` when `decision === "VIOLATION"`, forced to `0` when `decision === "PASS"`. When `decision === "VIOLATION"` and `deduction` differs from `configuredDeduction`, a non-empty `reason` is required (`FAQ-11`, `FAQ-12`).
      - `evidence`: array of `{ line: int >= 1, text: non-empty string }`; required non-empty (`length >= 1`) when `decision === "VIOLATION"` (`FAQ-09`).
      - `reason`: optional string or `null` before Publish when using `configuredDeduction`; **required non-empty string** whenever overriding `configuredDeduction` (`FAQ-11`) or modifying a finding after Publish (`lab.isPublished === true`, else `400`, `FAQ-12`).
-  3. Authorization (`TA` owning class or `ADMIN` → `403`) → existence of `labId` / `submissionId` / `findingId` (`404`).
+  3. Authorization (`TA` owning class only → `403`) → existence of `labId` / `submissionId` / `findingId` (`404`).
 - **Persistence & Audit:** Atomically updates `constraint_findings` (`reviewStatus` → `"APPROVED_VIOLATION"` or `"DISMISSED_PASS"`) and inserts a `TA_REVIEW_FINDING` row into `audit_logs` capturing `actor_id`, timestamp, `before_state`, `after_state` (including `reviewedBy`, `reviewedAt`, `checkerModel`, and `promptVersion`), and `reason` (`FAQ-10`, `FAQ-12`). On any `4xx`/`5xx` refusal, zero rows change.
 - **Response (`200 OK`):** Updated `ConstraintFindingRecord` (Section 3.4).
 
 ### 4.6b `POST /labs/{labId}/review-queue/bulk-approve-hard-rule`
-- **Auth:** `TA` (owning class) or `ADMIN` (`STUDENT` and other-class `TA` → `403`).
+- **Auth:** `TA` (owning class) only (`STUDENT`, `ADMIN`, and other-class `TA` → `403`).
 - **Headers:** `Authorization: Bearer <jwt>`, optional `Content-Type: application/json`.
 - **Request Body (optional):** `{ "constraintCode"?: "C1", "reason"?: "Confirmed AST ban-list violations." }`
 - **Guardrail (`Proposal §2.5`, `F2`, Syllabus Rule):** Atomically approves **ONLY** `PENDING_REVIEW` findings on counted `AC` submissions where `source === "HARD_RULE" && verdict === "violation"` and non-empty AST `evidence` exists (optionally narrowed to `constraintCode`). Uses each constraint's `configuredDeduction` (`FAQ-11`), copies AST `evidence` into `taEvidence`, and inserts one `TA_REVIEW_FINDING` row into `audit_logs` per approved finding. **NEVER approves or modifies `LLM` or `unsure` findings.**
@@ -497,7 +497,7 @@ For `STUDENT`, contains only caller's own submissions; for `TA`/`ADMIN`, contain
 ```
 
 ### 4.6c `PATCH /labs/{labId}/submissions/{submissionId}/manual-score`
-- **Auth:** `TA` (owning class) or `ADMIN` (`STUDENT` and other-class `TA` → `403`).
+- **Auth:** `TA` (owning class) only (`STUDENT`, `ADMIN`, and other-class `TA` → `403`).
 - **Headers:** `Content-Type: application/json` (required, else `415`), `Authorization: Bearer <jwt>`.
 - **Request Body:**
 ```json
@@ -516,7 +516,7 @@ For `STUDENT`, contains only caller's own submissions; for `TA`/`ADMIN`, contain
 - **Response (`200 OK`):** `ManualScoreResponse` (Section 3.7).
 
 ### 4.7 `POST /labs/{labId}/publish`
-- **Auth:** `TA` (owning class) or `ADMIN` (`STUDENT` and other-class `TA` → `403`).
+- **Auth:** `TA` (owning class) only (`STUDENT`, `ADMIN`, and other-class `TA` → `403`).
 - **Transactional Gate & State Idempotency (`FAQ-03`, `FAQ-10`, `FAQ-12`):**
   1. Lock the lab row (`SELECT ... FOR UPDATE`). If already published (`publishedAt !== null`), commit and return `200 OK` with the original `publishedAt` (safe idempotent retry without needing a client key).
   2. If `now < deadline` → `409 Conflict` (`ROLLBACK`, no mutation).
@@ -539,7 +539,7 @@ For `STUDENT`, contains only caller's own submissions; for `TA`/`ADMIN`, contain
 - **Response (`201 Created`):** `GradeAppealView` (Section 3.6).
 
 ### 4.9 `GET /labs/{labId}/appeals`
-- **Auth:** `TA` (owning class) or `ADMIN` (`STUDENT` and other-class `TA` → `403`).
+- **Auth:** `TA` (owning class) only (`STUDENT`, `ADMIN`, and other-class `TA` → `403`).
 - **Query Params:** `status` (optional `"ALL"` | `"PENDING"` | `"ACCEPTED"` | `"REJECTED"`, default `"ALL"`; invalid → `400`).
 - **Response (`200 OK`):**
 ```json
@@ -555,7 +555,7 @@ For `STUDENT`, contains only caller's own submissions; for `TA`/`ADMIN`, contain
 Ordered with `PENDING` appeals first, then `createdAt DESC`.
 
 ### 4.10 `PATCH /labs/{labId}/appeals/{appealId}`
-- **Auth:** `TA` (owning class) or `ADMIN` (`STUDENT` and other-class `TA` → `403`).
+- **Auth:** `TA` (owning class) only (`STUDENT`, `ADMIN`, and other-class `TA` → `403`).
 - **Headers:** `Content-Type: application/json` (`415` otherwise), `Authorization: Bearer <jwt>`.
 - **Request Body:** `{ "decision": "ACCEPTED" | "REJECTED", "reason": "<mandatory non-empty TA explanation, 1..2000 chars>" }` (`400 Bad Request` with `errors[]` if missing/invalid).
 - **Atomic Resolution (`FAQ-13`, `FAQ-14`):**

@@ -337,7 +337,7 @@ export function AdminClassesPage() {
               }}
             >
               <legend style={{ fontWeight: 600, fontSize: '0.9rem', padding: '0 0.35rem' }}>
-                Trợ giảng đồng phụ trách (tuỳ chọn — nhiều TA, FAQ-01)
+                Trợ giảng đồng phụ trách (tuỳ chọn — có thể chọn nhiều TA)
               </legend>
               <div style={{ display: 'grid', gap: '0.35rem' }}>
                 {tas

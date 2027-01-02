@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Activity, BookOpen, Code2, FolderKanban, LogOut, Menu, Moon, Sun, X } from 'lucide-react';
-import { useApiClient } from '../api/api-context';
 import { defaultHomePathForRole, useAuth } from '../auth/auth-context-core';
 import { cn } from '../lib/cn';
 import { useTheme } from './theme-context';
@@ -9,7 +8,6 @@ import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
 
 export function AppHeader() {
-  const api = useApiClient();
   const { session, logout } = useAuth();
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -52,7 +50,7 @@ export function AppHeader() {
         Chuyển tới nội dung chính
       </a>
       <div className="mx-auto flex min-h-[56px] max-w-[1600px] flex-wrap items-center justify-between gap-2 px-4 py-2 lg:px-6">
-        {/* Brand + Mode */}
+        {/* Brand */}
         <div className="flex items-center gap-2.5">
           <Link
             to={homePath}
@@ -63,12 +61,6 @@ export function AppHeader() {
             </span>
             <span className="text-[1.05rem]">LeeTKOB</span>
           </Link>
-          <span
-            className="mono hidden rounded-full border border-line-subtle bg-subtle px-2 py-0.5 text-[11px] font-semibold text-ink-secondary sm:inline-flex"
-            title="Chế độ lớp dữ liệu hiện tại"
-          >
-            {api.mode === 'mock' ? 'MOCK API' : 'LIVE HTTP'}
-          </span>
         </div>
 
         {/* Desktop Primary Nav */}

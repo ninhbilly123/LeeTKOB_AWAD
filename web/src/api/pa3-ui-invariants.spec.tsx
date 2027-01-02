@@ -50,7 +50,7 @@ describe('PA#3 UI Invariants (Role Isolation, FAQ-09 Evidence Gate & Pre/Post Pu
     fireEvent.click(screen.getByRole('button', { name: /Mở bài nộp/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/Lý do Unsure \(FAQ-09\):/i)).toBeTruthy();
+      expect(screen.getByText(/Lý do Unsure:/i)).toBeTruthy();
     });
 
     // Select VIOLATION on unsure C2 and clear evidence lines -> save must fail/block (FAQ-09)

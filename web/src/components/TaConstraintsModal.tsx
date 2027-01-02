@@ -156,7 +156,7 @@ export function TaConstraintsModal({ labId, open, onClose, onSaved }: TaConstrai
     if (row.deduction.trim() === '' || !Number.isFinite(num) || num < 0 || num > 10) {
       deductErr = 'Mức trừ phải nằm trong khoảng 0 đến 10.';
     } else if (isPostOpen && row.originalDeduction !== null && num > row.originalDeduction) {
-      deductErr = `Sau khi mở nhận bài không được tăng mức trừ quá ${row.originalDeduction} điểm (FAQ-07).`;
+      deductErr = `Sau khi mở nhận bài không được tăng mức trừ quá ${row.originalDeduction} điểm.`;
     }
     return { codeErr, descErr, deductErr };
   };
@@ -238,7 +238,7 @@ export function TaConstraintsModal({ labId, open, onClose, onSaved }: TaConstrai
       setNotice(
         result.revisions.length === 0
           ? 'Không có thay đổi nào cần lưu.'
-          : `Đã lưu ${result.revisions.length} thay đổi ràng buộc theo FAQ-07.${result.recheckQueuedCount > 0 ? ` Đã hủy đề xuất cũ và xếp lại hàng chờ soát cho ${result.recheckQueuedCount} bài AC.` : ''}`,
+          : `Đã lưu ${result.revisions.length} thay đổi ràng buộc.${result.recheckQueuedCount > 0 ? ` Đã hủy đề xuất cũ và xếp lại hàng chờ soát cho ${result.recheckQueuedCount} bài AC.` : ''}`,
       );
       onSaved?.(result.recheckQueuedCount);
     } catch (err) {
@@ -271,7 +271,7 @@ export function TaConstraintsModal({ labId, open, onClose, onSaved }: TaConstrai
         }}
       >
         <h2 id={headingId} style={{ margin: 0, fontSize: '1.15rem' }}>
-          Quản lý &amp; Sửa ràng buộc (FAQ-07)
+          Quản lý &amp; Sửa ràng buộc
         </h2>
         <button type="button" className="btn" autoFocus onClick={() => dialogRef.current?.close()}>
           Đóng
@@ -286,22 +286,20 @@ export function TaConstraintsModal({ labId, open, onClose, onSaved }: TaConstrai
             <div className="notice-box" role="status" style={{ marginBottom: '0.85rem' }}>
               {isPublished ? (
                 <span>
-                  <strong>Đã công bố điểm:</strong> Không thể sửa ràng buộc nữa theo{' '}
-                  <code>FAQ-07</code>. Bạn chỉ có thể xem lịch sử sửa bên dưới hoặc xử lý khiếu nại
-                  / chỉnh điểm từng bài.
+                  <strong>Đã công bố điểm:</strong> Không thể sửa ràng buộc nữa. Bạn chỉ có thể xem
+                  lịch sử sửa bên dưới hoặc xử lý khiếu nại / chỉnh điểm từng bài.
                 </span>
               ) : isPostOpen ? (
                 <span>
-                  <strong>Lab đang mở nhận bài (FAQ-07):</strong> <strong>Không được thêm</strong>{' '}
-                  ràng buộc mới và <strong>không được tăng</strong> mức trừ. Chỉ được sửa câu chữ
-                  cho rõ hơn (không đổi ý nghĩa), giảm mức trừ hoặc xóa hẳn; hệ thống sẽ lưu lịch sử
-                  sửa và soát lại các bài AC.
+                  <strong>Lab đang mở nhận bài:</strong> <strong>Không được thêm</strong> ràng buộc
+                  mới và <strong>không được tăng</strong> mức trừ. Chỉ được sửa câu chữ cho rõ hơn
+                  (không đổi ý nghĩa), giảm mức trừ hoặc xóa hẳn; hệ thống sẽ lưu lịch sử sửa và
+                  soát lại các bài AC.
                 </span>
               ) : (
                 <span>
                   <strong>Trước thời điểm mở nhận bài ({formatDateTimeVi(lab.openedAt)}):</strong>{' '}
-                  TA được thêm, sửa, thay đổi mức trừ và xóa ràng buộc tự do theo{' '}
-                  <code>FAQ-07</code>.
+                  TA được thêm, sửa, thay đổi mức trừ và xóa ràng buộc tự do.
                 </span>
               )}
             </div>
@@ -445,7 +443,7 @@ export function TaConstraintsModal({ labId, open, onClose, onSaved }: TaConstrai
                             <label htmlFor={`edit-con-deduct-${row.key}`}>Mức trừ (0–10)</label>
                             <span id={deductHintId} className="field-hint">
                               {isPostOpen && row.originalDeduction !== null
-                                ? `Tối đa ≤ ${row.originalDeduction}đ (FAQ-07)`
+                                ? `Tối đa ≤ ${row.originalDeduction}đ`
                                 : 'Từ 0 đến 10 điểm'}
                             </span>
                             <input
@@ -575,7 +573,7 @@ export function TaConstraintsModal({ labId, open, onClose, onSaved }: TaConstrai
                 <>
                   <div className="field">
                     <label htmlFor="edit-con-reason">
-                      Lý do chỉnh sửa ràng buộc (lưu lịch sử cho sinh viên đối chiếu — FAQ-07)
+                      Lý do chỉnh sửa ràng buộc (lưu lịch sử cho sinh viên đối chiếu)
                     </label>
                     <input
                       id="edit-con-reason"

@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, Code2, Eye, EyeOff, Moon, ShieldCheck, Sparkles, Sun } from 'lucide-react';
+import { ArrowRight, Code2, Eye, EyeOff, Moon, Sparkles, Sun } from 'lucide-react';
 import { useApiClient } from '../api/api-context';
 import { DEMO_ACCOUNTS } from '../api/mock-seed';
 import { defaultHomePathForRole, useAuth } from '../auth/auth-context-core';
@@ -240,21 +240,15 @@ export function LoginPage() {
         <div className="pointer-events-none absolute -left-24 -top-24 h-96 w-96 rounded-full bg-blue-600/25 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-24 right-0 h-96 w-96 rounded-full bg-indigo-500/20 blur-3xl" />
 
-        {/* Brand & Status */}
-        <div className="relative z-10 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-lg shadow-blue-600/30">
-              <Code2 className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="text-lg font-extrabold tracking-tight text-white">LeeTKOB</div>
-              <div className="mono text-xs text-slate-400">CSC13114 · C++17 Lab Grader</div>
-            </div>
+        {/* Brand */}
+        <div className="relative z-10 flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-lg shadow-blue-600/30">
+            <Code2 className="h-5 w-5" />
           </div>
-          <span className="mono inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            {api.mode === 'mock' ? 'MOCK API · Offline Demo' : 'LIVE HTTP · Sandbox ON'}
-          </span>
+          <div>
+            <div className="text-lg font-extrabold tracking-tight text-white">LeeTKOB</div>
+            <div className="mono text-xs text-slate-400">CSC13114 · C++17 Lab Grader</div>
+          </div>
         </div>
 
         {/* Center Headline & Pipeline Preview */}
@@ -347,12 +341,12 @@ export function LoginPage() {
           </div>
         </div>
 
-        <div className="relative z-10 flex items-center justify-between text-xs text-slate-500">
-          <span className="inline-flex items-center gap-1.5">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            JWT HS256 &amp; Refresh Token Rotation
+        {/* Bottom-left Runtime Status Pill */}
+        <div className="relative z-10 flex items-center">
+          <span className="mono inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            {api.mode === 'mock' ? 'Offline Demo' : 'Sandbox ON'}
           </span>
-          <span>Khoa CNTT — ĐH KHTN TP.HCM</span>
         </div>
       </section>
 

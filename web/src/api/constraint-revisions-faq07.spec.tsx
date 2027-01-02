@@ -135,10 +135,10 @@ describe('FAQ-07 Constraint Editing & Student Revision History (C4)', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Sửa ràng buộc \(FAQ-07\)/i })).toBeTruthy();
+      expect(screen.getByRole('button', { name: /Sửa ràng buộc/i })).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Sửa ràng buộc \(FAQ-07\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Sửa ràng buộc/i }));
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /Quản lý & Sửa ràng buộc/i })).toBeTruthy();
@@ -169,7 +169,7 @@ describe('FAQ-07 Constraint Editing & Student Revision History (C4)', () => {
     fireEvent.click(modalQueries.getByRole('button', { name: /Lưu thay đổi ràng buộc/i }));
 
     await waitFor(() => {
-      expect(modalQueries.getByText(/Đã lưu 1 thay đổi ràng buộc theo FAQ-07/i)).toBeTruthy();
+      expect(modalQueries.getByText(/Đã lưu 1 thay đổi ràng buộc\./i)).toBeTruthy();
     });
 
     unmount();

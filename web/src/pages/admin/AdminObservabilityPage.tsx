@@ -610,9 +610,7 @@ export function AdminObservabilityPage() {
                   {unsureMetrics?.unsureCount ?? 0} / {unsureMetrics?.totalFindings ?? 0}
                 </strong>
               </span>
-              <span className={styles.kpiSub}>
-                Chuyển vào hàng đợi TA duyệt (<code>FAQ-09</code>)
-              </span>
+              <span className={styles.kpiSub}>Chuyển vào hàng đợi TA duyệt</span>
             </article>
           </section>
 
@@ -655,7 +653,7 @@ export function AdminObservabilityPage() {
 
             <section className="card" aria-labelledby="unsure-reason-heading">
               <h2 id="unsure-reason-heading" style={{ margin: 0, fontSize: '1.05rem' }}>
-                Phân rã lý do Unsure (FAQ-09)
+                Phân rã lý do Unsure
               </h2>
               <div className={styles.pillRow}>
                 {UNSURE_REASONS.map((reason) => (

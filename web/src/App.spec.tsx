@@ -101,7 +101,7 @@ describe('LeeTKOB Frontend PA#3 Flows', () => {
     expect(screen.getByRole('heading', { name: /Bước 2: Bộ Test Case/i })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Tiếp theo/i }));
-    expect(screen.getByText(/Thông báo minh bạch phía Sinh viên \(FAQ-06\)/i)).toBeTruthy();
+    expect(screen.getByText(/Thông báo minh bạch phía Sinh viên/i)).toBeTruthy();
 
     const step3NextButton = screen.getByRole('button', { name: /Tiếp theo/i });
     fireEvent.click(step3NextButton);
@@ -145,7 +145,7 @@ describe('LeeTKOB Frontend PA#3 Flows', () => {
     // Advance to Step 3 (index 2)
     fireEvent.click(screen.getByRole('button', { name: /Tiếp theo/i }));
     fireEvent.click(screen.getByRole('button', { name: /Tiếp theo/i }));
-    expect(screen.getByText(/Thông báo minh bạch phía Sinh viên \(FAQ-06\)/i)).toBeTruthy();
+    expect(screen.getByText(/Thông báo minh bạch phía Sinh viên/i)).toBeTruthy();
 
     // Simulate browser form submit on Step 3 (e.g., pressing Enter inside an input)
     const form = screen.getByRole('button', { name: /Tiếp theo/i }).closest('form');
@@ -178,7 +178,7 @@ describe('LeeTKOB Frontend PA#3 Flows', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Thông báo minh bạch kiểm tra \(FAQ-06\)/i)).toBeTruthy();
+      expect(screen.getByText(/Thông báo minh bạch kiểm tra/i)).toBeTruthy();
     });
 
     // Negative privacy assertion on Student DOM before Publish

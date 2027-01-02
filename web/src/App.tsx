@@ -131,7 +131,7 @@ function AppRoutes() {
       <Route
         path="/ta/labs/:labId/review"
         element={
-          <RequireRoles allowed={['TA', 'ADMIN']}>
+          <RequireRoles allowed={['TA']}>
             <TaReviewQueueRoute />
           </RequireRoles>
         }

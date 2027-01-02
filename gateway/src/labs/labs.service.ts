@@ -272,10 +272,10 @@ export class LabsService {
     reason?: string | null,
     nowMs: number = Date.now(),
   ): Promise<UpdateLabConstraintsResult> {
-    if (role !== 'TA' && role !== 'ADMIN') {
+    if (role !== 'TA') {
       throw problemException(
         HttpStatus.FORBIDDEN,
-        'Only assigned TAs or admins may modify lab constraints (FAQ-07).',
+        'Only assigned TAs may modify lab constraints (FAQ-07).',
       );
     }
 
@@ -287,14 +287,12 @@ export class LabsService {
       );
     }
 
-    if (role === 'TA') {
-      const managedClasses = await this.authStore.taClassesAsync(actorId);
-      if (!managedClasses.includes(lab.classId)) {
-        throw problemException(
-          HttpStatus.FORBIDDEN,
-          'You are not authorized to modify labs in this class.',
-        );
-      }
+    const managedClasses = await this.authStore.taClassesAsync(actorId);
+    if (!managedClasses.includes(lab.classId)) {
+      throw problemException(
+        HttpStatus.FORBIDDEN,
+        'You are not authorized to modify labs in this class.',
+      );
     }
 
     return this.labsStore.updateLabConstraintsAsync({

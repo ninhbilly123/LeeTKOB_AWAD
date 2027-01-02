@@ -693,4 +693,116 @@ describe('Task D2: Student Results, TA Review Queue & Publish Contract', () => {
     expect(updatedStudentView.body.finalScore).toBe(10);
     expect(updatedStudentView.body.deductions).toEqual([]);
   });
+
+  it('rejects ADMIN with 403 on TA-only review queue, grading, publishing, and appeal endpoints (Proposal §1.1 & FAQ-01)', async () => {
+    const adminToken = await login('admin', 'admin123');
+    const ta1Token = await login('ta1', 'ta123');
+    const student1Token = await login('student1', 'student123');
+
+    const labId = await createSortMergeLab(ta1Token, '2020-01-01T00:00:00.000Z');
+    const subId = 'sub_admin_rbac_check';
+    submissionStore.saveSubmission({
+      id: subId,
+      labId,
+      studentId: 'std_23120244',
+      code: '#include <algorithm>\nint main() { std::sort(a, a+n); return 0; }',
+      status: 'QUEUED',
+      isCounting: true,
+      submittedAt: '2019-12-31T23:00:00.000Z',
+      idempotencyKey: randomUUID(),
+    });
+    await submissionStore.recordJudgeResultAsync({
+      submissionId: subId,
+      overallVerdict: 'AC',
+      compileOutput: null,
+      testResults: [{ ordinal: 1, verdict: 'AC', timeMs: 10, memoryKb: 2048 }],
+      maxTimeMs: 10,
+      maxMemoryKb: 2048,
+      judgedAt: new Date().toISOString(),
+    });
+    await submissionStore.recordCheckerResultAsync({
+      submissionId: subId,
+      labId,
+      findings: [
+        {
+          constraintCode: 'C1',
+          source: 'HARD_RULE',
+          verdict: 'violation',
+          unsureReason: null,
+          evidence: [{ line: 2, text: 'int main() { std::sort(a, a+n); return 0; }' }],
+          reason: 'Detected std::sort.',
+        },
+      ],
+      callLogs: [],
+    });
+    const findingId = (await submissionStore.getSubmissionFindingsAsync(subId))[0].id;
+
+    // ADMIN is rejected with 403 across all TA review / grading / publish / appeal endpoints
+    await request(app.getHttpServer())
+      .get(`/labs/${labId}/review-queue`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .get(`/labs/${labId}/submissions/${subId}/review`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .get(`/submissions/${subId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .patch(`/labs/${labId}/submissions/${subId}/findings/${findingId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'application/json')
+      .send({
+        decision: 'VIOLATION',
+        deduction: 3,
+        evidence: [{ line: 2, text: 'int main() { std::sort(a, a+n); return 0; }' }],
+      })
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .patch(`/labs/${labId}/submissions/${subId}/manual-score`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'application/json')
+      .send({ score: 8, reason: 'Admin attempt should be rejected.' })
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .post(`/labs/${labId}/review-queue/bulk-approve-hard-rule`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'application/json')
+      .send({})
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .post(`/labs/${labId}/publish`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .get(`/labs/${labId}/appeals`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .patch(`/labs/${labId}/appeals/apl_nonexistent`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'application/json')
+      .send({ decision: 'ACCEPTED', reason: 'Admin attempt should be rejected.' })
+      .expect(403);
+
+    // Ensure student token wasn't accidentally altered and owning TA still has full access
+    await request(app.getHttpServer())
+      .get(`/labs/${labId}/review-queue`)
+      .set('Authorization', `Bearer ${ta1Token}`)
+      .expect(200);
+    await request(app.getHttpServer())
+      .get(`/labs/${labId}/submissions/${subId}`)
+      .set('Authorization', `Bearer ${student1Token}`)
+      .expect(200);
+  });
 });

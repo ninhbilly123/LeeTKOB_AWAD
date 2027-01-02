@@ -652,7 +652,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
               {constraintsUpdatedAt && (
                 <div className="rounded-sm border border-line-subtle bg-subtle px-3 py-2 text-xs text-ink-secondary">
                   <span className="mono">
-                    Ngày sửa ràng buộc gần nhất (<code>FAQ-07</code>):{' '}
+                    Ngày sửa ràng buộc gần nhất:{' '}
                     <strong className="text-ink-primary">
                       {formatDateTimeVi(constraintsUpdatedAt)}
                     </strong>
@@ -686,7 +686,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
               {constraintRevisions.length > 0 && (
                 <details open className="rounded-md border border-line-subtle bg-subtle/40 p-3.5">
                   <summary className="cursor-pointer text-sm font-bold text-ink-primary">
-                    Lịch sử sửa ràng buộc ({constraintRevisions.length}) — đối chiếu theo FAQ-07
+                    Lịch sử sửa ràng buộc ({constraintRevisions.length})
                   </summary>
                   <ul className="mb-0 mt-3 grid list-none gap-2.5 p-0">
                     {constraintRevisions.map((rev) => (
@@ -748,7 +748,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                   <table className={tableStyles.table}>
                     <caption id="stu-hist-cap">
                       Lịch sử nộp bài ({history.length}) — Bài hợp lệ mới nhất trước hạn được tính
-                      điểm (FAQ-04)
+                      điểm
                     </caption>
                     <thead>
                       <tr>
@@ -832,7 +832,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                 aria-hidden="true"
               />
               <div>
-                <strong>Thông báo minh bạch kiểm tra (FAQ-06):</strong>
+                <strong>Thông báo minh bạch kiểm tra:</strong>
                 <ul className="mb-0 mt-1 space-y-0.5 pl-4">
                   <li>
                     Bài nộp đạt <code>AC</code> được kiểm tra ràng buộc bằng{' '}
@@ -944,7 +944,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                         toastMessage={`Đã sao chép ${activeSub.id}`}
                       />
                       {activeSub.isCountedForGrade && (
-                        <Badge variant="brand">★ Bài đang tính điểm (FAQ-04)</Badge>
+                        <Badge variant="brand">★ Bài đang tính điểm</Badge>
                       )}
                     </div>
                     <div className="field-hint mono text-xs">
@@ -994,14 +994,13 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                     )}
 
                     <p className="field-hint m-0 text-xs">
-                      Chi tiết dữ liệu vào/ra của từng test được ẩn theo quy định (
-                      <code>FAQ-02</code>).
+                      Chi tiết dữ liệu vào/ra của từng test được ẩn theo quy định.
                     </p>
 
                     {!activeSub.publishedGrade ? (
                       <div className="notice-box text-xs sm:text-sm">
                         Kết quả soát ràng buộc kỹ thuật và điểm chính thức sẽ chỉ hiển thị sau khi
-                        Trợ giảng xem xét và công bố bảng điểm (<code>FAQ-08</code>).
+                        Trợ giảng xem xét và công bố bảng điểm.
                       </div>
                     ) : (
                       <div
@@ -1010,7 +1009,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <strong className="text-sm text-ink-primary">
-                            Điểm chính thức (Đã công bố — FAQ-08, FAQ-11)
+                            Điểm chính thức (Đã công bố)
                           </strong>
                           <span className="mono rounded-md border border-brand-600/30 bg-brand-soft px-2.5 py-1 text-base font-bold text-brand-700">
                             {activeSub.publishedGrade.finalScore} / 10 điểm
@@ -1033,7 +1032,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                               aria-label="Thông tin điểm chỉnh tay của Trợ giảng"
                             >
                               <strong>
-                                Điểm chỉnh tay của Trợ giảng (FAQ-04 / FAQ-12):{' '}
+                                Điểm chỉnh tay của Trợ giảng:{' '}
                                 <span className="mono">
                                   {activeSub.publishedGrade.manualScore} / 10 điểm
                                 </span>
@@ -1070,8 +1069,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                           return (
                             <>
                               <div className="field-hint">
-                                Hạn khiếu nại khoản trừ (7 ngày — <code>FAQ-13</code>,{' '}
-                                <code>FAQ-14</code>):{' '}
+                                Hạn khiếu nại khoản trừ (7 ngày):{' '}
                                 <span className="mono">
                                   {formatDateTimeVi(new Date(appealDeadlineMs).toISOString())}
                                 </span>
@@ -1199,7 +1197,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                                               {existingAppeal.status === 'PENDING'
                                                 ? 'Đang chờ TA xem xét'
                                                 : existingAppeal.status === 'REJECTED'
-                                                  ? 'Bị bác (không thể mở lại — FAQ-14)'
+                                                  ? 'Bị bác (không thể mở lại)'
                                                   : 'Đã chấp nhận'}
                                             </div>
                                             <div>
@@ -1266,13 +1264,12 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                                                     style={{ marginBottom: 0 }}
                                                   >
                                                     <label htmlFor={`appeal-reason-${findingId}`}>
-                                                      Giải trình khiếu nại {ded.constraintCode}{' '}
-                                                      (FAQ-13)
+                                                      Giải trình khiếu nại {ded.constraintCode}
                                                     </label>
                                                     <span id={hintId} className="field-hint">
                                                       Nhập ít nhất một câu giải thích vì sao bài làm
                                                       không vi phạm ràng buộc này (mỗi khoản trừ chỉ
-                                                      được khiếu nại 1 lần — FAQ-14).
+                                                      được khiếu nại 1 lần).
                                                     </span>
                                                     <textarea
                                                       ref={(el) => {
@@ -1337,7 +1334,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                                             </div>
                                           ) : (
                                             <div className="field-hint">
-                                              Đã hết thời hạn khiếu nại 7 ngày (FAQ-13).
+                                              Đã hết thời hạn khiếu nại 7 ngày.
                                             </div>
                                           )
                                         ) : null}
@@ -1362,9 +1359,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                                   }}
                                   aria-label="Khiếu nại đã được chấp nhận"
                                 >
-                                  <strong>
-                                    Khiếu nại đã được TA chấp nhận — đã gỡ khoản trừ (FAQ-13)
-                                  </strong>
+                                  <strong>Khiếu nại đã được TA chấp nhận — đã gỡ khoản trừ</strong>
                                   {acceptedAppeals.map((apl) => (
                                     <div key={apl.id} style={{ display: 'grid', gap: '0.15rem' }}>
                                       <div>
@@ -1400,8 +1395,7 @@ export function StudentLabSolvePage({ labId }: StudentLabSolvePageProps) {
                                   aria-label="Lịch sử điều chỉnh điểm sau công bố"
                                 >
                                   <strong>
-                                    Lịch sử điều chỉnh điểm sau công bố (FAQ-12 —{' '}
-                                    {scoreAdjustments.length})
+                                    Lịch sử điều chỉnh điểm sau công bố ({scoreAdjustments.length})
                                   </strong>
                                   <ul
                                     style={{
