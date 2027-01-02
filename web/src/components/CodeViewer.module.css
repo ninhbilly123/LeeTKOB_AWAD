@@ -33,6 +33,8 @@
 
 .lineNum {
   width: 3.5rem;
+  min-width: 3.5rem;
+  white-space: nowrap;
   padding: 0 0.75rem;
   text-align: right;
   user-select: none;

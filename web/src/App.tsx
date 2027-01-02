@@ -1,11 +1,22 @@
-import { BrowserRouter, MemoryRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
+import {
+  BrowserRouter,
+  MemoryRouter,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useParams,
+} from 'react-router-dom';
 import type { LeeTkobApiClient } from './api/client.interface';
 import { ApiClientProvider } from './api/client-context';
 import { defaultHomePathForRole, useAuth } from './auth/auth-context-core';
 import { AuthProvider } from './auth/auth-context';
 import { AppFooter } from './components/AppFooter';
 import { AppHeader } from './components/AppHeader';
+import { AppSidebar } from './components/AppSidebar';
 import { ForbiddenPanel } from './components/StatePanels';
+import { ThemeProvider } from './components/ThemeProvider';
+import { ToastProvider } from './components/ui/Toast';
 import { AdminClassesPage } from './pages/admin/AdminClassesPage';
 import { AdminObservabilityPage } from './pages/admin/AdminObservabilityPage';
 import { LoginPage } from './pages/LoginPage';
@@ -147,14 +158,41 @@ function AppRoutes() {
   );
 }
 
-export interface AppProps {
-  apiClient?: LeeTkobApiClient;
-  initialPath?: string;
-  initialSession?: AuthSession | null;
-}
+function AppLayout() {
+  const { session } = useAuth();
+  const { pathname } = useLocation();
 
-export function App({ apiClient, initialPath, initialSession }: AppProps) {
-  const appShell = (
+  // Split-Screen Login owns the full viewport and renders its own compact <AppFooter />
+  const isAuthScreen = !session || pathname === '/login';
+  if (isAuthScreen) {
+    return (
+      <main id="main-content" className="min-h-screen">
+        <AppRoutes />
+      </main>
+    );
+  }
+
+  // Dedicated SaaS Sidebar shell for ADMIN & OBSERVER routes
+  const useAdminSidebar =
+    (session.user.role === 'ADMIN' || session.user.role === 'OBSERVER') &&
+    pathname.startsWith('/admin/');
+
+  if (useAdminSidebar) {
+    return (
+      <div className="flex min-h-screen flex-col bg-canvas lg:flex-row">
+        <AppSidebar />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <main id="main-content" className="app-main">
+            <AppRoutes />
+          </main>
+          <AppFooter />
+        </div>
+      </div>
+    );
+  }
+
+  // Slim modern Topbar shell for TA & STUDENT workspaces (maximizes horizontal space for code)
+  return (
     <div className="app-shell">
       <AppHeader />
       <main id="main-content" className="app-main">
@@ -163,16 +201,32 @@ export function App({ apiClient, initialPath, initialSession }: AppProps) {
       <AppFooter />
     </div>
   );
+}
 
+export interface AppProps {
+  apiClient?: LeeTkobApiClient;
+  initialPath?: string;
+  initialSession?: AuthSession | null;
+}
+
+export function App({ apiClient, initialPath, initialSession }: AppProps) {
   return (
-    <ApiClientProvider client={apiClient}>
-      <AuthProvider initialSession={initialSession}>
-        {initialPath !== undefined ? (
-          <MemoryRouter initialEntries={[initialPath]}>{appShell}</MemoryRouter>
-        ) : (
-          <BrowserRouter>{appShell}</BrowserRouter>
-        )}
-      </AuthProvider>
-    </ApiClientProvider>
+    <ThemeProvider>
+      <ToastProvider>
+        <ApiClientProvider client={apiClient}>
+          <AuthProvider initialSession={initialSession}>
+            {initialPath !== undefined ? (
+              <MemoryRouter initialEntries={[initialPath]}>
+                <AppLayout />
+              </MemoryRouter>
+            ) : (
+              <BrowserRouter>
+                <AppLayout />
+              </BrowserRouter>
+            )}
+          </AuthProvider>
+        </ApiClientProvider>
+      </ToastProvider>
+    </ThemeProvider>
   );
 }
